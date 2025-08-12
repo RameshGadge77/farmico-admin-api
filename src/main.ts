@@ -2,7 +2,15 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    bodyParser: true,
+    logger: ['error', 'warn'],
+  });
+
+  // Enable garbage collection
+  if (global.gc) {
+    global.gc();
+  }
 
   // Enable CORS with proper configuration
   app.enableCors({
