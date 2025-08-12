@@ -14,7 +14,7 @@ async function bootstrap() {
 
   // Enable CORS with proper configuration
   app.enableCors({
-    origin: 'http://localhost:3000', // Your Next.js frontend URL
+    origin: ['http://localhost:3000', 'https://farmico-admin-ui.vercel.app'], // Local and production URLs
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], // Include OPTIONS for preflight
     allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true, // If you're using cookies/tokens
