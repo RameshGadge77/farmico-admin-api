@@ -1,0 +1,135 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  Query,
+  UseGuards,
+  Request,
+} from '@nestjs/common';
+import { LicensesService } from './licenses.service';
+import {
+  CreateLicenseDto,
+  UpdateLicenseDto,
+  LicenseFilterDto,
+  RenewLicenseDto,
+  AdminGrantLicenseDto,
+} from './license.dto';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RolesGuard } from '../common/roles.guard';
+import { Roles } from '../common/roles.decorator';
+import { Role } from '../common/roles.enum';
+
+@Controller('licenses')
+@UseGuards(JwtAuthGuard)
+export class LicensesController {
+  constructor(private readonly licensesService: LicensesService) {}
+
+  @Post()
+  create(@Body() createLicenseDto: CreateLicenseDto, @Request() req) {
+    return this.licensesService.create(createLicenseDto, req.user._id);
+  }
+
+  @Get()
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  findAll(@Query() filterDto: LicenseFilterDto) {
+    return this.licensesService.findAll(filterDto);
+  }
+
+  @Get('my-licenses')
+  getMyLicenses(@Request() req) {
+    return this.licensesService.findByUserId(req.user._id);
+  }
+
+  @Get('active')
+  getActiveLicenses(@Request() req) {
+    return this.licensesService.getActiveLicenses(req.user._id);
+  }
+
+  @Get('expiring')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  getExpiringLicenses() {
+    return this.licensesService.getExpiringLicenses();
+  }
+
+  @Post('update-expired')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  updateExpiredLicenses() {
+    return this.licensesService.updateExpiredLicenses();
+  }
+
+  @Get(':id')
+  findOne(@Param('id') id: string) {
+    return this.licensesService.findOne(id);
+  }
+
+  @Patch(':id')
+  update(
+    @Param('id') id: string,
+    @Body() updateLicenseDto: UpdateLicenseDto,
+    @Request() req,
+  ) {
+    return this.licensesService.update(id, updateLicenseDto, req.user._id);
+  }
+
+  @Post('admin-grant')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  adminGrantLicense(
+    @Body() adminGrantLicenseDto: AdminGrantLicenseDto,
+    @Request() req,
+  ) {
+    return this.licensesService.adminGrantLicense(
+      adminGrantLicenseDto,
+      req.user._id,
+    );
+  }
+
+  @Post(':id/renew')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  renew(@Param('id') id: string, @Body() renewLicenseDto: RenewLicenseDto) {
+    return this.licensesService.renew(id, renewLicenseDto);
+  }
+
+  @Delete(':id')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  remove(@Param('id') id: string) {
+    return this.licensesService.remove(id);
+  }
+
+  @Get(':id/debug')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  debugLicenseUser(@Param('id') id: string) {
+    return this.licensesService.debugLicenseUser(id);
+  }
+
+  @Post('cleanup-indexes')
+  @UseGuards(RolesGuard)
+  @Roles(Role.SUPER_ADMIN)
+  cleanupOldIndexes() {
+    return this.licensesService.cleanupOldIndexes();
+  }
+
+  @Post('migrate-active-licenses')
+  @UseGuards(RolesGuard)
+  @Roles(Role.SUPER_ADMIN)
+  migrateActiveLicenses() {
+    return this.licensesService.migrateActiveLicenses();
+  }
+
+  @Post('migrate-license-types')
+  @UseGuards(RolesGuard)
+  @Roles(Role.SUPER_ADMIN)
+  migrateLicenseTypes() {
+    return this.licensesService.migrateLicenseTypes();
+  }
+}

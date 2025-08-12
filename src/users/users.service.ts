@@ -1,0 +1,348 @@
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { User } from './user.schema';
+import {
+  CreateUserDto,
+  UpdateUserDto,
+  UserFilterDto,
+  RegisterUserDto,
+  ApproveUserDto,
+  BulkUploadResponseDto,
+} from './user.dto';
+import { PaginatedResponse } from '../common/pagination.dto';
+import * as bcrypt from 'bcrypt';
+import * as csv from 'csv-parser';
+import { Readable } from 'stream';
+
+@Injectable()
+export class UsersService {
+  constructor(@InjectModel(User.name) private userModel: Model<User>) {}
+
+  async register(registerUserDto: RegisterUserDto): Promise<User> {
+    // Check if user already exists
+    const existingUser = await this.userModel.findOne({
+      email: registerUserDto.email,
+    });
+    if (existingUser) {
+      throw new ConflictException('Email already exists');
+    }
+
+    // Hash password
+    const hashedPassword = await bcrypt.hash(registerUserDto.password, 10);
+
+    // Create user with pending status
+    const user = new this.userModel({
+      ...registerUserDto,
+      password: hashedPassword,
+      status: 'pending',
+      role: 'user',
+    });
+
+    return user.save();
+  }
+
+  async create(createUserDto: CreateUserDto, adminId: string): Promise<User> {
+    // Check if user already exists
+    const existingUser = await this.userModel.findOne({
+      email: createUserDto.email,
+    });
+    if (existingUser) {
+      throw new ConflictException('Email already exists');
+    }
+
+    // Hash password
+    const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
+
+    // Create user with approved status (admin created)
+    const user = new this.userModel({
+      ...createUserDto,
+      password: hashedPassword,
+      status: 'approved',
+      approvedBy: new Types.ObjectId(adminId),
+      approvedAt: new Date(),
+    });
+
+    return user.save();
+  }
+
+  async approveUser(
+    id: string,
+    approveUserDto: ApproveUserDto,
+    adminId: string,
+  ): Promise<User> {
+    const user = await this.userModel.findById(id);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (user.status !== 'pending') {
+      throw new ConflictException('User is not in pending status');
+    }
+
+    const updateData: any = {
+      status: approveUserDto.status,
+      approvedBy: new Types.ObjectId(adminId),
+      approvedAt: new Date(),
+    };
+
+    if (
+      approveUserDto.status === 'rejected' &&
+      approveUserDto.rejectionReason
+    ) {
+      updateData.rejectionReason = approveUserDto.rejectionReason;
+    }
+
+    const updatedUser = await this.userModel.findByIdAndUpdate(
+      id,
+      { $set: updateData },
+      { new: true },
+    );
+
+    return updatedUser;
+  }
+
+  async findAll(filters: UserFilterDto): Promise<PaginatedResponse<User>> {
+    const { page = 1, limit = 10, search, role, status } = filters;
+    const skip = (page - 1) * limit;
+
+    const query: any = {};
+    if (search) {
+      query.$or = [
+        { name: new RegExp(search, 'i') },
+        { email: new RegExp(search, 'i') },
+      ];
+    }
+    if (role) query.role = role;
+    if (status) query.status = status;
+
+    const [users, total] = await Promise.all([
+      this.userModel
+        .find(query)
+        .skip(skip)
+        .limit(limit)
+        .sort({ createdAt: -1 })
+        .populate('approvedBy', 'name email')
+        .populate('licenses')
+        .populate('activeLicense'),
+      this.userModel.countDocuments(query),
+    ]);
+
+    return new PaginatedResponse<User>(users, total, page, limit);
+  }
+
+  async findOne(id: string): Promise<User> {
+    const user = await this.userModel
+      .findById(id)
+      .populate('approvedBy', 'name email')
+      .populate('licenses')
+      .populate('activeLicense');
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return user;
+  }
+
+  async findOneWithActiveLicense(id: string): Promise<User> {
+    const user = await this.userModel
+      .findById(id)
+      .populate('activeLicense')
+      .exec();
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return user;
+  }
+
+  async update(id: string, updateUserDto: UpdateUserDto): Promise<User> {
+    const user = await this.userModel
+      .findByIdAndUpdate(id, { $set: updateUserDto }, { new: true })
+      .populate('approvedBy', 'name email')
+      .populate('licenses');
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return user;
+  }
+
+  async remove(id: string): Promise<void> {
+    const result = await this.userModel.deleteOne({ _id: id });
+    if (result.deletedCount === 0) {
+      throw new NotFoundException('User not found');
+    }
+  }
+
+  async getPendingUsers(): Promise<User[]> {
+    return this.userModel
+      .find({ status: 'pending' })
+      .sort({ createdAt: -1 })
+      .select('name email createdAt role');
+  }
+
+  // Additional methods for dashboard
+  async getCounts() {
+    const [total, active, pending, approved, rejected] = await Promise.all([
+      this.userModel.countDocuments(),
+      this.userModel.countDocuments({ status: 'active' }),
+      this.userModel.countDocuments({ status: 'pending' }),
+      this.userModel.countDocuments({ status: 'approved' }),
+      this.userModel.countDocuments({ status: 'rejected' }),
+    ]);
+    return {
+      total,
+      active,
+      pending,
+      approved,
+      rejected,
+      inactive: total - active - pending - approved - rejected,
+    };
+  }
+
+  async getRecentUsers(limit: number = 5) {
+    return this.userModel
+      .find()
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .select('name email createdAt status');
+  }
+
+  async bulkUpload(
+    csvBuffer: Buffer,
+    adminId: string,
+  ): Promise<BulkUploadResponseDto> {
+    const result: BulkUploadResponseDto = {
+      totalProcessed: 0,
+      successful: 0,
+      failed: 0,
+      errors: [],
+      createdUsers: [],
+    };
+
+    const users: any[] = [];
+    const csvString = csvBuffer.toString();
+    const stream = Readable.from([csvString]);
+
+    return new Promise((resolve, reject) => {
+      stream
+        .pipe(csv())
+        .on('data', (row) => {
+          users.push(row);
+        })
+        .on('end', async () => {
+          result.totalProcessed = users.length;
+
+          for (let i = 0; i < users.length; i++) {
+            const userData = users[i];
+            const rowNumber = i + 2; // +2 because CSV starts from row 2 (after header)
+
+            try {
+              // Validate required fields
+              if (!userData.name || !userData.email || !userData.password) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  email: userData.email || 'Unknown',
+                  error: 'Missing required fields (name, email, password)',
+                });
+                continue;
+              }
+
+              // Validate email format
+              const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+              if (!emailRegex.test(userData.email)) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  email: userData.email,
+                  error: 'Invalid email format',
+                });
+                continue;
+              }
+
+              // Check if user already exists
+              const existingUser = await this.userModel.findOne({
+                email: userData.email.toLowerCase(),
+              });
+
+              if (existingUser) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  email: userData.email,
+                  error: 'Email already exists',
+                });
+                continue;
+              }
+
+              // Validate password length
+              if (userData.password.length < 6) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  email: userData.email,
+                  error: 'Password must be at least 6 characters',
+                });
+                continue;
+              }
+
+              // Set default role if not provided or validate provided role
+              const allowedRoles = ['user', 'admin', 'super_admin'];
+              const role = userData.role?.toLowerCase() || 'user';
+              if (!allowedRoles.includes(role)) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  email: userData.email,
+                  error: `Invalid role. Allowed roles: ${allowedRoles.join(', ')}`,
+                });
+                continue;
+              }
+
+              // Hash password
+              const hashedPassword = await bcrypt.hash(userData.password, 10);
+
+              // Create user
+              const newUser = new this.userModel({
+                name: userData.name.trim(),
+                email: userData.email.toLowerCase().trim(),
+                password: hashedPassword,
+                role: role,
+                status: 'pending', // All bulk uploaded users start as pending
+                createdBy: new Types.ObjectId(adminId),
+                createdAt: new Date(),
+              });
+
+              await newUser.save();
+
+              result.successful++;
+              result.createdUsers.push({
+                name: newUser.name,
+                email: newUser.email,
+                role: newUser.role,
+              });
+            } catch (error) {
+              result.failed++;
+              result.errors.push({
+                row: rowNumber,
+                email: userData.email || 'Unknown',
+                error: error.message || 'Unknown error occurred',
+              });
+            }
+          }
+
+          resolve(result);
+        })
+        .on('error', (error) => {
+          reject(
+            new BadRequestException(`CSV parsing error: ${error.message}`),
+          );
+        });
+    });
+  }
+}

@@ -1,0 +1,85 @@
+import {
+  IsEmail,
+  IsEnum,
+  IsNotEmpty,
+  IsString,
+  IsOptional,
+  MinLength,
+} from 'class-validator';
+import { PaginationDto } from '../common/pagination.dto';
+
+export class RegisterUserDto {
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  @IsEmail()
+  @IsNotEmpty()
+  email: string;
+
+  @IsString()
+  @MinLength(6)
+  password: string;
+}
+
+export class CreateUserDto {
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  @IsEmail()
+  @IsNotEmpty()
+  email: string;
+
+  @IsString()
+  @MinLength(6)
+  password: string;
+
+  @IsEnum(['user', 'admin', 'super_admin'])
+  role: string;
+}
+
+export class UpdateUserDto {
+  @IsString()
+  @IsOptional()
+  name?: string;
+
+  @IsEnum(['user', 'manager', 'viewer'])
+  @IsOptional()
+  role?: string;
+
+  @IsEnum(['pending', 'approved', 'rejected', 'active', 'inactive'])
+  @IsOptional()
+  status?: string;
+}
+
+export class ApproveUserDto {
+  @IsEnum(['approved', 'rejected'])
+  status: 'approved' | 'rejected';
+
+  @IsString()
+  @IsOptional()
+  rejectionReason?: string;
+}
+
+export class UserFilterDto extends PaginationDto {
+  search?: string;
+  role?: string;
+  status?: string;
+}
+
+export class BulkUploadResponseDto {
+  totalProcessed: number;
+  successful: number;
+  failed: number;
+  errors: {
+    row: number;
+    email: string;
+    error: string;
+  }[];
+  createdUsers: {
+    name: string;
+    email: string;
+    role: string;
+  }[];
+}

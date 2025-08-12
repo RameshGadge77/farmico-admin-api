@@ -1,0 +1,32 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { Document, Types } from 'mongoose';
+
+@Schema({ timestamps: true })
+export class ProductListing extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
+  productId: Types.ObjectId;
+
+  @Prop({ type: Number, required: true, min: 0, default: 0 })
+  availableUnits: number;
+
+  @Prop({ type: Number, required: true, min: 0 })
+  pricePerUnit: number;
+
+  @Prop({ type: String, required: false })
+  description?: string;
+
+  @Prop({ type: [String], required: false, default: [] })
+  images?: string[];
+
+  @Prop({ type: Types.ObjectId, required: true })
+  seller: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, required: true })
+  createdBy: Types.ObjectId;
+
+  @Prop({ type: String, enum: ['active', 'inactive'], default: 'active' })
+  status: string;
+}
+
+export const ProductListingSchema =
+  SchemaFactory.createForClass(ProductListing);
