@@ -33,6 +33,11 @@ export class UsersService {
       throw new ConflictException('Email already exists');
     }
 
+    // Validate document URLs if provided
+    if (registerUserDto.documents?.length > 5) {
+      throw new BadRequestException('Maximum 5 documents allowed');
+    }
+
     // Hash password
     const hashedPassword = await bcrypt.hash(registerUserDto.password, 10);
 
@@ -42,6 +47,7 @@ export class UsersService {
       password: hashedPassword,
       status: 'pending',
       role: 'user',
+      documents: registerUserDto.documents || [],
     });
 
     return user.save();
@@ -56,6 +62,11 @@ export class UsersService {
       throw new ConflictException('Email already exists');
     }
 
+    // Validate document URLs if provided
+    if (createUserDto.documents?.length > 5) {
+      throw new BadRequestException('Maximum 5 documents allowed');
+    }
+
     // Hash password
     const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
 
@@ -66,6 +77,7 @@ export class UsersService {
       status: 'approved',
       approvedBy: new Types.ObjectId(adminId),
       approvedAt: new Date(),
+      documents: createUserDto.documents || [],
     });
 
     return user.save();
@@ -182,7 +194,7 @@ export class UsersService {
     return this.userModel
       .find({ status: 'pending' })
       .sort({ createdAt: -1 })
-      .select('name email createdAt role');
+      .populate('name email');
   }
 
   // Additional methods for dashboard

@@ -8,7 +8,13 @@ import { Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { Admin } from './admin.schema';
-import { LoginDto, AuthResponse, CreateAdminDto } from './auth.dto';
+import {
+  LoginDto,
+  AuthResponse,
+  CreateAdminDto,
+  UpdateAdminDto,
+} from './auth.dto';
+import { Role } from 'src/common/roles.enum';
 
 @Injectable()
 export class AuthService {
@@ -90,6 +96,25 @@ export class AuthService {
     // };
   }
 
+  async createSuperAdmin(createAdminDto: CreateAdminDto): Promise<Admin> {
+    const existingAdmin = await this.adminModel.findOne({
+      email: createAdminDto.email,
+    });
+    if (existingAdmin) {
+      throw new ConflictException('Email already exists');
+    }
+
+    const hashedPassword = await bcrypt.hash(createAdminDto.password, 10);
+
+    const newAdmin = new this.adminModel({
+      ...createAdminDto,
+      role: Role.SUPER_ADMIN,
+      password: hashedPassword,
+    });
+
+    return newAdmin.save();
+  }
+
   async createAdmin(createAdminDto: CreateAdminDto): Promise<Admin> {
     const existingAdmin = await this.adminModel.findOne({
       email: createAdminDto.email,
@@ -102,6 +127,7 @@ export class AuthService {
 
     const newAdmin = new this.adminModel({
       ...createAdminDto,
+      role: Role.ADMIN,
       password: hashedPassword,
     });
 
@@ -112,5 +138,49 @@ export class AuthService {
     // In a more complex system, you might want to invalidate the token here
     // For now, the frontend will handle clearing the tokens
     return;
+  }
+
+  async findAllAdmins() {
+    return this.adminModel
+      .find({ role: { $in: [Role.ADMIN, Role.SUPER_ADMIN] } }, { password: 0 })
+      .exec();
+  }
+
+  async updateAdmin(
+    id: string,
+    updateAdminDto: UpdateAdminDto,
+  ): Promise<Admin> {
+    const admin = await this.adminModel.findById(id);
+    if (!admin) {
+      throw new UnauthorizedException('Admin not found');
+    }
+
+    if (updateAdminDto.password) {
+      updateAdminDto.password = await bcrypt.hash(updateAdminDto.password, 10);
+    }
+
+    const updatedAdmin = await this.adminModel
+      .findByIdAndUpdate(id, updateAdminDto, { new: true })
+      .select('-password');
+
+    if (!updatedAdmin) {
+      throw new UnauthorizedException('Admin not found');
+    }
+
+    return updatedAdmin;
+  }
+
+  async deleteAdmin(id: string) {
+    const admin = await this.adminModel.findById(id);
+    if (!admin) {
+      throw new UnauthorizedException('Admin not found');
+    }
+
+    if (admin.role === Role.SUPER_ADMIN) {
+      throw new UnauthorizedException('Cannot delete super admin');
+    }
+
+    await this.adminModel.findByIdAndDelete(id);
+    return { message: 'Admin deleted successfully' };
   }
 }

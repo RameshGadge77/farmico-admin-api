@@ -20,12 +20,28 @@ export class RegisterUserDto {
   @IsString()
   @MinLength(6)
   password: string;
+
+  @IsString()
+  @IsOptional()
+  companyName?: string;
+
+  @IsString({ each: true })
+  @IsOptional()
+  documents?: string[];
 }
 
 export class CreateUserDto {
   @IsString()
   @IsNotEmpty()
   name: string;
+
+  @IsString()
+  @IsOptional()
+  companyName?: string;
+
+  @IsString({ each: true })
+  @IsOptional()
+  documents?: string[];
 
   @IsEmail()
   @IsNotEmpty()

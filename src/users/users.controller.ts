@@ -11,10 +11,14 @@ import {
   Req,
   UseInterceptors,
   UploadedFile,
+  UploadedFiles,
   BadRequestException,
   Res,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  FileInterceptor,
+  FileFieldsInterceptor,
+} from '@nestjs/platform-express';
 import { Response } from 'express';
 import { UsersService } from './users.service';
 import {
@@ -28,21 +32,105 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 import { RolesGuard } from '../common/roles.guard';
+import { S3Service } from '../s3/s3.service';
 
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly s3Service: S3Service,
+  ) {}
 
   @Post('register')
-  register(@Body() registerUserDto: RegisterUserDto) {
-    return this.usersService.register(registerUserDto);
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'documents', maxCount: 5 }], {
+      fileFilter: (req, file, callback) => {
+        const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+        if (!allowedTypes.includes(file.mimetype)) {
+          return callback(
+            new BadRequestException(
+              'Only PDF, JPEG, or PNG files are allowed!',
+            ),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+      limits: {
+        fileSize: 5 * 1024 * 1024, // optional: limit to 5 MB per file
+      },
+    }),
+  )
+  async register(
+    @Body() registerUserDto: RegisterUserDto,
+    @UploadedFiles() files: { documents?: Express.Multer.File[] },
+  ) {
+    const documentUrls: string[] = [];
+
+    if (files?.documents) {
+      for (const file of files.documents) {
+        const url = await this.s3Service.uploadFile(
+          file.buffer,
+          file.originalname,
+          file.mimetype,
+        );
+        documentUrls.push(url);
+      }
+    }
+
+    return this.usersService.register({
+      ...registerUserDto,
+      documents: documentUrls,
+    });
   }
 
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  create(@Body() createUserDto: CreateUserDto, @Req() req) {
-    return this.usersService.create(createUserDto, req.user._id);
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'documents', maxCount: 5 }], {
+      fileFilter: (req, file, callback) => {
+        const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+        if (!allowedTypes.includes(file.mimetype)) {
+          return callback(
+            new BadRequestException(
+              'Only PDF, JPEG, or PNG files are allowed!',
+            ),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+      limits: {
+        fileSize: 5 * 1024 * 1024, // optional: limit to 5 MB per file
+      },
+    }),
+  )
+  async create(
+    @Body() createUserDto: CreateUserDto,
+    @UploadedFiles() files: { documents?: Express.Multer.File[] },
+    @Req() req,
+  ) {
+    const documentUrls: string[] = [];
+
+    if (files?.documents) {
+      for (const file of files.documents) {
+        const url = await this.s3Service.uploadFile(
+          file.buffer,
+          file.originalname,
+          file.mimetype,
+        );
+        documentUrls.push(url);
+      }
+    }
+
+    return this.usersService.create(
+      {
+        ...createUserDto,
+        documents: documentUrls,
+      },
+      req.user._id,
+    );
   }
 
   @Get()

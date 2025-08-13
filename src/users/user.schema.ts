@@ -29,6 +29,12 @@ export class User extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
   approvedBy: Types.ObjectId;
 
+  @Prop({ required: false })
+  companyName: string;
+
+  @Prop({ type: [String], default: [] })
+  documents: string[];
+
   @Prop({ type: Date })
   approvedAt: Date;
 
