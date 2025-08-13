@@ -9,9 +9,6 @@ export class ProductListing extends Document {
   @Prop({ type: Number, required: true, min: 0, default: 0 })
   availableUnits: number;
 
-  @Prop({ type: Number, required: true, min: 0 })
-  pricePerUnit: number;
-
   @Prop({ type: String, required: false })
   description?: string;
 

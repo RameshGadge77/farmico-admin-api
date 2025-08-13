@@ -22,11 +22,6 @@ export class CreateProductListingDto {
   @Min(0)
   availableUnits: number;
 
-  @Transform(({ value }) => parseFloat(value))
-  @IsNumber()
-  @Min(0)
-  pricePerUnit: number;
-
   @IsString()
   @IsOptional()
   description?: string;
@@ -42,12 +37,6 @@ export class UpdateProductListingDto {
   @Min(0)
   @IsOptional()
   availableUnits?: number;
-
-  @Transform(({ value }) => parseFloat(value))
-  @IsNumber()
-  @Min(0)
-  @IsOptional()
-  pricePerUnit?: number;
 
   @IsString()
   @IsOptional()

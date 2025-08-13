@@ -126,8 +126,9 @@ export class UsersService {
     const query: any = {};
     if (search) {
       query.$or = [
-        { name: new RegExp(search, 'i') },
-        { email: new RegExp(search, 'i') },
+        { name: new RegExp(`^${search}`, 'i') }, // ^ = starts with
+        { email: new RegExp(`^${search}`, 'i') },
+        { companyName: new RegExp(`^${search}`, 'i') },
       ];
     }
     if (role) query.role = role;

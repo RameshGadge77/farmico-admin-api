@@ -9,6 +9,7 @@ import { UsersModule } from './users/users.module';
 import { ProductsModule } from './products/products.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { LicensesModule } from './licenses/licenses.module';
+import { ProductAttributesModule } from './product-attributes/product-attributes.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { LicensesModule } from './licenses/licenses.module';
     ProductsModule,
     DashboardModule,
     LicensesModule,
+    ProductAttributesModule,
   ],
   controllers: [AppController],
   providers: [
@@ -37,6 +39,9 @@ import { LicensesModule } from './licenses/licenses.module';
         whitelist: true,
         transform: true,
         forbidNonWhitelisted: true,
+        transformOptions: {
+          enableImplicitConversion: true,
+        },
       }),
     },
   ],

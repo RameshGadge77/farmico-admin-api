@@ -425,8 +425,6 @@ export class ProductListingsService {
       buyerId: new Types.ObjectId(buyerId),
       sellerId: listing.seller,
       quantity,
-      unitPrice: listing.pricePerUnit,
-      totalAmount: listing.pricePerUnit * quantity,
       status: 'pending',
       notes,
       purchaseDate: new Date(),

@@ -8,6 +8,16 @@ import {
 } from 'class-validator';
 import { PaginationDto } from '../common/pagination.dto';
 
+// export class UserFilterDto extends PaginationDto {
+//   @IsString()
+//   @IsOptional()
+//   search?: string;
+
+//   @IsString()
+//   @IsOptional()
+//   status?: string;
+// }
+
 export class RegisterUserDto {
   @IsString()
   @IsNotEmpty()
@@ -79,8 +89,18 @@ export class ApproveUserDto {
 }
 
 export class UserFilterDto extends PaginationDto {
+  @IsString()
+  @IsOptional()
   search?: string;
+
+  @IsString()
+  @IsOptional()
+  @IsEnum(['admin', 'user', 'super_admin'], { each: true })
   role?: string;
+
+  @IsString()
+  @IsOptional()
+  @IsEnum(['pending', 'approved', 'rejected'], { each: true })
   status?: string;
 }
 

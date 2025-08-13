@@ -13,6 +13,11 @@ import { Admin, AdminSchema } from '../auth/admin.schema';
 import { User, UserSchema } from '../users/user.schema';
 import { S3Module } from '../s3/s3.module';
 import { LicensesModule } from '../licenses/licenses.module';
+import {
+  ProductAttribute,
+  ProductAttributeSchema,
+} from '../product-attributes/schemas/attribute.schema';
+import { ProductAttributesModule } from '../product-attributes/product-attributes.module';
 
 @Module({
   imports: [
@@ -21,9 +26,11 @@ import { LicensesModule } from '../licenses/licenses.module';
       { name: ProductListing.name, schema: ProductListingSchema },
       { name: Admin.name, schema: AdminSchema },
       { name: User.name, schema: UserSchema },
+      { name: ProductAttribute.name, schema: ProductAttributeSchema },
     ]),
     S3Module,
     LicensesModule,
+    ProductAttributesModule,
   ],
   controllers: [ProductsController, ProductListingsController],
   providers: [ProductsService, ProductListingsService],

@@ -12,9 +12,16 @@ import {
   UseInterceptors,
   UploadedFiles,
 } from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import {
+  FileFieldsInterceptor,
+  FilesInterceptor,
+} from '@nestjs/platform-express';
 import { ProductsService } from './products.service';
-import { ProductDto, ProductFilterDto } from './dto/product.dto';
+import {
+  ProductDto,
+  ProductFilterDto,
+  UpdateProductDto,
+} from './dto/product.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
@@ -27,14 +34,17 @@ export class ProductsController {
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  @UseInterceptors(FilesInterceptor('images', 5)) // Allow up to 5 images
+  @UseInterceptors(
+    FileFieldsInterceptor([
+      { name: 'images', maxCount: 5 }, // Handle up to 5 files
+    ]),
+  )
   async create(
-    @Body() productDto: ProductDto,
+    @UploadedFiles() files: { images?: Express.Multer.File[] },
+    @Body() productDto: ProductDto, // Automatically parsed & validated
     @Req() req,
-    @UploadedFiles() files?: Express.Multer.File[],
   ) {
-    // Only the authenticated admin creates the product
-    return this.productsService.create(productDto, req.user._id, files);
+    return this.productsService.create(productDto, req.user._id, files?.images);
   }
 
   @Get()
@@ -50,8 +60,13 @@ export class ProductsController {
   @Put(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
-  update(@Param('id') id: string, @Body() productDto: ProductDto) {
-    return this.productsService.update(id, productDto);
+  @UseInterceptors(FilesInterceptor('images'))
+  async update(
+    @Param('id') id: string,
+    @Body() updateData: UpdateProductDto,
+    @UploadedFiles() images?: Express.Multer.File[],
+  ) {
+    return this.productsService.update(id, updateData, images);
   }
 
   @Delete(':id')

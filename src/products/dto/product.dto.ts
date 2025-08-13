@@ -4,16 +4,12 @@ import {
   IsString,
   IsNumber,
   Min,
-  IsEnum,
+  IsMongoId,
   IsArray,
   IsUrl,
 } from 'class-validator';
 import { PaginationDto } from '../../common/pagination.dto';
-import {
-  PackagingType,
-  QualityType,
-  Category,
-} from '../schemas/product.schema';
+import { Transform } from 'class-transformer';
 
 export class ProductDto {
   @IsString()
@@ -22,19 +18,20 @@ export class ProductDto {
 
   @IsNumber()
   @Min(1)
+  @Transform(({ value }) => parseInt(value, 10))
   lowestTradeableUnit: number;
 
-  @IsEnum(PackagingType)
+  @IsMongoId()
   @IsNotEmpty()
-  packagingType: PackagingType;
+  packagingType: string;
 
-  @IsEnum(Category)
+  @IsMongoId()
   @IsNotEmpty()
-  category: Category;
+  category: string;
 
-  @IsEnum(QualityType)
+  @IsMongoId()
   @IsNotEmpty()
-  qualityType: QualityType;
+  qualityType: string;
 
   @IsArray()
   @IsOptional()
@@ -47,15 +44,56 @@ export class ProductFilterDto extends PaginationDto {
   @IsOptional()
   search?: string;
 
-  @IsEnum(Category)
+  @IsString()
   @IsOptional()
-  category?: Category;
+  category?: string;
 
-  @IsEnum(PackagingType)
+  @IsString()
   @IsOptional()
-  packagingType?: PackagingType;
+  packagingType?: string;
 
-  @IsEnum(QualityType)
+  @IsString()
   @IsOptional()
-  qualityType?: QualityType;
+  qualityType?: string;
+}
+
+export class UpdateProductDto {
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    if (typeof value === 'string') {
+      const num = parseInt(value, 10);
+      if (isNaN(num)) {
+        throw new Error('lowestTradeableUnit must be a valid number');
+      }
+      return num;
+    }
+    return value;
+  })
+  @IsNumber()
+  @Min(1)
+  lowestTradeableUnit?: number;
+
+  @IsOptional()
+  @IsMongoId()
+  packagingType?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  category?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  qualityType?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsUrl({}, { each: true })
+  images?: string[];
 }

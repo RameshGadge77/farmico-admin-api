@@ -136,7 +136,14 @@ export class UsersController {
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
   findAll(@Query() filters: UserFilterDto) {
-    return this.usersService.findAll(filters);
+    const { search, status, role, page, limit } = filters;
+    return this.usersService.findAll({
+      search,
+      status,
+      role,
+      page: page ? parseInt(page.toString(), 10) : 1,
+      limit: limit ? parseInt(limit.toString(), 10) : 10,
+    });
   }
 
   @Get('pending')
