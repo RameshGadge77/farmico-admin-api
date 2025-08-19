@@ -11,8 +11,8 @@ import {
   CreateUserDto,
   UpdateUserDto,
   UserFilterDto,
-  RegisterUserDto,
   ApproveUserDto,
+  RegisterUserDto,
   BulkUploadResponseDto,
 } from './user.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
@@ -29,6 +29,7 @@ export class UsersService {
     const existingUser = await this.userModel.findOne({
       email: registerUserDto.email,
     });
+
     if (existingUser) {
       throw new ConflictException('Email already exists');
     }
@@ -252,10 +253,10 @@ export class UsersService {
 
           for (let i = 0; i < users.length; i++) {
             const userData = users[i];
-            const rowNumber = i + 2; // +2 because CSV starts from row 2 (after header)
+            const rowNumber = i + 2;
 
             try {
-              // Validate required fields
+              // Validate required fields (companyName is optional)
               if (!userData.name || !userData.email || !userData.password) {
                 result.failed++;
                 result.errors.push({
@@ -320,13 +321,16 @@ export class UsersService {
               // Hash password
               const hashedPassword = await bcrypt.hash(userData.password, 10);
 
-              // Create user
+              // Create user with optional companyName
               const newUser = new this.userModel({
                 name: userData.name.trim(),
                 email: userData.email.toLowerCase().trim(),
                 password: hashedPassword,
                 role: role,
-                status: 'pending', // All bulk uploaded users start as pending
+                companyName: userData.companyName
+                  ? userData.companyName.trim()
+                  : undefined, // Handle optional field
+                status: 'pending',
                 createdBy: new Types.ObjectId(adminId),
                 createdAt: new Date(),
               });
@@ -338,6 +342,7 @@ export class UsersService {
                 name: newUser.name,
                 email: newUser.email,
                 role: newUser.role,
+                companyName: newUser.companyName, // Include in response
               });
             } catch (error) {
               result.failed++;

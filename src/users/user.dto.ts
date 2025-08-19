@@ -130,5 +130,6 @@ export class BulkUploadResponseDto {
     name: string;
     email: string;
     role: string;
+    companyName?: string;
   }[];
 }

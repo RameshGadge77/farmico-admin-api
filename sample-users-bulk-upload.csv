@@ -1,0 +1,4 @@
+name,email,password,role,status,companyName,documents,approvedAt,rejectionReason,activeLicense
+John Doe,john@example.com,Password123,user,approved,Acme Corp,"[\"doc1.pdf\", \"doc2.pdf\"]",2023-08-01T10:00:00Z,,
+Jane Smith,jane@example.com,Password456,admin,pending,Globex Inc,"[]",,,
+Bob Lee,bob@example.com,Password789,super_admin,active,,"[\"doc3.pdf\"]",2023-08-10T15:30:00Z,Not applicable,
