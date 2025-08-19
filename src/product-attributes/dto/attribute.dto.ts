@@ -4,6 +4,8 @@ import {
   IsEnum,
   IsOptional,
   IsBoolean,
+  IsNumber,
+  Min,
 } from 'class-validator';
 import { AttributeType } from '../schemas/attribute.schema';
 
@@ -19,6 +21,11 @@ export class CreateAttributeDto {
   @IsEnum(AttributeType)
   @IsNotEmpty()
   type: AttributeType;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  defaultQuantity?: number;
 }
 
 export class UpdateAttributeDto {
@@ -33,6 +40,11 @@ export class UpdateAttributeDto {
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  defaultQuantity?: number;
 }
 
 export class AttributeFilterDto {

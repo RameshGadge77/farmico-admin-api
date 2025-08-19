@@ -95,9 +95,9 @@ export class ProductAttributesService {
       throw new NotFoundException('Attribute not found');
     }
 
-    // Instead of hard delete, we'll soft delete by setting isActive to false
-    await this.attributeModel.findByIdAndUpdate(id, { isActive: false });
-    return { message: 'Attribute deactivated successfully' };
+    // Perform hard delete
+    await this.attributeModel.findByIdAndDelete(id);
+    return { message: 'Attribute deleted successfully' };
   }
 
   // Helper method to get all active attributes of a specific type

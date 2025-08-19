@@ -21,6 +21,9 @@ export class ProductAttribute extends Document {
   @Prop({ required: true, default: true })
   isActive: boolean;
 
+  @Prop({ type: Number, default: null })
+  defaultQuantity: number;
+
   @Prop({ type: Types.ObjectId, ref: 'Admin', required: true })
   createdBy: Types.ObjectId;
 
@@ -33,3 +36,5 @@ export const ProductAttributeSchema =
 
 // Create compound index for unique values within each type
 ProductAttributeSchema.index({ value: 1, type: 1 }, { unique: true });
+ProductAttributeSchema.index({ type: 1, isActive: 1 });
+ProductAttributeSchema.index({ type: 1, defaultQuantity: 1 });

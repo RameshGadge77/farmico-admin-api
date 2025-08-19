@@ -23,6 +23,12 @@ export class ProductListing extends Document {
 
   @Prop({ type: String, enum: ['active', 'inactive'], default: 'active' })
   status: string;
+
+  @Prop({ type: Boolean, default: false })
+  stockApproved: boolean;
+
+  @Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
+  stockApprovedBy: Types.ObjectId;
 }
 
 export const ProductListingSchema =

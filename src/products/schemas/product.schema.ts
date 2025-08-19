@@ -7,10 +7,13 @@ export class Product extends Document {
   name: string;
 
   @Prop({ required: true })
+  sku: string;
+
+  @Prop({ required: true })
   lowestTradeableUnit: number;
 
   @Prop({ type: Types.ObjectId, ref: 'ProductAttribute', required: true })
-  packagingType: Types.ObjectId;
+  packagingUnit: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'ProductAttribute', required: true })
   category: Types.ObjectId;
@@ -26,3 +29,10 @@ export class Product extends Document {
 }
 
 export const ProductSchema = SchemaFactory.createForClass(Product);
+
+// Ensure indexes are created
+ProductSchema.index({ sku: 1 }, { unique: true });
+ProductSchema.index({ name: 1 });
+ProductSchema.index({ packagingUnit: 1 });
+ProductSchema.index({ category: 1 });
+ProductSchema.index({ qualityType: 1 });

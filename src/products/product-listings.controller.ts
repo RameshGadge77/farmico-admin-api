@@ -4,6 +4,7 @@ import {
   Post,
   Body,
   Patch,
+  Put,
   Param,
   Delete,
   UseGuards,
@@ -20,6 +21,7 @@ import {
   UpdateProductListingDto,
   ProductListingFilterDto,
 } from './dto/product-listing.dto';
+import { ListingStockApprovalDto } from './dto/listing-stock-approval.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
@@ -98,5 +100,27 @@ export class ProductListingsController {
       purchaseData.quantity,
       purchaseData.notes,
     );
+  }
+
+  @Put(':id/stock-approval')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async approveStock(
+    @Param('id') id: string,
+    @Body() approvalDto: ListingStockApprovalDto,
+    @Request() req,
+  ) {
+    return this.listingsService.updateStockApproval(
+      id,
+      approvalDto.stockApproved,
+      req.user._id,
+    );
+  }
+
+  @Put(':id/stock-unapproval')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async unapproveStock(@Param('id') id: string, @Request() req) {
+    return this.listingsService.updateStockApproval(id, false, req.user._id);
   }
 }

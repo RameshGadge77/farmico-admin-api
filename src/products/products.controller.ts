@@ -22,6 +22,7 @@ import {
   ProductFilterDto,
   UpdateProductDto,
 } from './dto/product.dto';
+import { StockApprovalDto } from './dto/stock-approval.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
@@ -74,5 +75,27 @@ export class ProductsController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   remove(@Param('id') id: string) {
     return this.productsService.remove(id);
+  }
+
+  @Put(':id/stock-approval')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async approveStock(
+    @Param('id') id: string,
+    @Body() approvalDto: StockApprovalDto,
+    @Req() req,
+  ) {
+    return this.productsService.updateStockApproval(
+      id,
+      approvalDto.stockApproved,
+      req.user._id,
+    );
+  }
+
+  @Put(':id/stock-unapproval')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async unapproveStock(@Param('id') id: string, @Req() req) {
+    return this.productsService.updateStockApproval(id, false, req.user._id);
   }
 }

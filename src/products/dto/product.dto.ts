@@ -7,6 +7,7 @@ import {
   IsMongoId,
   IsArray,
   IsUrl,
+  Matches,
 } from 'class-validator';
 import { PaginationDto } from '../../common/pagination.dto';
 import { Transform } from 'class-transformer';
@@ -16,14 +17,31 @@ export class ProductDto {
   @IsNotEmpty()
   name: string;
 
+  @IsString()
+  @IsOptional()
+  @Transform(({ value }) => {
+    // If value is empty string or null/undefined, return undefined
+    if (!value || value.trim() === '') {
+      return undefined;
+    }
+    return value;
+  })
+  @Matches(/^[A-Z]{2,4}-\d{3,6}$/, {
+    message:
+      'SKU must be in format: XX-000 to XXXX-000000 (e.g., PR-001, RICE-100)',
+    each: false,
+  })
+  sku?: string;
+
   @IsNumber()
   @Min(1)
+  @Transform(({ value }) => parseInt(value, 10))
   @Transform(({ value }) => parseInt(value, 10))
   lowestTradeableUnit: number;
 
   @IsMongoId()
   @IsNotEmpty()
-  packagingType: string;
+  packagingUnit: string;
 
   @IsMongoId()
   @IsNotEmpty()
@@ -46,11 +64,15 @@ export class ProductFilterDto extends PaginationDto {
 
   @IsString()
   @IsOptional()
+  sku?: string;
+
+  @IsString()
+  @IsOptional()
   category?: string;
 
   @IsString()
   @IsOptional()
-  packagingType?: string;
+  packagingUnit?: string;
 
   @IsString()
   @IsOptional()
@@ -82,7 +104,7 @@ export class UpdateProductDto {
 
   @IsOptional()
   @IsMongoId()
-  packagingType?: string;
+  packagingUnit?: string;
 
   @IsOptional()
   @IsMongoId()

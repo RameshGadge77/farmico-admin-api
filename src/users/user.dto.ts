@@ -70,13 +70,26 @@ export class UpdateUserDto {
   @IsOptional()
   name?: string;
 
-  @IsEnum(['user', 'manager', 'viewer'])
+  @IsEmail()
+  @IsOptional()
+  email?: string;
+
+  @IsString()
+  @MinLength(6)
+  @IsOptional()
+  password?: string;
+
+  @IsEnum(['user', 'admin', 'super_admin'])
   @IsOptional()
   role?: string;
 
-  @IsEnum(['pending', 'approved', 'rejected', 'active', 'inactive'])
+  @IsString()
   @IsOptional()
-  status?: string;
+  companyName?: string;
+
+  @IsString({ each: true })
+  @IsOptional()
+  documents?: string[];
 }
 
 export class ApproveUserDto {

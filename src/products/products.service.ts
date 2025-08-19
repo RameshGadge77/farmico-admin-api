@@ -20,15 +20,64 @@ export class ProductsService {
     private s3Service: S3Service,
   ) {}
 
+  private async generateSKU(
+    categoryId: string,
+    packagingUnitId: string,
+  ): Promise<string> {
+    const [category, packagingUnit] = await Promise.all([
+      this.attributeModel.findById(categoryId),
+      this.attributeModel.findById(packagingUnitId),
+    ]);
+
+    if (!category || !packagingUnit) {
+      throw new BadRequestException('Invalid category or packaging type');
+    }
+
+    // Get category prefix (2-3 chars)
+    const categoryPrefix = category.name
+      .substring(0, Math.min(3, category.name.length))
+      .toUpperCase();
+
+    // Get packaging type prefix (1-2 chars)
+    const packagingPrefix = packagingUnit.name
+      .substring(0, Math.min(2, packagingUnit.name.length))
+      .toUpperCase();
+
+    // Create base prefix with category and packaging type
+    const basePrefix = `${categoryPrefix}-${packagingPrefix}`;
+
+    // Find the last SKU with this prefix
+    const lastProduct = await this.productModel
+      .findOne({ sku: new RegExp(`^${basePrefix}-\\d+$`) })
+      .sort({ sku: -1 });
+
+    let number = 1;
+    if (lastProduct) {
+      // Extract the number and increment it
+      const lastNumber = parseInt(lastProduct.sku.split('-').pop(), 10);
+      number = lastNumber + 1;
+    }
+
+    // Format the number with leading zeros (minimum 3 digits)
+    const suffix = number.toString().padStart(3, '0');
+    return `${basePrefix}-${suffix}`;
+  }
+
   async create(
     productDto: ProductDto,
     adminId: string,
     files?: Express.Multer.File[],
   ) {
-    // Convert string IDs to ObjectId (if needed)
+    if (!productDto.sku) {
+      productDto.sku = await this.generateSKU(
+        productDto.category,
+        productDto.packagingUnit,
+      );
+    }
+
     const productData = {
       ...productDto,
-      packagingType: new Types.ObjectId(productDto.packagingType),
+      packagingUnit: new Types.ObjectId(productDto.packagingUnit),
       category: new Types.ObjectId(productDto.category),
       qualityType: new Types.ObjectId(productDto.qualityType),
       createdBy: new Types.ObjectId(adminId),
@@ -66,17 +115,20 @@ export class ProductsService {
       limit = 10,
       search,
       category,
-      packagingType,
+      packagingUnit,
       qualityType,
     } = filters;
     const skip = (page - 1) * limit;
 
     const query: any = {};
     if (search) {
-      query.$or = [{ name: new RegExp(search, 'i') }];
+      query.$or = [
+        { name: new RegExp(search, 'i') },
+        { sku: new RegExp(search, 'i') },
+      ];
     }
 
-    console.log('Filter params:', { category, packagingType, qualityType });
+    console.log('Filter params:', { category, packagingUnit, qualityType });
 
     // Build attribute queries
     let categoryAttr = null;
@@ -99,14 +151,14 @@ export class ProductsService {
         console.log('Category lookup result:', categoryAttr);
       }
 
-      if (packagingType) {
+      if (packagingUnit) {
         packagingAttr = await this.attributeModel
           .findOne({
             type: 'packaging',
             $or: [
-              { value: packagingType },
-              ...(Types.ObjectId.isValid(packagingType)
-                ? [{ _id: new Types.ObjectId(packagingType) }]
+              { value: packagingUnit },
+              ...(Types.ObjectId.isValid(packagingUnit)
+                ? [{ _id: new Types.ObjectId(packagingUnit) }]
                 : []),
             ],
           })
@@ -142,11 +194,11 @@ export class ProductsService {
         console.log('Warning: Category not found:', category);
       }
     }
-    if (packagingType) {
+    if (packagingUnit) {
       if (packagingAttr) {
-        query.packagingType = packagingAttr._id;
+        query.packagingUnit = packagingAttr._id;
       } else {
-        console.log('Warning: Packaging type not found:', packagingType);
+        console.log('Warning: Packaging type not found:', packagingUnit);
       }
     }
     if (qualityType) {
@@ -166,8 +218,8 @@ export class ProductsService {
         this.productModel
           .find(query)
           .populate({
-            path: 'packagingType',
-            select: 'name value type',
+            path: 'packagingUnit',
+            select: 'name value type defaultQuantity',
             model: 'ProductAttribute',
           })
           .populate({
@@ -202,7 +254,7 @@ export class ProductsService {
   async findOne(id: string): Promise<Product> {
     const product = await this.productModel
       .findById(id)
-      .populate('packagingType')
+      .populate('packagingUnit')
       .populate('category')
       .populate('qualityType')
       .populate('createdBy', 'name email');
@@ -226,12 +278,12 @@ export class ProductsService {
     // Prepare update data
     const updateData: any = { ...productDto };
 
-    // Convert ObjectId fields if they exist and are valid
-    if (productDto.packagingType) {
-      if (!Types.ObjectId.isValid(productDto.packagingType)) {
-        throw new BadRequestException('Invalid packaging type ID provided');
+    // Handle packagingUnit update if provided
+    if (productDto.packagingUnit) {
+      if (!Types.ObjectId.isValid(productDto.packagingUnit)) {
+        throw new BadRequestException('Invalid packaging unit ID provided');
       }
-      updateData.packagingType = new Types.ObjectId(productDto.packagingType);
+      updateData.packagingUnit = new Types.ObjectId(productDto.packagingUnit);
     }
 
     if (productDto.category) {
@@ -290,21 +342,9 @@ export class ProductsService {
     // Update the product
     const updatedProduct = await this.productModel
       .findByIdAndUpdate(id, { $set: updateData }, { new: true })
-      .populate({
-        path: 'packagingType',
-        select: 'name value type',
-        model: 'ProductAttribute',
-      })
-      .populate({
-        path: 'category',
-        select: 'name value type',
-        model: 'ProductAttribute',
-      })
-      .populate({
-        path: 'qualityType',
-        select: 'name value type',
-        model: 'ProductAttribute',
-      })
+      .populate('packagingUnit')
+      .populate('category')
+      .populate('qualityType')
       .populate('createdBy', 'name email');
 
     return updatedProduct;
@@ -328,12 +368,38 @@ export class ProductsService {
   async getRecentProducts(limit: number = 5) {
     return this.productModel
       .find()
-      .populate('packagingType')
+      .populate('packagingUnit')
       .populate('category')
       .populate('qualityType')
       .populate('createdBy', 'name email')
       .sort({ createdAt: -1 })
       .limit(limit)
-      .select('name category packagingType qualityType createdBy createdAt');
+      .select('name category packagingUnit qualityType createdBy createdAt');
+  }
+
+  async updateStockApproval(
+    id: string,
+    stockApproved: boolean,
+    adminId: string,
+  ): Promise<Product> {
+    const product = await this.productModel.findById(id);
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+
+    const updateData: any = {
+      stockApproved,
+      stockApprovedBy: stockApproved ? new Types.ObjectId(adminId) : null,
+    };
+
+    const updatedProduct = await this.productModel
+      .findByIdAndUpdate(id, { $set: updateData }, { new: true })
+      .populate('packagingUnit')
+      .populate('category')
+      .populate('qualityType')
+      .populate('createdBy', 'name email')
+      .populate('stockApprovedBy', 'name email');
+
+    return updatedProduct;
   }
 }

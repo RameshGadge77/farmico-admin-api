@@ -162,8 +162,51 @@ export class UsersController {
   @Put(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
-    return this.usersService.update(id, updateUserDto);
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'documents', maxCount: 5 }], {
+      fileFilter: (req, file, callback) => {
+        const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+        if (!allowedTypes.includes(file.mimetype)) {
+          return callback(
+            new BadRequestException(
+              'Only PDF, JPEG, or PNG files are allowed!',
+            ),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+      limits: {
+        fileSize: 5 * 1024 * 1024, // limit to 5 MB per file
+      },
+    }),
+  )
+  async update(
+    @Param('id') id: string,
+    @Body() updateUserDto: UpdateUserDto,
+    @UploadedFiles() files: { documents?: Express.Multer.File[] },
+  ) {
+    let documentUrls: string[] = [];
+
+    // If new documents are uploaded
+    if (files?.documents) {
+      for (const file of files.documents) {
+        const url = await this.s3Service.uploadFile(
+          file.buffer,
+          file.originalname,
+          file.mimetype,
+        );
+        documentUrls.push(url);
+      }
+    }
+
+    // Only include documents in update if new files were uploaded
+    const updateData = {
+      ...updateUserDto,
+      ...(documentUrls.length > 0 && { documents: documentUrls }),
+    };
+
+    return this.usersService.update(id, updateData);
   }
 
   @Put(':id/approve')
