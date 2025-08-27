@@ -10,6 +10,7 @@ import { ProductsModule } from './products/products.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { LicensesModule } from './licenses/licenses.module';
 import { ProductAttributesModule } from './product-attributes/product-attributes.module';
+import { OrderbookModule } from './orderbook/orderbook.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { ProductAttributesModule } from './product-attributes/product-attributes
     DashboardModule,
     LicensesModule,
     ProductAttributesModule,
+    OrderbookModule,
   ],
   controllers: [AppController],
   providers: [

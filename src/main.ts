@@ -30,17 +30,6 @@ async function bootstrap() {
     credentials: true, // If you're using cookies/tokens
   });
 
-  // Add proper validation pipe
-  app.useGlobalPipes(
-    new ValidationPipe({
-      transform: true,
-      whitelist: true,
-      transformOptions: {
-        enableImplicitConversion: true,
-      },
-    }),
-  );
-
   await app.listen(5000);
   console.log(`Server running on http://localhost:5000`);
 }
