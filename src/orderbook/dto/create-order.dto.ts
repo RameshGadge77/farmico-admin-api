@@ -4,20 +4,26 @@ import {
   IsNumber,
   IsString,
   IsOptional,
+  Min,
 } from 'class-validator';
 
 export class CreateOrderDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  userId: string;
+  userId?: string; // Optional since it will be extracted from JWT
 
   @IsString()
   @IsNotEmpty()
   productId: string;
 
+  // For sell orders, specify which product listing is being sold
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  symbol: string;
+  productListingId?: string;
+
+  @IsOptional()
+  @IsString()
+  symbol?: string; // Will be auto-generated if not provided
 
   @IsEnum(['BUY', 'SELL'])
   side: 'BUY' | 'SELL';
@@ -27,9 +33,11 @@ export class CreateOrderDto {
 
   @IsOptional()
   @IsNumber()
+  @Min(0)
   price?: number; // Optional for market orders
 
   @IsNumber()
+  @Min(1)
   quantity: number;
 
   // Removed timeInForce for now - will be added later

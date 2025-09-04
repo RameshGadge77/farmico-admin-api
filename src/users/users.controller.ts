@@ -186,7 +186,7 @@ export class UsersController {
     @Body() updateUserDto: UpdateUserDto,
     @UploadedFiles() files: { documents?: Express.Multer.File[] },
   ) {
-    let documentUrls: string[] = [];
+    const documentUrls: string[] = [];
 
     // If new documents are uploaded
     if (files?.documents) {

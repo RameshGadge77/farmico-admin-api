@@ -143,7 +143,8 @@ export class UsersService {
         .sort({ createdAt: -1 })
         .populate('approvedBy', 'name email')
         .populate('licenses')
-        .populate('activeLicense'),
+        .populate('activeLicense')
+        .populate('fundDetails'),
       this.userModel.countDocuments(query),
     ]);
 
@@ -155,7 +156,8 @@ export class UsersService {
       .findById(id)
       .populate('approvedBy', 'name email')
       .populate('licenses')
-      .populate('activeLicense');
+      .populate('activeLicense')
+      .populate('fundDetails');
     if (!user) {
       throw new NotFoundException('User not found');
     }
@@ -166,6 +168,7 @@ export class UsersService {
     const user = await this.userModel
       .findById(id)
       .populate('activeLicense')
+      .populate('fundDetails')
       .exec();
     if (!user) {
       throw new NotFoundException('User not found');

@@ -43,6 +43,9 @@ export class User extends Document {
 
   @Prop({ type: Types.ObjectId, ref: 'License', required: false })
   activeLicense: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Fund', required: false })
+  activeFund: Types.ObjectId;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
@@ -52,6 +55,15 @@ UserSchema.virtual('licenses', {
   ref: 'License',
   localField: '_id',
   foreignField: 'userId',
+});
+
+// Add virtual field to populate user's fund details
+UserSchema.virtual('fundDetails', {
+  ref: 'Fund',
+  localField: '_id',
+  foreignField: 'ownerId',
+  match: { ownerModel: 'User' },
+  justOne: true,
 });
 
 // Ensure virtual fields are serialized

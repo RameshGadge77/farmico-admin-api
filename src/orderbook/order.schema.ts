@@ -6,8 +6,12 @@ export class Order extends Document {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true })
   userId: Types.ObjectId;
 
-  @Prop({ type: Types.ObjectId, ref: 'Market', required: true })
+  @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
   productId: Types.ObjectId;
+
+  // For sell orders, this references the specific product listing being sold
+  @Prop({ type: Types.ObjectId, ref: 'ProductListing', required: false })
+  productListingId?: Types.ObjectId;
 
   @Prop({ required: true })
   symbol: string;
@@ -29,6 +33,14 @@ export class Order extends Document {
     default: 'OPEN',
   })
   status: string;
+
+  // Track filled quantity for partial fills
+  @Prop({ type: Number, default: 0 })
+  filledQuantity: number;
+
+  // Remaining quantity (quantity - filledQuantity)
+  @Prop({ type: Number })
+  remainingQuantity: number;
 
   // Removed timeInForce for now - will be added later
   // @Prop({ enum: ['GTC', 'IOC', 'FOK'], default: 'GTC' })

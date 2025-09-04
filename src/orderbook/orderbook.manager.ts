@@ -15,7 +15,11 @@ class InMemoryOrderBook {
 
   async zrange(key: string, start: number, stop: number) {
     const orders = this.orderBooks.get(key) || [];
-    return orders.slice(start, stop + 1).map((o) => o.member);
+    // Handle negative indices like Redis
+    const length = orders.length;
+    const actualStart = start < 0 ? Math.max(0, length + start) : start;
+    const actualStop = stop < 0 ? length + stop : stop;
+    return orders.slice(actualStart, actualStop + 1).map((o) => o.member);
   }
 
   async zrem(key: string, member: string) {
@@ -91,9 +95,34 @@ export class OrderBookManager {
         ? this.getBuyKey(order.symbol)
         : this.getSellKey(order.symbol);
 
-    return safeRedisOperation(
-      () => redis.zrem(key, JSON.stringify(order)),
-      () => fallbackOrderBook.zrem(key, JSON.stringify(order)),
+    // Get all orders and find the one with matching ID
+    const allOrders = await this.getAllOrders(order.symbol, order.side);
+    const orderToRemove = allOrders.find((o) => o._id === order._id);
+    
+    if (orderToRemove) {
+      return safeRedisOperation(
+        () => redis.zrem(key, JSON.stringify(orderToRemove)),
+        () => fallbackOrderBook.zrem(key, JSON.stringify(orderToRemove)),
+      );
+    } else {
+      console.warn(`Order ${order._id} not found in Redis for removal`);
+      return Promise.resolve(0);
+    }
+  }
+
+  static async getAllOrders(symbol: string, side: 'BUY' | 'SELL') {
+    const key =
+      side === 'BUY' ? this.getBuyKey(symbol) : this.getSellKey(symbol);
+
+    const result = await safeRedisOperation(
+      () => redis.zrange(key, 0, -1),
+      () => fallbackOrderBook.zrange(key, 0, -1),
     );
+
+    return result.map((order: string) => JSON.parse(order));
+  }
+
+  static getRedisClient() {
+    return redis;
   }
 }

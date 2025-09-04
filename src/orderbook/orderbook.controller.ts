@@ -4,36 +4,68 @@ import {
   Get,
   Param,
   Post,
+  Put,
   Delete,
   Query,
   BadRequestException,
-  NotFoundException,
+  UseGuards,
+  Request,
 } from '@nestjs/common';
 import { MatchingService } from './matching.service';
 import { CreateOrderDto } from './dto/create-order.dto';
-import { MarketService } from './market.service';
+import { UpdateOrderDto } from './dto/update-order.dto';
+import { ProductMarketService } from './product-market.service';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { Order } from './order.schema';
 import { Trade } from './trade.schema';
+import { OrderBookManager } from './orderbook.manager';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 @Controller('orders')
 export class OrderbookController {
   constructor(
     private readonly matchingService: MatchingService,
-    private readonly marketService: MarketService,
+    private readonly productMarketService: ProductMarketService,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
   ) {}
 
   @Post()
-  async placeOrder(@Body() orderDto: CreateOrderDto) {
-    return this.matchingService.placeOrder(orderDto);
+  @UseGuards(JwtAuthGuard)
+  async placeOrder(@Body() orderDto: CreateOrderDto, @Request() req) {
+    try {
+      // Extract user ID from JWT token
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      console.log('Authenticated user ID:', userId);
+      console.log('Full user object:', req.user);
+
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+
+      // Override userId from request body with authenticated user's ID
+      const orderWithAuth = {
+        ...orderDto,
+        userId: userId.toString(),
+      };
+
+      console.log('Placing order:', orderWithAuth);
+      const result = await this.matchingService.placeOrder(orderWithAuth);
+      console.log('Order placed successfully:', result._id);
+      return result;
+    } catch (error) {
+      console.error('Error placing order:', error.message);
+      throw new BadRequestException(`Failed to place order: ${error.message}`);
+    }
   }
 
   @Get('markets')
   async getMarkets() {
-    return this.marketService.getAllMarkets();
+    return this.productMarketService.getAllTradableProducts();
   }
 
   @Get('all')
@@ -58,7 +90,7 @@ export class OrderbookController {
       if (symbol) filter.symbol = symbol;
       if (status) filter.status = status;
       if (side) filter.side = side;
-      if (userId) filter.userId = userId;
+      if (userId) filter.userId = new Types.ObjectId(userId);
       if (startDate || endDate) {
         filter.createdAt = {};
         if (startDate) filter.createdAt.$gte = new Date(startDate);
@@ -222,18 +254,23 @@ export class OrderbookController {
       return {
         trades: trades
           .filter((trade) => {
-            // Filter out trades with invalid data
+            // Filter out trades with invalid data or missing order references
             const price = Number(trade.price);
             const quantity = Number(trade.quantity);
+            const hasValidOrders = trade.buyOrderId && trade.sellOrderId;
             return (
-              !isNaN(price) && !isNaN(quantity) && price > 0 && quantity > 0
+              !isNaN(price) &&
+              !isNaN(quantity) &&
+              price > 0 &&
+              quantity > 0 &&
+              hasValidOrders
             );
           })
           .map((trade) => ({
             _id: trade._id,
             symbol,
-            buyOrderId: trade.buyOrderId._id,
-            sellOrderId: trade.sellOrderId._id,
+            buyOrderId: trade.buyOrderId?._id || trade.buyOrderId,
+            sellOrderId: trade.sellOrderId?._id || trade.sellOrderId,
             buyUserId: (trade.buyOrderId as any)?.userId,
             sellUserId: (trade.sellOrderId as any)?.userId,
             price: Number(trade.price),
@@ -285,7 +322,7 @@ export class OrderbookController {
       const skip = (pageNum - 1) * limitNum;
 
       // Build filter query
-      const filter: any = { userId };
+      const filter: any = { userId: new Types.ObjectId(userId) };
       if (symbol) filter.symbol = symbol;
       if (status) filter.status = status;
       if (side) filter.side = side;
@@ -324,6 +361,46 @@ export class OrderbookController {
     }
   }
 
+  @Get('users/:userId/orders')
+  async getUserOrders(
+    @Param('userId') userId: string,
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 50,
+    @Query('symbol') symbol?: string,
+    @Query('status') status?: string,
+    @Query('side') side?: string,
+  ) {
+    try {
+      const pageNum = Math.max(1, page);
+      const limitNum = Math.min(Math.max(1, limit), 100);
+      const skip = (pageNum - 1) * limitNum;
+
+      // Convert userId string to ObjectId for proper database matching
+      const filter: any = { userId: new Types.ObjectId(userId) };
+      if (symbol) filter.symbol = symbol;
+      if (status) filter.status = status;
+      if (side) filter.side = side;
+
+      const orders = await this.orderModel
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .populate('productId', 'name category')
+        .exec();
+
+      return orders.map((order) => ({
+        ...order.toObject(),
+        filledQuantity: order.status === 'FILLED' ? order.quantity : 0,
+        remainingQuantity: order.status === 'OPEN' ? order.quantity : 0,
+      }));
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get user orders: ${error.message}`,
+      );
+    }
+  }
+
   @Get('orderbook/:symbol')
   async getOrderBook(
     @Param('symbol') symbol: string,
@@ -338,11 +415,13 @@ export class OrderbookController {
         .find({
           symbol,
           side: 'BUY',
-          status: 'OPEN',
+          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
         })
         .sort({ price: -1, createdAt: 1 })
         .limit(maxDepth)
-        .select('price quantity createdAt userId')
+        .select(
+          'price quantity filledQuantity remainingQuantity createdAt userId',
+        )
         .exec();
 
       // Get sell orders (sorted by lowest price first)
@@ -350,11 +429,13 @@ export class OrderbookController {
         .find({
           symbol,
           side: 'SELL',
-          status: 'OPEN',
+          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
         })
         .sort({ price: 1, createdAt: 1 })
         .limit(maxDepth)
-        .select('price quantity createdAt userId')
+        .select(
+          'price quantity filledQuantity remainingQuantity createdAt userId',
+        )
         .exec();
 
       // Group orders by price level and calculate cumulative quantities
@@ -364,11 +445,19 @@ export class OrderbookController {
       ) => {
         const grouped = orders.reduce((acc, order) => {
           const price = order.price;
-          if (!acc[price]) {
-            acc[price] = { price, quantity: 0, count: 0 };
+          // Calculate remaining quantity (use remainingQuantity if available, otherwise calculate it)
+          const remainingQty =
+            order.remainingQuantity ??
+            order.quantity - (order.filledQuantity || 0);
+
+          // Only include orders with remaining quantity > 0
+          if (remainingQty > 0) {
+            if (!acc[price]) {
+              acc[price] = { price, quantity: 0, count: 0 };
+            }
+            acc[price].quantity += remainingQty;
+            acc[price].count += 1;
           }
-          acc[price].quantity += order.quantity;
-          acc[price].count += 1;
           return acc;
         }, {});
 
@@ -424,43 +513,28 @@ export class OrderbookController {
     }
   }
 
+  @Put(':id')
+  async updateOrder(
+    @Param('id') orderId: string,
+    @Body() updateOrderDto: UpdateOrderDto,
+    @Query('userId') userId?: string,
+  ) {
+    try {
+      return await this.matchingService.updateOrder(
+        orderId,
+        updateOrderDto,
+        userId,
+      );
+    } catch (error) {
+      throw new BadRequestException(`Failed to update order: ${error.message}`);
+    }
+  }
+
   @Delete(':id')
   async cancelOrder(@Param('id') orderId: string) {
     try {
-      const order = await this.orderModel.findById(orderId);
-      if (!order) {
-        throw new NotFoundException(`Order with ID ${orderId} not found`);
-      }
-
-      if (order.status === 'FILLED') {
-        throw new BadRequestException('Cannot cancel a filled order');
-      }
-
-      if (order.status === 'CANCELLED') {
-        throw new BadRequestException('Order is already cancelled');
-      }
-
-      // Update order status to cancelled
-      order.status = 'CANCELLED';
-      await order.save();
-
-      // Remove from Redis order book if it's still open
-      if (order.status === 'OPEN' || order.status === 'PARTIALLY_FILLED') {
-        await this.matchingService.removeOrderFromBook(order);
-      }
-
-      return {
-        message: 'Order cancelled successfully',
-        orderId: orderId,
-        status: 'CANCELLED',
-      };
+      return await this.matchingService.cancelOrder(orderId);
     } catch (error) {
-      if (
-        error instanceof NotFoundException ||
-        error instanceof BadRequestException
-      ) {
-        throw error;
-      }
       throw new BadRequestException(`Failed to cancel order: ${error.message}`);
     }
   }
@@ -665,6 +739,585 @@ export class OrderbookController {
     } catch (error) {
       throw new BadRequestException(
         `Failed to generate mock data: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('products/:productId/listings')
+  async getProductListings(@Param('productId') productId: string) {
+    try {
+      return await this.productMarketService.getAvailableListingsForProduct(
+        productId,
+      );
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get product listings: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('products/:productId/symbol')
+  async getProductSymbol(@Param('productId') productId: string) {
+    try {
+      const symbol =
+        await this.productMarketService.generateProductSymbol(productId);
+      return { symbol };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to generate symbol: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('cleanup-duplicate-trades')
+  async cleanupDuplicateTrades() {
+    try {
+      console.log('Starting duplicate trades cleanup...');
+
+      // Find and remove duplicate trades
+      const duplicates = await this.tradeModel.aggregate([
+        {
+          $group: {
+            _id: {
+              buyOrderId: '$buyOrderId',
+              sellOrderId: '$sellOrderId',
+              price: '$price',
+              quantity: '$quantity',
+              symbol: '$symbol',
+            },
+            duplicateIds: { $addToSet: '$_id' },
+            count: { $sum: 1 },
+          },
+        },
+        {
+          $match: { count: { $gt: 1 } },
+        },
+      ]);
+
+      let totalRemoved = 0;
+      for (const duplicate of duplicates) {
+        // Keep the first trade, remove the rest
+        const idsToRemove = duplicate.duplicateIds.slice(1);
+        await this.tradeModel.deleteMany({
+          _id: { $in: idsToRemove },
+        });
+        totalRemoved += idsToRemove.length;
+        console.log(`Removed ${idsToRemove.length} duplicates for trade group`);
+      }
+
+      console.log(
+        `Cleanup completed! Removed ${totalRemoved} duplicate trades.`,
+      );
+      return {
+        success: true,
+        message: `Cleanup completed! Removed ${totalRemoved} duplicate trades.`,
+        duplicateGroups: duplicates.length,
+        totalRemoved,
+      };
+    } catch (error) {
+      console.error('Error during cleanup:', error);
+      throw new BadRequestException(`Cleanup failed: ${error.message}`);
+    }
+  }
+
+  @Post('emergency-stop-matching')
+  async emergencyStopMatching() {
+    try {
+      (this.matchingService as any).matchingEnabled = false;
+      return {
+        success: true,
+        message: 'Matching engine stopped - no new trades will be created',
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to stop matching: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('enable-matching')
+  async enableMatching() {
+    try {
+      (this.matchingService as any).matchingEnabled = true;
+      return {
+        success: true,
+        message: 'Matching engine enabled',
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to enable matching: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('debug/redis-orders/:symbol')
+  async getRedisOrders(@Param('symbol') symbol: string) {
+    try {
+      const buyOrders = await OrderBookManager.getAllOrders(symbol, 'BUY');
+      const sellOrders = await OrderBookManager.getAllOrders(symbol, 'SELL');
+
+      return {
+        symbol,
+        buyOrders: buyOrders || [],
+        sellOrders: sellOrders || [],
+        totalBuyOrders: buyOrders?.length || 0,
+        totalSellOrders: sellOrders?.length || 0,
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get Redis orders: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('debug/force-match/:symbol')
+  async forceMatch(@Param('symbol') symbol: string) {
+    try {
+      await (this.matchingService as any).match(symbol);
+      return {
+        success: true,
+        message: `Forced matching for symbol ${symbol}`,
+      };
+    } catch (error) {
+      throw new BadRequestException(`Failed to force match: ${error.message}`);
+    }
+  }
+
+  @Get('debug/matching-status')
+  async getMatchingStatus() {
+    try {
+      const isEnabled = (this.matchingService as any).matchingEnabled;
+      return {
+        success: true,
+        matchingEnabled: isEnabled,
+        message: `Matching engine is ${isEnabled ? 'enabled' : 'disabled'}`,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message,
+      };
+    }
+  }
+
+  @Get('debug/redis-orderbook/:symbol')
+  async getRedisOrderbook(@Param('symbol') symbol: string) {
+    try {
+      const buyOrders = await OrderBookManager.getAllOrders(symbol, 'BUY');
+      const sellOrders = await OrderBookManager.getAllOrders(symbol, 'SELL');
+
+      return {
+        success: true,
+        symbol,
+        redis: {
+          buyOrders: buyOrders.length,
+          sellOrders: sellOrders.length,
+          topBuy: buyOrders[0] || null,
+          topSell: sellOrders[0] || null,
+        },
+        orders: {
+          buy: buyOrders,
+          sell: sellOrders,
+        },
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get Redis orderbook: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('debug/clean-redis/:symbol')
+  async cleanRedisOrderbook(@Param('symbol') symbol: string) {
+    try {
+      // Get all orders from MongoDB that are still OPEN
+      const openOrders = await this.orderModel.find({
+        symbol,
+        status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+      });
+
+      // Clear Redis orderbook completely
+      const buyKey = OrderBookManager.getBuyKey(symbol);
+      const sellKey = OrderBookManager.getSellKey(symbol);
+
+      // Clear Redis keys (assuming we have access to redis client)
+      // For now, let's get all orders and remove them one by one
+      const buyOrders = await OrderBookManager.getAllOrders(symbol, 'BUY');
+      const sellOrders = await OrderBookManager.getAllOrders(symbol, 'SELL');
+
+      // Remove all orders from Redis
+      for (const order of buyOrders) {
+        await OrderBookManager.removeOrder(order);
+      }
+      for (const order of sellOrders) {
+        await OrderBookManager.removeOrder(order);
+      }
+
+      // Re-add only the OPEN orders from MongoDB
+      for (const order of openOrders) {
+        await OrderBookManager.addOrder({
+          ...order.toObject(),
+          symbol: order.symbol,
+        });
+      }
+
+      return {
+        success: true,
+        message: `Cleaned Redis orderbook for ${symbol}`,
+        removed: buyOrders.length + sellOrders.length,
+        readded: openOrders.length,
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to clean Redis orderbook: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('debug/flush-redis')
+  async flushRedis() {
+    try {
+      console.log('🧹 FLUSHING ENTIRE REDIS DATABASE...');
+
+      // Get Redis client from OrderBookManager
+      const redis = OrderBookManager.getRedisClient();
+
+      // Get database info before flush
+      const dbSizeBefore = await redis.dbsize();
+      console.log(`Redis DB size before flush: ${dbSizeBefore} keys`);
+
+      // Flush all keys in current database
+      await redis.flushdb();
+
+      // Verify flush
+      const dbSizeAfter = await redis.dbsize();
+      console.log(`Redis DB size after flush: ${dbSizeAfter} keys`);
+
+      return {
+        message: 'Redis database flushed successfully',
+        keysBefore: dbSizeBefore,
+        keysAfter: dbSizeAfter,
+        cleared: dbSizeBefore - dbSizeAfter,
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to flush Redis database: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('debug/flush-redis-all')
+  async flushRedisAll() {
+    try {
+      console.log('🚨 FLUSHING ALL REDIS DATABASES...');
+
+      // Get Redis client from OrderBookManager
+      const redis = OrderBookManager.getRedisClient();
+
+      // Get info about all databases
+      const info = await redis.info('keyspace');
+      console.log('Redis keyspace info before flush:', info);
+
+      // Flush ALL databases (use with caution!)
+      await redis.flushall();
+
+      // Verify flush
+      const infoAfter = await redis.info('keyspace');
+      console.log('Redis keyspace info after flush:', infoAfter);
+
+      return {
+        message: 'ALL Redis databases flushed successfully',
+        warning: 'This cleared ALL Redis databases, not just the current one',
+        infoBefore: info,
+        infoAfter: infoAfter,
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to flush all Redis databases: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('debug/redis-info')
+  async getRedisInfo() {
+    try {
+      const redis = OrderBookManager.getRedisClient();
+
+      // Get comprehensive Redis info
+      const [dbSize, info, memory, keyspace, allKeys] = await Promise.all([
+        redis.dbsize(),
+        redis.info(),
+        redis.info('memory'),
+        redis.info('keyspace'),
+        redis.keys('*'),
+      ]);
+
+      // Parse keys by pattern
+      const keysByPattern = {
+        orderbook: allKeys.filter((key) => key.includes('orderbook')),
+        orders: allKeys.filter((key) => key.includes('orders')),
+        other: allKeys.filter(
+          (key) => !key.includes('orderbook') && !key.includes('orders'),
+        ),
+      };
+
+      return {
+        dbSize,
+        totalKeys: allKeys.length,
+        keysByPattern,
+        allKeys,
+        info: {
+          server: info
+            .split('\n')
+            .filter((line) => line.startsWith('redis_version')),
+          memory: memory
+            .split('\n')
+            .filter(
+              (line) =>
+                line.startsWith('used_memory_human') ||
+                line.startsWith('used_memory_peak_human'),
+            ),
+          keyspace: keyspace,
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get Redis info: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('debug/clean-mongodb')
+  async cleanMongoDB(@Query('symbol') symbol?: string) {
+    try {
+      console.log('🧹 CLEANING MONGODB...');
+
+      let orderFilter = {};
+      let tradeFilter = {};
+
+      if (symbol) {
+        orderFilter = { symbol };
+        tradeFilter = { symbol };
+        console.log(`Cleaning data for symbol: ${symbol}`);
+      } else {
+        console.log('Cleaning ALL data from MongoDB');
+      }
+
+      // Get counts before deletion
+      const [ordersBefore, tradesBefore] = await Promise.all([
+        this.orderModel.countDocuments(orderFilter),
+        this.tradeModel.countDocuments(tradeFilter),
+      ]);
+
+      console.log(
+        `Before cleanup: ${ordersBefore} orders, ${tradesBefore} trades`,
+      );
+
+      // Delete all matching documents
+      const [orderResult, tradeResult] = await Promise.all([
+        this.orderModel.deleteMany(orderFilter),
+        this.tradeModel.deleteMany(tradeFilter),
+      ]);
+
+      console.log(
+        `Deleted: ${orderResult.deletedCount} orders, ${tradeResult.deletedCount} trades`,
+      );
+
+      return {
+        message: 'MongoDB cleaned successfully',
+        symbol: symbol || 'ALL',
+        deleted: {
+          orders: orderResult.deletedCount,
+          trades: tradeResult.deletedCount,
+        },
+        before: {
+          orders: ordersBefore,
+          trades: tradesBefore,
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to clean MongoDB: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('debug/nuke-everything')
+  async nukeEverything() {
+    try {
+      console.log('💥 NUCLEAR OPTION: CLEANING EVERYTHING...');
+
+      // Step 1: Stop matching
+      (this.matchingService as any).matchingEnabled = false;
+      console.log('✅ Matching engine stopped');
+
+      // Step 2: Get counts before
+      const [ordersBefore, tradesBefore, redisKeysBefore] = await Promise.all([
+        this.orderModel.countDocuments({}),
+        this.tradeModel.countDocuments({}),
+        OrderBookManager.getRedisClient().dbsize(),
+      ]);
+
+      console.log(
+        `Before nuke: ${ordersBefore} orders, ${tradesBefore} trades, ${redisKeysBefore} Redis keys`,
+      );
+
+      // Step 3: Delete everything from MongoDB
+      const [orderResult, tradeResult] = await Promise.all([
+        this.orderModel.deleteMany({}),
+        this.tradeModel.deleteMany({}),
+      ]);
+
+      // Step 4: Flush Redis
+      await OrderBookManager.getRedisClient().flushdb();
+
+      // Step 5: Re-enable matching
+      (this.matchingService as any).matchingEnabled = true;
+      console.log('✅ Matching engine re-enabled');
+
+      // Step 6: Verify cleanup
+      const [ordersAfter, tradesAfter, redisKeysAfter] = await Promise.all([
+        this.orderModel.countDocuments({}),
+        this.tradeModel.countDocuments({}),
+        OrderBookManager.getRedisClient().dbsize(),
+      ]);
+
+      return {
+        message: '💥 NUCLEAR CLEANUP COMPLETED',
+        warning: 'ALL orders and trades have been deleted from the system',
+        deleted: {
+          orders: orderResult.deletedCount,
+          trades: tradeResult.deletedCount,
+          redisKeys: redisKeysBefore,
+        },
+        after: {
+          orders: ordersAfter,
+          trades: tradesAfter,
+          redisKeys: redisKeysAfter,
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to nuke everything: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('market-stats/:productId')
+  async getMarketStatistics(@Param('productId') productId: string) {
+    try {
+      // Validate productId format
+      if (!Types.ObjectId.isValid(productId)) {
+        throw new BadRequestException('Invalid product ID format');
+      }
+
+      // Get the symbol for this product
+      const symbol =
+        await this.productMarketService.generateProductSymbol(productId);
+
+      // Get the last 24 hours and 52 weeks timestamps
+      const now = new Date();
+      const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const oneYearAgo = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+
+      // Get all trades for this symbol
+      const allTrades = await this.tradeModel
+        .find({ symbol })
+        .sort({ createdAt: -1 })
+        .exec();
+
+      // Get trades from last 24 hours
+      const tradesLast24h = allTrades.filter(
+        (trade) => (trade as any).createdAt >= oneDayAgo,
+      );
+
+      // Get trades from last 52 weeks
+      const tradesLast52w = allTrades.filter(
+        (trade) => (trade as any).createdAt >= oneYearAgo,
+      );
+
+      // Calculate statistics
+      const lastTrade = allTrades[0];
+      const lastPrice = lastTrade ? lastTrade.price : 0;
+
+      // 24h statistics
+      const trades24h = tradesLast24h;
+      const volume24h = trades24h.reduce(
+        (sum, trade) => sum + trade.quantity,
+        0,
+      );
+      const prices24h = trades24h.map((trade) => trade.price);
+      const high24h = prices24h.length > 0 ? Math.max(...prices24h) : 0;
+      const low24h = prices24h.length > 0 ? Math.min(...prices24h) : 0;
+
+      // Find open price (first trade 24h ago, or use last price if no trades)
+      const openPrice =
+        trades24h.length > 0
+          ? trades24h[trades24h.length - 1].price
+          : lastPrice;
+      const change24h = lastPrice - openPrice;
+      const changePercent24h =
+        openPrice > 0 ? (change24h / openPrice) * 100 : 0;
+
+      // 52 week statistics
+      const prices52w = tradesLast52w.map((trade) => trade.price);
+      const high52w = prices52w.length > 0 ? Math.max(...prices52w) : 0;
+      const low52w = prices52w.length > 0 ? Math.min(...prices52w) : 0;
+
+      return {
+        productId,
+        symbol,
+        lastPrice: Number(lastPrice.toFixed(2)),
+        change24h: Number(change24h.toFixed(2)),
+        changePercent24h: Number(changePercent24h.toFixed(2)),
+        high24h: Number(high24h.toFixed(2)),
+        low24h: Number(low24h.toFixed(2)),
+        volume24h,
+        openPrice: Number(openPrice.toFixed(2)),
+        high52w: Number(high52w.toFixed(2)),
+        low52w: Number(low52w.toFixed(2)),
+        lastUpdate: lastTrade ? (lastTrade as any).createdAt : null,
+        totalTrades: allTrades.length,
+        trades24h: trades24h.length,
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get market statistics: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('market-stats')
+  async getAllMarketStatistics() {
+    try {
+      // Get all unique symbols from trades
+      const symbols = await this.tradeModel.distinct('symbol');
+
+      // Get statistics for each symbol
+      const allStats = await Promise.all(
+        symbols.map(async (symbol) => {
+          // Get productId from symbol (you might need to adjust this based on your symbol format)
+          const product =
+            await this.productMarketService.getProductBySymbol(symbol);
+          const productId = product ? product._id.toString() : null;
+
+          if (productId) {
+            return this.getMarketStatistics(productId);
+          }
+          return null;
+        }),
+      );
+
+      // Filter out null results
+      return allStats.filter((stat) => stat !== null);
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get all market statistics: ${error.message}`,
       );
     }
   }

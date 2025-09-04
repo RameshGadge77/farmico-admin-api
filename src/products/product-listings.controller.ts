@@ -63,6 +63,64 @@ export class ProductListingsController {
     return this.listingsService.findByProduct(productId);
   }
 
+  @Get('user/:userId/count')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async getUserListingsCount(
+    @Param('userId') userId: string,
+    @Request() req,
+    @Query('status') status?: string,
+    @Query('stockApproved') stockApproved?: boolean,
+  ) {
+    // Users can only access their own count unless they're admin
+    if (req.user.role === Role.USER && req.user._id !== userId) {
+      throw new ForbiddenException(
+        'You can only access your own listings count',
+      );
+    }
+
+    return this.listingsService.getUserListingsCount(
+      userId,
+      status,
+      stockApproved,
+    );
+  }
+
+  @Get('user/:userId/available-count')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async getUserAvailableListingsCount(
+    @Param('userId') userId: string,
+    @Request() req,
+  ) {
+    // Users can only access their own count unless they're admin
+    if (req.user.role === Role.USER && req.user._id !== userId) {
+      throw new ForbiddenException(
+        'You can only access your own listings count',
+      );
+    }
+
+    return this.listingsService.getUserAvailableListingsCount(userId);
+  }
+
+  @Get('user/:userId/product/:productId/available-units-sum')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async getUserAvailableUnitsSum(
+    @Param('userId') userId: string,
+    @Param('productId') productId: string,
+    @Request() req,
+  ) {
+    // Users can only access their own count unless they're admin
+    if (req.user.role === Role.USER && req.user._id !== userId) {
+      throw new ForbiddenException(
+        'You can only access your own available units sum',
+      );
+    }
+
+    return this.listingsService.getUserAvailableUnitsSum(userId, productId);
+  }
+
   @Get(':id')
   async findOne(@Param('id') id: string) {
     return this.listingsService.findOne(id);
@@ -122,5 +180,19 @@ export class ProductListingsController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async unapproveStock(@Param('id') id: string, @Request() req) {
     return this.listingsService.updateStockApproval(id, false, req.user._id);
+  }
+
+  @Post('sync-inventory')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async syncInventoryFromListings(@Request() req) {
+    return this.listingsService.syncInventoryFromApprovedListings();
+  }
+
+  @Post(':id/sync-inventory')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async syncSingleListingInventory(@Param('id') id: string, @Request() req) {
+    return this.listingsService.syncSingleListingInventory(id, req.user._id);
   }
 }

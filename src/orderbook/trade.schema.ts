@@ -9,6 +9,12 @@ export class Trade extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Order', required: true })
   sellOrderId: Types.ObjectId;
 
+  @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
+  productId: Types.ObjectId;
+
+  @Prop({ required: true })
+  symbol: string;
+
   @Prop({ required: true })
   price: number;
 
@@ -17,3 +23,15 @@ export class Trade extends Document {
 }
 
 export const TradeSchema = SchemaFactory.createForClass(Trade);
+
+// Add compound index to prevent duplicate trades
+TradeSchema.index(
+  {
+    buyOrderId: 1,
+    sellOrderId: 1,
+    price: 1,
+    quantity: 1,
+    createdAt: 1,
+  },
+  { unique: true },
+);

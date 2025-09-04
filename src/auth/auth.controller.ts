@@ -1,13 +1,13 @@
-import { 
-  Controller, 
-  Post, 
+import {
+  Controller,
+  Post,
   Get,
   Put,
   Delete,
-  Body, 
+  Body,
   UseGuards,
   Param,
-  BadRequestException
+  BadRequestException,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { LoginDto, CreateAdminDto, UpdateAdminDto } from './auth.dto';
@@ -57,7 +57,7 @@ export class AuthController {
   @Roles(Role.SUPER_ADMIN)
   async updateAdmin(
     @Param('id') id: string,
-    @Body() updateAdminDto: UpdateAdminDto
+    @Body() updateAdminDto: UpdateAdminDto,
   ) {
     return this.authService.updateAdmin(id, updateAdminDto);
   }

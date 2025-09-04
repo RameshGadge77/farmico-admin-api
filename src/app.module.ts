@@ -11,6 +11,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { LicensesModule } from './licenses/licenses.module';
 import { ProductAttributesModule } from './product-attributes/product-attributes.module';
 import { OrderbookModule } from './orderbook/orderbook.module';
+import { FundsModule } from './funds/funds.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { OrderbookModule } from './orderbook/orderbook.module';
     LicensesModule,
     ProductAttributesModule,
     OrderbookModule,
+    FundsModule,
   ],
   controllers: [AppController],
   providers: [

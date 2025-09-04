@@ -3,7 +3,6 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
-  ConflictException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -11,6 +10,7 @@ import { ProductListing } from './schemas/product-listing.schema';
 import { Product } from './schemas/product.schema';
 import { Admin } from '../auth/admin.schema';
 import { User } from '../users/user.schema';
+import { SellerInventoryService } from './seller-inventory.service';
 import {
   CreateProductListingDto,
   UpdateProductListingDto,
@@ -18,7 +18,6 @@ import {
 } from './dto/product-listing.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
-import { LicensesService } from '../licenses/licenses.service';
 
 @Injectable()
 export class ProductListingsService {
@@ -29,7 +28,7 @@ export class ProductListingsService {
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
     @InjectModel(User.name) private userModel: Model<User>,
     private s3Service: S3Service,
-    private licensesService: LicensesService,
+    private sellerInventoryService: SellerInventoryService,
   ) {}
 
   // Helper method to check if user is an admin
@@ -38,6 +37,35 @@ export class ProductListingsService {
       const admin = await this.adminModel.findById(userId);
       return !!admin;
     } catch (error) {
+      return false;
+    }
+  }
+
+  // Helper method to check if user has an active license
+  private async hasActiveLicense(userId: string): Promise<boolean> {
+    try {
+      const user = await this.userModel
+        .findById(userId)
+        .populate('activeLicense');
+
+      if (!user || !user.activeLicense) {
+        return false;
+      }
+
+      // Check if the active license is still valid (not expired)
+      const license = user.activeLicense as any;
+      if (license.expiryDate && new Date() > new Date(license.expiryDate)) {
+        return false;
+      }
+
+      // Check if license status is active
+      if (license.status !== 'active') {
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Error checking active license:', error);
       return false;
     }
   }
@@ -107,12 +135,12 @@ export class ProductListingsService {
     const userIsAdmin = await this.isAdmin(sellerId);
 
     if (!userIsAdmin) {
-      // Check if user has any valid license (any license type allows creating listings)
-      const hasValidLicense = await this.licensesService.checkLicense(sellerId);
+      // Check if user has an active license using the activeLicense field
+      const hasValidLicense = await this.hasActiveLicense(sellerId);
 
       if (!hasValidLicense) {
         throw new ForbiddenException(
-          'Valid license required to create product listings',
+          'Valid active license required to create product listings',
         );
       }
     }
@@ -174,6 +202,15 @@ export class ProductListingsService {
     });
 
     const savedListing = await listing.save();
+
+    // Update seller inventory when listing is created and approved
+    if (savedListing.stockApproved) {
+      await this.sellerInventoryService.addInventory(
+        sellerId,
+        createListingDto.productId,
+        createListingDto.availableUnits,
+      );
+    }
 
     const populatedListing = await this.listingModel
       .findById(savedListing._id)
@@ -289,12 +326,12 @@ export class ProductListingsService {
     const userIsAdmin = await this.isAdmin(userId);
 
     if (!userIsAdmin) {
-      // Check if user has any valid license
-      const hasValidLicense = await this.licensesService.checkLicense(userId);
+      // Check if user has an active license using the activeLicense field
+      const hasValidLicense = await this.hasActiveLicense(userId);
 
       if (!hasValidLicense) {
         throw new ForbiddenException(
-          'Valid license required to update product listings',
+          'Valid active license required to update product listings',
         );
       }
     }
@@ -332,12 +369,12 @@ export class ProductListingsService {
     const userIsAdmin = await this.isAdmin(userId);
     // console.log('User is admin:', userIsAdmin);
     if (!userIsAdmin) {
-      // Check if user has any valid license
-      const hasValidLicense = await this.licensesService.checkLicense(userId);
+      // Check if user has an active license using the activeLicense field
+      const hasValidLicense = await this.hasActiveLicense(userId);
 
       if (!hasValidLicense) {
         throw new ForbiddenException(
-          'Valid license required to delete product listings',
+          'Valid active license required to delete product listings',
         );
       }
     }
@@ -381,6 +418,8 @@ export class ProductListingsService {
 
   async purchase(id: string, userId: string, quantity: number, notes?: string) {
     // Implementation of purchase method...
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const unused = { id, userId, quantity, notes };
     throw new Error('Purchase method not implemented');
   }
 
@@ -394,6 +433,8 @@ export class ProductListingsService {
       throw new NotFoundException('Product listing not found');
     }
 
+    const previousApprovalStatus = listing.stockApproved;
+
     const updateData: any = {
       stockApproved,
       stockApprovedBy: stockApproved ? new Types.ObjectId(adminId) : null,
@@ -406,6 +447,303 @@ export class ProductListingsService {
       .populate('createdBy', 'name email')
       .populate('stockApprovedBy', 'name email');
 
+    // Update seller inventory based on approval status change
+    try {
+      if (stockApproved && !previousApprovalStatus) {
+        // Stock was approved - add inventory
+        console.log(
+          `Adding inventory: seller=${listing.seller.toString()}, product=${listing.productId.toString()}, units=${listing.availableUnits}`,
+        );
+        await this.sellerInventoryService.addInventory(
+          listing.seller.toString(),
+          listing.productId.toString(),
+          listing.availableUnits,
+        );
+        console.log('Inventory added successfully');
+      } else if (!stockApproved && previousApprovalStatus) {
+        // Stock was disapproved - remove inventory
+        console.log(
+          `Removing inventory: seller=${listing.seller.toString()}, product=${listing.productId.toString()}, units=${listing.availableUnits}`,
+        );
+        await this.sellerInventoryService.removeInventory(
+          listing.seller.toString(),
+          listing.productId.toString(),
+          listing.availableUnits,
+        );
+        console.log('Inventory removed successfully');
+      }
+    } catch (error) {
+      console.error('Error updating seller inventory:', error);
+      // Log the error but don't fail the approval process
+      // In production, you might want to queue this for retry
+    }
+
     return updatedListing;
+  }
+
+  /**
+   * Sync inventory from all approved listings (useful for fixing data inconsistencies)
+   */
+  async syncInventoryFromApprovedListings(): Promise<{
+    message: string;
+    totalListings: number;
+    syncedCount: number;
+    errors: any[];
+  }> {
+    const approvedListings = await this.listingModel
+      .find({
+        stockApproved: true,
+        status: 'active',
+        availableUnits: { $gt: 0 },
+      })
+      .exec();
+
+    let syncedCount = 0;
+    const errors = [];
+
+    for (const listing of approvedListings) {
+      try {
+        await this.sellerInventoryService.addInventory(
+          listing.seller.toString(),
+          listing.productId.toString(),
+          listing.availableUnits,
+        );
+        syncedCount++;
+        console.log(
+          `Synced inventory for listing ${listing._id}: ${listing.availableUnits} units`,
+        );
+      } catch (error) {
+        errors.push({
+          listingId: listing._id,
+          sellerId: listing.seller,
+          productId: listing.productId,
+          units: listing.availableUnits,
+          error: error.message,
+        });
+        console.error(`Error syncing listing ${listing._id}:`, error);
+      }
+    }
+
+    return {
+      message: 'Inventory sync completed',
+      totalListings: approvedListings.length,
+      syncedCount,
+      errors,
+    };
+  }
+
+  /**
+   * Sync inventory for a specific listing
+   */
+  async syncSingleListingInventory(
+    listingId: string,
+    userId: string,
+  ): Promise<{
+    message: string;
+    listing: any;
+    inventoryUpdated: boolean;
+  }> {
+    const listing = await this.listingModel.findById(listingId).exec();
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    // Check if user has permission to sync this listing
+    const isAdmin = await this.isAdmin(userId);
+    if (!isAdmin && listing.seller.toString() !== userId) {
+      throw new ForbiddenException(
+        'You can only sync your own listings or must be an admin',
+      );
+    }
+
+    let inventoryUpdated = false;
+
+    if (listing.stockApproved && listing.status === 'active') {
+      try {
+        await this.sellerInventoryService.addInventory(
+          listing.seller.toString(),
+          listing.productId.toString(),
+          listing.availableUnits,
+        );
+        inventoryUpdated = true;
+        console.log(
+          `Synced inventory for listing ${listing._id}: ${listing.availableUnits} units`,
+        );
+      } catch (error) {
+        console.error(`Error syncing listing ${listing._id}:`, error);
+        throw new Error(`Failed to sync inventory: ${error.message}`);
+      }
+    }
+
+    return {
+      message: inventoryUpdated
+        ? 'Inventory synced successfully'
+        : 'No sync needed (listing not approved or inactive)',
+      listing: {
+        id: listing._id,
+        sellerId: listing.seller,
+        productId: listing.productId,
+        availableUnits: listing.availableUnits,
+        stockApproved: listing.stockApproved,
+        status: listing.status,
+      },
+      inventoryUpdated,
+    };
+  }
+
+  /**
+   * Get count of user's product listings with optional filters
+   */
+  async getUserListingsCount(
+    userId: string,
+    status?: string,
+    stockApproved?: boolean,
+  ): Promise<{
+    totalCount: number;
+    activeCount: number;
+    inactiveCount: number;
+    approvedCount: number;
+    pendingApprovalCount: number;
+    breakdownByStatus: Record<string, number>;
+  }> {
+    const userObjectId = new Types.ObjectId(userId);
+
+    // Build base query
+    const baseQuery: any = { seller: userObjectId };
+
+    // Apply optional filters
+    const filterQuery: any = { ...baseQuery };
+    if (status) filterQuery.status = status;
+    if (stockApproved !== undefined) filterQuery.stockApproved = stockApproved;
+
+    // Get filtered count
+    const totalCount = await this.listingModel.countDocuments(filterQuery);
+
+    // Get breakdown counts
+    const [
+      activeCount,
+      inactiveCount,
+      approvedCount,
+      pendingApprovalCount,
+      statusBreakdown,
+    ] = await Promise.all([
+      this.listingModel.countDocuments({ ...baseQuery, status: 'active' }),
+      this.listingModel.countDocuments({ ...baseQuery, status: 'inactive' }),
+      this.listingModel.countDocuments({ ...baseQuery, stockApproved: true }),
+      this.listingModel.countDocuments({ ...baseQuery, stockApproved: false }),
+      this.listingModel.aggregate([
+        { $match: baseQuery },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    // Convert status breakdown to object
+    const breakdownByStatus = statusBreakdown.reduce(
+      (acc, item) => {
+        acc[item._id] = item.count;
+        return acc;
+      },
+      {} as Record<string, number>,
+    );
+
+    return {
+      totalCount,
+      activeCount,
+      inactiveCount,
+      approvedCount,
+      pendingApprovalCount,
+      breakdownByStatus,
+    };
+  }
+
+  /**
+   * Get count of user's available listings (active, approved, with inventory)
+   */
+  async getUserAvailableListingsCount(userId: string): Promise<{
+    availableListingsCount: number;
+    totalAvailableUnits: number;
+    listingsByProduct: Array<{
+      productId: string;
+      productName: string;
+      listingCount: number;
+      totalUnits: number;
+    }>;
+  }> {
+    const userObjectId = new Types.ObjectId(userId);
+
+    // Query for available listings (active, approved, with units > 0)
+    const availableListingsQuery = {
+      seller: userObjectId,
+      status: 'active',
+      stockApproved: true,
+      availableUnits: { $gt: 0 },
+    };
+
+    // Get available listings count
+    const availableListingsCount = await this.listingModel.countDocuments(
+      availableListingsQuery,
+    );
+
+    // Get total available units and breakdown by product
+    const aggregationResult = await this.listingModel.aggregate([
+      { $match: availableListingsQuery },
+      {
+        $lookup: {
+          from: 'products',
+          localField: 'productId',
+          foreignField: '_id',
+          as: 'product',
+        },
+      },
+      { $unwind: '$product' },
+      {
+        $group: {
+          _id: '$productId',
+          productName: { $first: '$product.name' },
+          listingCount: { $sum: 1 },
+          totalUnits: { $sum: '$availableUnits' },
+        },
+      },
+      {
+        $project: {
+          productId: '$_id',
+          productName: 1,
+          listingCount: 1,
+          totalUnits: 1,
+          _id: 0,
+        },
+      },
+    ]);
+
+    // Calculate total available units across all products
+    const totalAvailableUnits = aggregationResult.reduce(
+      (sum, item) => sum + item.totalUnits,
+      0,
+    );
+
+    return {
+      availableListingsCount,
+      totalAvailableUnits,
+      listingsByProduct: aggregationResult,
+    };
+  }
+
+  /**
+   * Get simple sum of available units for user's approved listings of a specific product
+   * Now uses SellerInventory table for better performance
+   */
+  async getUserAvailableUnitsSum(
+    userId: string,
+    productId: string,
+  ): Promise<{
+    totalAvailableUnits: number;
+  }> {
+    const availableQuantity =
+      await this.sellerInventoryService.getAvailableQuantity(userId, productId);
+
+    return {
+      totalAvailableUnits: availableQuantity,
+    };
   }
 }

@@ -11,6 +11,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     configService: ConfigService,
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
+    @InjectModel('User') private userModel: Model<any>,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -20,16 +21,35 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
+    // First check admin table
     const admin = await this.adminModel.findById(payload.sub);
-    if (!admin || admin.status === 'inactive') {
-      throw new UnauthorizedException();
+    if (admin && admin.status !== 'inactive') {
+      return {
+        _id: admin._id,
+        sub: admin._id, // Standardized field
+        name: admin.name,
+        email: admin.email,
+        role: admin.role,
+        status: admin.status,
+        userType: 'admin',
+      };
     }
-    return {
-      _id: admin._id,
-      name: admin.name,
-      email: admin.email,
-      role: admin.role,
-      status: admin.status,
-    };
+
+    // Then check user table
+    const user = await this.userModel.findById(payload.sub);
+    if (user && user.status === 'approved') {
+      return {
+        _id: user._id,
+        sub: user._id, // Standardized field
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+        userType: 'user',
+      };
+    }
+
+    // If neither found or both inactive, throw unauthorized
+    throw new UnauthorizedException();
   }
 }

@@ -55,11 +55,11 @@ export class AuthService {
       };
       return this.generateToken(payload);
     }
-
+    console.log('Admin not found, checking user table');
     // If not found in admin table, check user table for admin users
     const user = await this.userModel.findOne({
       email: loginDto.email,
-      role: { $in: ['admin', 'super_admin'] },
+      // role: { $in: ['admin', 'super_admin'] },
     });
 
     if (!user) {
