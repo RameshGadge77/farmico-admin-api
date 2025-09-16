@@ -24,7 +24,11 @@ async function bootstrap() {
 
   // Enable CORS with proper configuration
   app.enableCors({
-    origin: ['http://localhost:3000', 'https://farmico-admin-ui.vercel.app'], // Local and production URLs
+    origin: [
+      'http://localhost:3000',
+      'https://farmico-admin-ui.vercel.app',
+      'https://farmico.blokminers.io',
+    ], // Local and production URLs
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], // Include OPTIONS for preflight
     allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true, // If you're using cookies/tokens
