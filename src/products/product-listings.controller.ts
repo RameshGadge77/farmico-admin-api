@@ -34,9 +34,18 @@ export class ProductListingsController {
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'images', maxCount: 5 }]))
+  @UseInterceptors(
+    FileFieldsInterceptor([
+      { name: 'images', maxCount: 5 },
+      { name: 'documents', maxCount: 10 },
+    ]),
+  )
   async create(
-    @UploadedFiles() files: { images?: Express.Multer.File[] },
+    @UploadedFiles()
+    files: {
+      images?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
     @Body() createListingDto: CreateProductListingDto,
     @Request() req,
   ) {
@@ -46,11 +55,7 @@ export class ProductListingsController {
       );
     }
 
-    return this.listingsService.create(
-      createListingDto,
-      req.user._id,
-      files?.images,
-    );
+    return this.listingsService.create(createListingDto, req.user._id, files);
   }
 
   @Get()
@@ -129,12 +134,28 @@ export class ProductListingsController {
   @Patch(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  @UseInterceptors(
+    FileFieldsInterceptor([
+      { name: 'images', maxCount: 5 },
+      { name: 'documents', maxCount: 10 },
+    ]),
+  )
   async update(
     @Param('id') id: string,
+    @UploadedFiles()
+    files: {
+      images?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
     @Body() updateListingDto: UpdateProductListingDto,
     @Request() req,
   ) {
-    return this.listingsService.update(id, updateListingDto, req.user.id);
+    return this.listingsService.update(
+      id,
+      updateListingDto,
+      req.user.id,
+      files,
+    );
   }
 
   @Delete(':id')

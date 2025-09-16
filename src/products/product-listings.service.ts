@@ -129,7 +129,10 @@ export class ProductListingsService {
   async create(
     createListingDto: CreateProductListingDto,
     sellerId: string,
-    files?: Express.Multer.File[],
+    files?: {
+      images?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
   ): Promise<ProductListing> {
     // Check if user is an admin - admins don't need license validation
     const userIsAdmin = await this.isAdmin(sellerId);
@@ -175,9 +178,23 @@ export class ProductListingsService {
 
     // Upload images to S3 if files are provided
     let imageUrls: string[] = [];
-    if (files && files.length > 0) {
+    if (files?.images && files.images.length > 0) {
       imageUrls = await Promise.all(
-        files.map((file) =>
+        files.images.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+    }
+
+    // Upload documents to S3 if files are provided
+    let documentUrls: string[] = [];
+    if (files?.documents && files.documents.length > 0) {
+      documentUrls = await Promise.all(
+        files.documents.map((file) =>
           this.s3Service.uploadFile(
             file.buffer,
             file.originalname,
@@ -193,10 +210,18 @@ export class ProductListingsService {
         ? createListingDto.images
         : imageUrls;
 
+    // Use documents from DTO if provided, otherwise use uploaded documents
+    const finalDocuments =
+      createListingDto.documents && createListingDto.documents.length > 0
+        ? createListingDto.documents
+        : documentUrls;
+
     const listing = new this.listingModel({
       ...createListingDto,
       productId: new Types.ObjectId(createListingDto.productId),
+      storageUnit: new Types.ObjectId(createListingDto.storageUnit),
       images: finalImages,
+      documents: finalDocuments,
       seller: sellerId,
       createdBy: sellerId,
     });
@@ -321,6 +346,10 @@ export class ProductListingsService {
     id: string,
     updateListingDto: UpdateProductListingDto,
     userId: string,
+    files?: {
+      images?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
   ): Promise<ProductListing> {
     // Check if user is an admin - admins don't need license validation
     const userIsAdmin = await this.isAdmin(userId);
@@ -353,8 +382,51 @@ export class ProductListingsService {
       );
     }
 
+    // Upload new files if provided
+    const updateData = { ...updateListingDto };
+    
+    // Upload new images to S3 if files are provided
+    if (files?.images && files.images.length > 0) {
+      const imageUrls = await Promise.all(
+        files.images.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+      
+      // Merge with existing images if images not explicitly set in DTO
+      if (!updateListingDto.images) {
+        updateData.images = [...(listing.images || []), ...imageUrls];
+      } else {
+        updateData.images = imageUrls;
+      }
+    }
+
+    // Upload new documents to S3 if files are provided
+    if (files?.documents && files.documents.length > 0) {
+      const documentUrls = await Promise.all(
+        files.documents.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+      
+      // Merge with existing documents if documents not explicitly set in DTO
+      if (!updateListingDto.documents) {
+        updateData.documents = [...(listing.documents || []), ...documentUrls];
+      } else {
+        updateData.documents = documentUrls;
+      }
+    }
+
     const updatedListing = await this.listingModel
-      .findByIdAndUpdate(id, { $set: updateListingDto }, { new: true })
+      .findByIdAndUpdate(id, { $set: updateData }, { new: true })
       .populate('productId', 'name category qualityType packagingType');
 
     const listingObj = updatedListing.toObject();
@@ -438,6 +510,7 @@ export class ProductListingsService {
     const updateData: any = {
       stockApproved,
       stockApprovedBy: stockApproved ? new Types.ObjectId(adminId) : null,
+      qualityCheck: stockApproved ? true : listing.qualityCheck,
     };
 
     const updatedListing = await this.listingModel

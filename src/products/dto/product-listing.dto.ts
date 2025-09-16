@@ -8,6 +8,8 @@ import {
   IsEnum,
   IsArray,
   IsUrl,
+  IsDateString,
+  IsBoolean,
 } from 'class-validator';
 import { PaginationDto } from '../../common/pagination.dto';
 import { Transform } from 'class-transformer';
@@ -16,6 +18,10 @@ export class CreateProductListingDto {
   @IsMongoId()
   @IsNotEmpty()
   productId: string;
+
+  @IsMongoId()
+  @IsNotEmpty()
+  storageUnit: string;
 
   @Transform(({ value }) => parseInt(value, 10))
   @IsNumber()
@@ -30,9 +36,26 @@ export class CreateProductListingDto {
   @IsOptional()
   @IsUrl({}, { each: true })
   images?: string[];
+
+  @IsBoolean()
+  @IsOptional()
+  qualityCheck?: boolean;
+
+  @IsDateString()
+  @IsOptional()
+  bestBefore?: string;
+
+  @IsArray()
+  @IsOptional()
+  @IsString({ each: true })
+  documents?: string[];
 }
 
 export class UpdateProductListingDto {
+  @IsMongoId()
+  @IsOptional()
+  storageUnit?: string;
+
   @IsNumber()
   @Min(0)
   @IsOptional()
@@ -50,6 +73,19 @@ export class UpdateProductListingDto {
   @IsEnum(['active', 'inactive'])
   @IsOptional()
   status?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  qualityCheck?: boolean;
+
+  @IsDateString()
+  @IsOptional()
+  bestBefore?: string;
+
+  @IsArray()
+  @IsOptional()
+  @IsString({ each: true })
+  documents?: string[];
 }
 
 export class ProductListingFilterDto extends PaginationDto {
@@ -59,9 +95,26 @@ export class ProductListingFilterDto extends PaginationDto {
 
   @IsMongoId()
   @IsOptional()
+  storageUnit?: string;
+
+  @IsMongoId()
+  @IsOptional()
   seller?: string;
 
   @IsEnum(['active', 'inactive'])
   @IsOptional()
   status?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  qualityCheck?: boolean;
+
+  @IsDateString()
+  @IsOptional()
+  bestBefore?: string;
+
+  @IsArray()
+  @IsOptional()
+  @IsString({ each: true })
+  documents?: string[];
 }

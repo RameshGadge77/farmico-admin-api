@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, forwardRef } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Order } from './order.schema';
@@ -8,6 +8,7 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { ProductMarketService } from './product-market.service';
 import { SellerInventoryService } from '../products/seller-inventory.service';
 import { FundsService } from '../funds/funds.service';
+import { OrderbookGateway } from './orderbook.gateway';
 
 @Injectable()
 export class MatchingService {
@@ -19,10 +20,11 @@ export class MatchingService {
     private productMarketService: ProductMarketService,
     private sellerInventoryService: SellerInventoryService,
     private fundsService: FundsService,
+    @Inject(forwardRef(() => OrderbookGateway))
+    private orderbookGateway: OrderbookGateway,
   ) {}
 
   async placeOrder(orderDto: CreateOrderDto) {
-    console.log({ orderDto });
     // Validate market order
     if (orderDto.orderType === 'MARKET' && orderDto.price) {
       throw new Error('Market orders should not specify a price');
@@ -48,7 +50,6 @@ export class MatchingService {
         );
       }
     }
-    console.log('50 ke neeche');
     // For buy orders, validate and reserve funds
     if (orderDto.side === 'BUY' && orderDto.price) {
       console.log('54 ke neeche', orderDto.price);
@@ -153,6 +154,16 @@ export class MatchingService {
         console.error('Order was placed successfully but matching failed');
         // Don't throw error - order placement should succeed even if matching fails
       }
+    }
+
+    // Broadcast WebSocket updates for new order
+    try {
+      await this.orderbookGateway.broadcastOrderbookUpdate(orderDto.symbol);
+    } catch (error) {
+      console.warn(
+        'Failed to broadcast orderbook update for new order:',
+        error.message,
+      );
     }
 
     return order;
@@ -299,6 +310,28 @@ export class MatchingService {
         );
       } catch (error) {
         console.warn('Failed to confirm sale in inventory:', error.message);
+      }
+
+      // Broadcast WebSocket updates
+      try {
+        // Broadcast trade update
+        await this.orderbookGateway.broadcastTradeUpdate(trade.symbol, {
+          _id: trade._id,
+          buyOrderId: trade.buyOrderId,
+          sellOrderId: trade.sellOrderId,
+          price: trade.price,
+          quantity: trade.quantity,
+          symbol: trade.symbol,
+          productId: trade.productId,
+        });
+
+        // Broadcast orderbook update (since order quantities changed)
+        await this.orderbookGateway.broadcastOrderbookUpdate(trade.symbol);
+
+        // Broadcast market stats update
+        await this.orderbookGateway.broadcastMarketStatsUpdate(trade.symbol);
+      } catch (error) {
+        console.warn('Failed to broadcast WebSocket updates:', error.message);
       }
 
       return trade;

@@ -6,6 +6,9 @@ export class ProductListing extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
   productId: Types.ObjectId;
 
+  @Prop({ type: Types.ObjectId, ref: 'StorageUnit', required: true })
+  storageUnit: Types.ObjectId;
+
   @Prop({ type: Number, required: true, min: 0, default: 0 })
   availableUnits: number;
 
@@ -29,6 +32,15 @@ export class ProductListing extends Document {
 
   @Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
   stockApprovedBy: Types.ObjectId;
+
+  @Prop({ type: Boolean, required: false, default: false })
+  qualityCheck?: boolean;
+
+  @Prop({ type: Date, required: false })
+  bestBefore?: Date;
+
+  @Prop({ type: [String], default: [], required: false })
+  documents?: string[];
 }
 
 export const ProductListingSchema =

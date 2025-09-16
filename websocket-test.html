@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Orderbook WebSocket Test</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; border-radius: 5px; }
+        .controls { display: flex; gap: 10px; margin: 10px 0; }
+        input, button { padding: 8px; margin: 2px; }
+        .output { background: #f5f5f5; padding: 10px; border-radius: 3px; height: 200px; overflow-y: auto; font-family: monospace; }
+        .orderbook { display: flex; gap: 20px; }
+        .bids, .asks { flex: 1; }
+        .bids { background: #e8f5e8; }
+        .asks { background: #ffe8e8; }
+        .level { padding: 5px; border-bottom: 1px solid #ccc; }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+        .stat { padding: 10px; background: #f0f0f0; border-radius: 3px; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 Orderbook WebSocket Test Client</h1>
+        
+        <div class="section">
+            <h3>Connection</h3>
+            <div class="controls">
+                <input type="text" id="token" placeholder="JWT Token" style="width: 400px;">
+                <button onclick="connect()">Connect</button>
+                <button onclick="disconnect()">Disconnect</button>
+                <span id="status">Disconnected</span>
+            </div>
+        </div>
+
+        <div class="section">
+            <h3>Subscribe to Symbol</h3>
+            <div class="controls">
+                <input type="text" id="symbol" placeholder="Symbol (e.g., TEA-BO-001)" value="TEA-BO-001">
+                <button onclick="subscribeOrderbook()">Subscribe Orderbook</button>
+                <button onclick="subscribeTrades()">Subscribe Trades</button>
+                <button onclick="getMarketStats()">Get Market Stats</button>
+                <button onclick="unsubscribe()">Unsubscribe</button>
+            </div>
+        </div>
+
+        <div class="section">
+            <h3>📊 Market Statistics</h3>
+            <div id="marketStats" class="stats">
+                <div class="stat">No data</div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h3>📈 Order Book</h3>
+            <div class="orderbook">
+                <div class="bids">
+                    <h4>🟢 Bids (Buy Orders)</h4>
+                    <div id="bidsData">No data</div>
+                </div>
+                <div class="asks">
+                    <h4>🔴 Asks (Sell Orders)</h4>
+                    <div id="asksData">No data</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h3>💹 Recent Trades</h3>
+            <div id="tradesData" class="output">No data</div>
+        </div>
+
+        <div class="section">
+            <h3>📝 Console Output</h3>
+            <div id="console" class="output"></div>
+        </div>
+    </div>
+
+    <script>
+        let socket = null;
+        const consoleOutput = document.getElementById('console');
+
+        function log(message) {
+            const timestamp = new Date().toLocaleTimeString();
+            consoleOutput.innerHTML += `[${timestamp}] ${message}\n`;
+            consoleOutput.scrollTop = consoleOutput.scrollHeight;
+            console.log(message);
+        }
+
+        function connect() {
+            const token = document.getElementById('token').value;
+            if (!token) {
+                alert('Please enter JWT token');
+                return;
+            }
+
+            if (socket) {
+                socket.disconnect();
+            }
+
+            socket = io('http://localhost:5000/orderbook', {
+                auth: { token }
+            });
+
+            socket.on('connect', () => {
+                document.getElementById('status').textContent = 'Connected ✅';
+                log('Connected to WebSocket server');
+            });
+
+            socket.on('disconnect', () => {
+                document.getElementById('status').textContent = 'Disconnected ❌';
+                log('Disconnected from WebSocket server');
+            });
+
+            socket.on('connected', (data) => {
+                log(`Welcome message: ${JSON.stringify(data)}`);
+            });
+
+            socket.on('error', (error) => {
+                log(`Error: ${JSON.stringify(error)}`);
+            });
+
+            socket.on('subscribed', (data) => {
+                log(`Subscribed: ${JSON.stringify(data)}`);
+            });
+
+            socket.on('subscribed_trades', (data) => {
+                log(`Subscribed to trades: ${JSON.stringify(data)}`);
+            });
+
+            socket.on('orderbook_update', (data) => {
+                log(`Orderbook update for ${data.symbol}`);
+                updateOrderbook(data.orderbook);
+            });
+
+            socket.on('trade_update', (data) => {
+                log(`New trade: ${data.trade.quantity} @ $${data.trade.price}`);
+                addTrade(data);
+            });
+
+            socket.on('market_stats', (data) => {
+                log(`Market stats received for ${data.symbol}`);
+                updateMarketStats(data.stats);
+            });
+
+            socket.on('market_stats_update', (data) => {
+                log(`Market stats update for ${data.symbol}`);
+                updateMarketStats(data.stats);
+            });
+
+            socket.on('recent_trades', (data) => {
+                log(`Received ${data.trades.length} recent trades`);
+                displayRecentTrades(data.trades);
+            });
+        }
+
+        function disconnect() {
+            if (socket) {
+                socket.disconnect();
+                socket = null;
+            }
+        }
+
+        function subscribeOrderbook() {
+            const symbol = document.getElementById('symbol').value;
+            if (!socket || !symbol) return;
+            
+            socket.emit('subscribe_orderbook', { symbol });
+        }
+
+        function subscribeTrades() {
+            const symbol = document.getElementById('symbol').value;
+            if (!socket || !symbol) return;
+            
+            socket.emit('subscribe_trades', { symbol });
+        }
+
+        function getMarketStats() {
+            const symbol = document.getElementById('symbol').value;
+            if (!socket) return;
+            
+            socket.emit('get_market_stats', { symbol });
+        }
+
+        function unsubscribe() {
+            const symbol = document.getElementById('symbol').value;
+            if (!socket || !symbol) return;
+            
+            socket.emit('unsubscribe_orderbook', { symbol });
+        }
+
+        function updateOrderbook(orderbook) {
+            // Update bids
+            const bidsContainer = document.getElementById('bidsData');
+            bidsContainer.innerHTML = '';
+            
+            if (orderbook.bids && orderbook.bids.length > 0) {
+                orderbook.bids.forEach(bid => {
+                    const div = document.createElement('div');
+                    div.className = 'level';
+                    div.innerHTML = `$${bid.price} × ${bid.quantity} (${bid.count} orders)`;
+                    bidsContainer.appendChild(div);
+                });
+            } else {
+                bidsContainer.innerHTML = 'No bids';
+            }
+
+            // Update asks
+            const asksContainer = document.getElementById('asksData');
+            asksContainer.innerHTML = '';
+            
+            if (orderbook.asks && orderbook.asks.length > 0) {
+                orderbook.asks.forEach(ask => {
+                    const div = document.createElement('div');
+                    div.className = 'level';
+                    div.innerHTML = `$${ask.price} × ${ask.quantity} (${ask.count} orders)`;
+                    asksContainer.appendChild(div);
+                });
+            } else {
+                asksContainer.innerHTML = 'No asks';
+            }
+        }
+
+        function updateMarketStats(stats) {
+            const container = document.getElementById('marketStats');
+            container.innerHTML = `
+                <div class="stat">
+                    <strong>Last Price</strong><br>
+                    $${stats.lastPrice}
+                </div>
+                <div class="stat">
+                    <strong>24h Change</strong><br>
+                    ${stats.changePercent24h >= 0 ? '+' : ''}${stats.changePercent24h}%
+                </div>
+                <div class="stat">
+                    <strong>24h High</strong><br>
+                    $${stats.high24h}
+                </div>
+                <div class="stat">
+                    <strong>24h Low</strong><br>
+                    $${stats.low24h}
+                </div>
+                <div class="stat">
+                    <strong>24h Volume</strong><br>
+                    ${stats.volume24h}
+                </div>
+                <div class="stat">
+                    <strong>Open Price</strong><br>
+                    $${stats.openPrice}
+                </div>
+                <div class="stat">
+                    <strong>52w High</strong><br>
+                    $${stats.high52w}
+                </div>
+                <div class="stat">
+                    <strong>52w Low</strong><br>
+                    $${stats.low52w}
+                </div>
+            `;
+        }
+
+        function addTrade(data) {
+            const container = document.getElementById('tradesData');
+            const timestamp = new Date(data.trade.timestamp).toLocaleTimeString();
+            container.innerHTML = `[${timestamp}] ${data.trade.quantity} @ $${data.trade.price}\n` + container.innerHTML;
+        }
+
+        function displayRecentTrades(trades) {
+            const container = document.getElementById('tradesData');
+            container.innerHTML = '';
+            
+            trades.forEach(trade => {
+                const timestamp = new Date(trade.timestamp).toLocaleTimeString();
+                container.innerHTML += `[${timestamp}] ${trade.quantity} @ $${trade.price}\n`;
+            });
+        }
+    </script>
+</body>
+</html>
