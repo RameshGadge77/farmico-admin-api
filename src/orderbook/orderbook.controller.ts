@@ -47,10 +47,14 @@ export class OrderbookController {
         );
       }
 
+      // Determine user model based on userType in JWT token
+      const userModel = req.user?.userType === 'admin' ? 'Admin' : 'User';
+
       // Override userId from request body with authenticated user's ID
       const orderWithAuth = {
         ...orderDto,
         userId: userId.toString(),
+        userModel: userModel,
       };
 
       console.log('Placing order:', orderWithAuth);

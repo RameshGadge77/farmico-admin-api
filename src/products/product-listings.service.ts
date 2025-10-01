@@ -3,6 +3,8 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  Inject,
+  forwardRef,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -28,6 +30,7 @@ export class ProductListingsService {
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
     @InjectModel(User.name) private userModel: Model<User>,
     private s3Service: S3Service,
+    @Inject(forwardRef(() => SellerInventoryService))
     private sellerInventoryService: SellerInventoryService,
   ) {}
 
@@ -818,5 +821,30 @@ export class ProductListingsService {
     return {
       totalAvailableUnits: availableQuantity,
     };
+  }
+
+  async getSellerListingsForProduct(
+    sellerId: string,
+    productId: string,
+  ): Promise<ProductListing[]> {
+    return this.listingModel
+      .find({
+        seller: new Types.ObjectId(sellerId),
+        productId: new Types.ObjectId(productId),
+        status: { $in: ['approved', 'active'] }, // Include both approved and active listings
+        availableUnits: { $gt: 0 },
+      })
+      .sort({ storageUnit: 1, createdAt: 1 }) // Sort by storage unit for consistent allocation
+      .exec();
+  }
+
+  async updateAvailableUnits(
+    listingId: string,
+    newAvailableUnits: number,
+  ): Promise<void> {
+    await this.listingModel.updateOne(
+      { _id: new Types.ObjectId(listingId) },
+      { $set: { availableUnits: newAvailableUnits } },
+    );
   }
 }

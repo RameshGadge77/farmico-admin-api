@@ -2,6 +2,7 @@ import {
   Injectable,
   ConflictException,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -42,8 +43,13 @@ export class ProductAttributesService {
   async findAll(filters: AttributeFilterDto): Promise<ProductAttribute[]> {
     const query: any = {};
 
+    // Handle string-based type filter
     if (filters.type) {
-      query.type = filters.type;
+      if (Object.values(AttributeType).includes(filters.type as AttributeType)) {
+        query.type = filters.type;
+      } else {
+        throw new BadRequestException(`Invalid attribute type: ${filters.type}`);
+      }
     }
 
     if (filters.isActive !== undefined) {

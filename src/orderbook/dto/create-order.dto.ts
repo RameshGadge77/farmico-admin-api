@@ -12,6 +12,10 @@ export class CreateOrderDto {
   @IsString()
   userId?: string; // Optional since it will be extracted from JWT
 
+  @IsOptional()
+  @IsEnum(['User', 'Admin'])
+  userModel?: string; // Will be set based on JWT userType
+
   @IsString()
   @IsNotEmpty()
   productId: string;

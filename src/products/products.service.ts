@@ -24,6 +24,18 @@ export class ProductsService {
     categoryId: string,
     packagingUnitId: string,
   ): Promise<string> {
+    // Validate ObjectIds before querying
+    if (!Types.ObjectId.isValid(categoryId)) {
+      throw new BadRequestException(
+        `Invalid category ID format: ${categoryId}`,
+      );
+    }
+    if (!Types.ObjectId.isValid(packagingUnitId)) {
+      throw new BadRequestException(
+        `Invalid packaging unit ID format: ${packagingUnitId}`,
+      );
+    }
+
     const [category, packagingUnit] = await Promise.all([
       this.attributeModel.findById(categoryId),
       this.attributeModel.findById(packagingUnitId),
@@ -252,6 +264,12 @@ export class ProductsService {
   }
 
   async findOne(id: string): Promise<Product> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException(
+        `Invalid product ID format: ${id}`,
+      );
+    }
+
     const product = await this.productModel
       .findById(id)
       .populate('packagingUnit')
@@ -269,6 +287,9 @@ export class ProductsService {
     productDto: Partial<ProductDto>,
     files?: Express.Multer.File[],
   ): Promise<Product> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException(`Invalid product ID format: ${id}`);
+    }
     // Find existing product first
     const existingProduct = await this.productModel.findById(id);
     if (!existingProduct) {

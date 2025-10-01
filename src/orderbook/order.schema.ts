@@ -3,8 +3,11 @@ import { Document, Types } from 'mongoose';
 
 @Schema({ timestamps: true })
 export class Order extends Document {
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
+  @Prop({ type: Types.ObjectId, refPath: 'userModel', required: true })
   userId: Types.ObjectId;
+
+  @Prop({ type: String, required: true, enum: ['User', 'Admin'] })
+  userModel: string;
 
   @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
   productId: Types.ObjectId;

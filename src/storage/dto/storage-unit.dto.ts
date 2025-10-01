@@ -79,6 +79,15 @@ class CapacityDto {
   total: number;
 }
 
+class UtilizedStorageDto {
+  @IsEnum(['kg', 'liters', 'cubic_meters', 'units'])
+  unit: string = 'units';
+
+  @IsNumber()
+  @IsOptional()
+  amount?: number = 0;
+}
+
 class SupportedSkuDto {
   @IsString()
   skuId: string;
@@ -123,6 +132,12 @@ export class CreateStorageUnitDto {
   @ValidateNested()
   @Type(() => CapacityDto)
   capacity: CapacityDto;
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => UtilizedStorageDto)
+  utilizedStorage?: UtilizedStorageDto;
 
   @IsOptional()
   @IsArray()
@@ -175,6 +190,12 @@ export class UpdateStorageUnitDto {
   @ValidateNested()
   @Type(() => CapacityDto)
   capacity?: CapacityDto;
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => UtilizedStorageDto)
+  utilizedStorage?: UtilizedStorageDto;
 
   @IsOptional()
   @IsArray()

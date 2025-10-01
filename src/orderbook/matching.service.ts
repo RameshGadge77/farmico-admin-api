@@ -9,6 +9,9 @@ import { ProductMarketService } from './product-market.service';
 import { SellerInventoryService } from '../products/seller-inventory.service';
 import { FundsService } from '../funds/funds.service';
 import { OrderbookGateway } from './orderbook.gateway';
+import { AtomicOrderService } from '../atomic-orders/atomic-order.service';
+import { OrderStatusService } from '../order-status/order-status.service';
+import { StorageUnitService } from '../storage/storage-unit.service';
 
 @Injectable()
 export class MatchingService {
@@ -20,16 +23,30 @@ export class MatchingService {
     private productMarketService: ProductMarketService,
     private sellerInventoryService: SellerInventoryService,
     private fundsService: FundsService,
+    private atomicOrderService: AtomicOrderService,
+    private orderStatusService: OrderStatusService,
+    private storageUnitService: StorageUnitService,
     @Inject(forwardRef(() => OrderbookGateway))
     private orderbookGateway: OrderbookGateway,
   ) {}
 
   async placeOrder(orderDto: CreateOrderDto) {
+    console.log('🛎️ New order received:', {
+      type: orderDto.orderType,
+      side: orderDto.side,
+      price: orderDto.price,
+      quantity: orderDto.quantity,
+      productId: orderDto.productId,
+      userId: orderDto.userId,
+    });
+
     // Validate market order
     if (orderDto.orderType === 'MARKET' && orderDto.price) {
+      console.warn('❌ Invalid market order: price should not be specified');
       throw new Error('Market orders should not specify a price');
     }
     if (orderDto.orderType === 'LIMIT' && !orderDto.price) {
+      console.warn('❌ Invalid limit order: price is required');
       throw new Error('Limit orders must specify a price');
     }
 
@@ -173,6 +190,12 @@ export class MatchingService {
     symbol: string,
     side: 'BUY' | 'SELL',
   ): Promise<number | null> {
+    console.log('🔍 Checking market price:', {
+      symbol,
+      side,
+      timestamp: new Date().toISOString(),
+    });
+
     // For market buy orders, get the best ask (lowest sell price)
     // For market sell orders, get the best bid (highest buy price)
     const oppositeSide = side === 'BUY' ? 'SELL' : 'BUY';
@@ -180,7 +203,18 @@ export class MatchingService {
       symbol,
       oppositeSide,
     );
-    return bestOpposite ? bestOpposite.price : null;
+
+    const price = bestOpposite ? bestOpposite.price : null;
+    console.log('📊 Market price result:', {
+      symbol,
+      requestedSide: side,
+      matchingSide: oppositeSide,
+      price,
+      orderId: bestOpposite?._id,
+      timestamp: new Date().toISOString(),
+    });
+
+    return price;
   }
 
   async executeMarketOrder(order: any) {
@@ -260,15 +294,36 @@ export class MatchingService {
     quantity: number,
   ) {
     try {
+      console.log('🤝 Executing trade:', {
+        buyOrderId: buyOrder?._id,
+        sellOrderId: sellOrder?._id,
+        price,
+        quantity,
+        timestamp: new Date().toISOString(),
+      });
+
       // Add validation to prevent null order issues
       if (!buyOrder || !sellOrder) {
         console.error('❌ CRITICAL ERROR: null order passed to executeTrade', {
-          buyOrder: buyOrder ? { id: buyOrder._id, side: buyOrder.side } : null,
+          buyOrder: buyOrder
+            ? {
+                id: buyOrder._id,
+                side: buyOrder.side,
+                price: buyOrder.price,
+                remainingQty: buyOrder.remainingQuantity,
+              }
+            : null,
           sellOrder: sellOrder
-            ? { id: sellOrder._id, side: sellOrder.side }
+            ? {
+                id: sellOrder._id,
+                side: sellOrder.side,
+                price: sellOrder.price,
+                remainingQty: sellOrder.remainingQuantity,
+              }
             : null,
           price,
           quantity,
+          timestamp: new Date().toISOString(),
         });
         throw new Error('Cannot execute trade with null orders');
       }
@@ -291,25 +346,66 @@ export class MatchingService {
       // Process fund spending for the buyer
       try {
         const tradeCost = price * quantity;
+        console.log('💰 Processing payment:', {
+          tradeId: trade._id.toString(),
+          buyer: actualBuyOrder.userId.toString(),
+          amount: tradeCost,
+          details: `${quantity} units @ $${price}`,
+          timestamp: new Date().toISOString(),
+        });
+
         await this.fundsService.spendFunds(
           actualBuyOrder.userId.toString(),
           tradeCost,
           trade._id.toString(),
           `Trade executed: ${quantity} units @ $${price}`,
         );
+
+        console.log('✅ Payment processed successfully');
       } catch (error) {
-        console.warn('Failed to spend buyer funds:', error.message);
+        console.error('❌ Payment processing failed:', {
+          error: error.message,
+          tradeId: trade._id.toString(),
+          buyer: actualBuyOrder.userId.toString(),
+          amount: price * quantity,
+          timestamp: new Date().toISOString(),
+        });
       }
 
       // Confirm the sale - convert reserved inventory to sold
+      let storageAllocations: any[] = [];
       try {
-        await this.sellerInventoryService.confirmSale(
+        console.log('📦 Processing inventory transfer:', {
+          tradeId: trade._id.toString(),
+          seller: actualSellOrder.userId.toString(),
+          productId: actualSellOrder.productId.toString(),
+          quantity,
+          timestamp: new Date().toISOString(),
+        });
+
+        storageAllocations = await this.sellerInventoryService.confirmSale(
           actualSellOrder.userId.toString(),
           actualSellOrder.productId.toString(),
           quantity,
         );
+
+        console.log('✅ Inventory transfer completed:', {
+          tradeId: trade._id.toString(),
+          storageCount: storageAllocations.length,
+          allocations: storageAllocations.map((alloc) => ({
+            storageId: alloc.storageUnitId,
+            quantity: alloc.quantity,
+          })),
+          timestamp: new Date().toISOString(),
+        });
       } catch (error) {
-        console.warn('Failed to confirm sale in inventory:', error.message);
+        console.error('❌ Inventory transfer failed:', {
+          error: error.message,
+          tradeId: trade._id.toString(),
+          seller: actualSellOrder.userId.toString(),
+          productId: actualSellOrder.productId.toString(),
+          timestamp: new Date().toISOString(),
+        });
       }
 
       // Broadcast WebSocket updates
@@ -332,6 +428,167 @@ export class MatchingService {
         await this.orderbookGateway.broadcastMarketStatsUpdate(trade.symbol);
       } catch (error) {
         console.warn('Failed to broadcast WebSocket updates:', error.message);
+      }
+
+      // Auto-create atomic orders (per seller/storage unit)
+      try {
+        if (storageAllocations && storageAllocations.length > 0) {
+          // Create separate atomic orders for each storage allocation
+          for (const allocation of storageAllocations) {
+            // Fetch complete storage unit details
+            const storageUnit = await this.storageUnitService.findOne(
+              allocation.storageUnitId,
+            );
+
+            console.log('📦 Storage unit details:', {
+              id: storageUnit._id,
+              storeId: storageUnit.storeId,
+              location: storageUnit.address.city,
+              type: storageUnit.type,
+            });
+
+            const atomicOrderData = {
+              tradeId: trade._id.toString(),
+              buyOrderId: actualBuyOrder._id.toString(),
+              sellOrderId: actualSellOrder._id.toString(),
+              buyer: actualBuyOrder.userId.toString(),
+              buyerModel: actualBuyOrder.userModel || 'User',
+              seller: actualSellOrder.userId.toString(),
+              sellerModel: actualSellOrder.userModel || 'User',
+              symbol: trade.symbol,
+              quantity: allocation.quantity,
+              price: trade.price,
+              storageUnit: storageUnit._id.toString(),
+              warehouseLocation: `${storageUnit.address.city}, ${
+                storageUnit.address.state || ''
+              }, ${storageUnit.address.country}`.trim(),
+              sellerWarehouse: storageUnit.storeId,
+              sellerStorageUnit: storageUnit._id.toString(),
+              notes: `Auto-created from trade execution - Storage unit: ${
+                storageUnit.storeId
+              } (${storageUnit.address.city}), Listing: ${allocation.listingId}`,
+            };
+
+            await this.atomicOrderService.createFromTrade(atomicOrderData);
+            console.log(
+              `✅ Atomic order created for ${allocation.quantity} units from storage ${storageUnit.storeId} in ${storageUnit.address.city}`,
+            );
+          }
+        } else {
+          // Fallback to single atomic order if no storage allocations
+          // Attempt to find default storage unit for the seller
+          console.warn(
+            '⚠️ No storage allocations found, attempting to find default storage...',
+          );
+          
+          const storageUnitId =
+            actualSellOrder.productListingId?.toString() || 'default';
+          let storageUnit;
+          
+          try {
+            storageUnit = await this.storageUnitService.findOne(storageUnitId);
+          } catch (error) {
+            console.warn(
+              `❌ Could not find storage unit ${storageUnitId}, using fallback values`,
+            );
+            storageUnit = {
+              _id: 'default',
+              storeId: 'DEFAULT_WH',
+              address: {
+                city: 'Mumbai',
+                state: 'Maharashtra',
+                country: 'India',
+              },
+              type: 'warehouse',
+            };
+          }
+
+          const atomicOrderData = {
+            tradeId: trade._id.toString(),
+            buyOrderId: actualBuyOrder._id.toString(),
+            sellOrderId: actualSellOrder._id.toString(),
+            buyer: actualBuyOrder.userId.toString(),
+            buyerModel: actualBuyOrder.userModel || 'User',
+            seller: actualSellOrder.userId.toString(),
+            sellerModel: actualSellOrder.userModel || 'User',
+            symbol: trade.symbol,
+            quantity: trade.quantity,
+            price: trade.price,
+            storageUnit: storageUnit._id.toString(),
+            warehouseLocation: `${storageUnit.address.city}, ${
+              storageUnit.address.state || ''
+            }, ${storageUnit.address.country}`.trim(),
+            sellerWarehouse: storageUnit.storeId,
+            sellerStorageUnit: storageUnit._id.toString(),
+            notes: `Auto-created from trade execution (fallback) - Using default storage: ${storageUnit.storeId} at ${new Date().toISOString()}`,
+          };
+
+          await this.atomicOrderService.createFromTrade(atomicOrderData);
+          console.log(
+            `✅ Fallback atomic order created for trade ${trade._id} - Storage: ${storageUnit}`,
+          );
+        }
+      } catch (error) {
+        console.warn(
+          `❌ Failed to create atomic order(s) for trade ${trade._id}:`,
+          error.message,
+        );
+        // Don't throw - atomic order creation failure shouldn't break trade execution
+      }
+
+      // Auto-create order status flow records for each atomic order
+      try {
+        if (storageAllocations && storageAllocations.length > 0) {
+          // Create separate order status flows for each storage allocation
+          for (const allocation of storageAllocations) {
+            const orderStatusData = {
+              tradeId: trade._id.toString(),
+              buyOrderId: actualBuyOrder._id.toString(),
+              sellOrderId: actualSellOrder._id.toString(),
+              symbol: trade.symbol,
+              quantity: allocation.quantity,
+              price: trade.price,
+              buyer: actualBuyOrder.userId.toString(),
+              buyerModel: actualBuyOrder.userModel || 'User',
+              seller: actualSellOrder.userId.toString(),
+              sellerModel: actualSellOrder.userModel || 'User',
+              storageUnitId: allocation.storageUnitId,
+              listingId: allocation.listingId,
+            };
+
+            await this.orderStatusService.createFromTrade(orderStatusData);
+            console.log(
+              `✅ Order status flow created for ${allocation.quantity} units from storage ${allocation.storageUnitId}`,
+            );
+          }
+        } else {
+          // Create single order status flow for fallback case
+          const orderStatusData = {
+            tradeId: trade._id.toString(),
+            buyOrderId: actualBuyOrder._id.toString(),
+            sellOrderId: actualSellOrder._id.toString(),
+            symbol: trade.symbol,
+            quantity: trade.quantity,
+            price: trade.price,
+            buyer: actualBuyOrder.userId.toString(),
+            buyerModel: actualBuyOrder.userModel || 'User',
+            seller: actualSellOrder.userId.toString(),
+            sellerModel: actualSellOrder.userModel || 'User',
+            storageUnitId:
+              actualSellOrder.productListingId?.toString() || 'default',
+          };
+
+          await this.orderStatusService.createFromTrade(orderStatusData);
+          console.log(
+            `✅ Order status flow created for fallback case - trade ${trade._id}`,
+          );
+        }
+      } catch (error) {
+        console.warn(
+          `❌ Failed to create order status flow(s) for trade ${trade._id}:`,
+          error.message,
+        );
+        // Don't throw - order status creation failure shouldn't break trade execution
       }
 
       return trade;

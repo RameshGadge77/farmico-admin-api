@@ -83,6 +83,19 @@ export class StorageUnit extends Document {
   })
   capacity: Record<string, any>;
 
+  @Prop({
+    type: {
+      unit: {
+        type: String,
+        enum: ['kg', 'liters', 'cubic_meters', 'units'],
+        default: 'units',
+      },
+      amount: { type: Number, default: 0, min: 0 },
+    },
+    default: { unit: 'units', amount: 0 },
+  })
+  utilizedStorage: Record<string, any>;
+
   @Prop([
     { skuId: { type: String, required: true }, maxQuantity: { type: Number } },
   ])

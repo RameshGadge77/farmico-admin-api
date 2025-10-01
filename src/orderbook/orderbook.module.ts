@@ -14,16 +14,17 @@ import {
   ProductListingSchema,
 } from '../products/schemas/product-listing.schema';
 import {
-  SellerInventory,
-  SellerInventorySchema,
-} from '../products/schemas/seller-inventory.schema';
-import {
   ProductAttribute,
   ProductAttributeSchema,
 } from '../product-attributes/schemas/attribute.schema';
-import { SellerInventoryService } from '../products/seller-inventory.service';
 import { UsersModule } from '../users/users.module';
+import { User, UserSchema } from '../users/user.schema';
+import { Admin, AdminSchema } from '../auth/admin.schema';
 import { FundsModule } from '../funds/funds.module';
+import { AtomicOrderModule } from '../atomic-orders/atomic-order.module';
+import { OrderStatusModule } from '../order-status/order-status.module';
+import { ProductsModule } from '../products/products.module';
+import { StorageModule } from '../storage/storage.module';
 
 @Module({
   imports: [
@@ -32,8 +33,9 @@ import { FundsModule } from '../funds/funds.module';
       { name: Trade.name, schema: TradeSchema },
       { name: Product.name, schema: ProductSchema },
       { name: ProductListing.name, schema: ProductListingSchema },
-      { name: SellerInventory.name, schema: SellerInventorySchema },
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
+      { name: User.name, schema: UserSchema },
+      { name: Admin.name, schema: AdminSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
@@ -45,13 +47,12 @@ import { FundsModule } from '../funds/funds.module';
     }),
     UsersModule, // Import UsersModule to access user-related services
     FundsModule, // Import FundsModule to access FundsService
+    AtomicOrderModule, // Import AtomicOrderModule to access AtomicOrderService
+    OrderStatusModule, // Import OrderStatusModule to access OrderStatusService
+    StorageModule, // Import StorageModule to access StorageUnitService
+    ProductsModule, // Import ProductsModule to access SellerInventoryService and ProductListingsService
   ],
-  providers: [
-    MatchingService,
-    ProductMarketService,
-    SellerInventoryService,
-    OrderbookGateway,
-  ],
+  providers: [MatchingService, ProductMarketService, OrderbookGateway],
   controllers: [OrderbookController],
   exports: [MatchingService, ProductMarketService, OrderbookGateway],
 })

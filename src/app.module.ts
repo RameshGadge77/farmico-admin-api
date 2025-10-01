@@ -13,6 +13,9 @@ import { ProductAttributesModule } from './product-attributes/product-attributes
 import { OrderbookModule } from './orderbook/orderbook.module';
 import { FundsModule } from './funds/funds.module';
 import { StorageModule } from './storage/storage.module';
+import { DispatchModule } from './dispatch/dispatch.module';
+import { OrderStatusModule } from './order-status/order-status.module';
+import { AtomicOrderModule } from './atomic-orders/atomic-order.module';
 
 @Module({
   imports: [
@@ -35,6 +38,9 @@ import { StorageModule } from './storage/storage.module';
     OrderbookModule,
     FundsModule,
     StorageModule,
+    DispatchModule,
+    OrderStatusModule,
+    AtomicOrderModule,
   ],
   controllers: [AppController],
   providers: [

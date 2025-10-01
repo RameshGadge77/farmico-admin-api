@@ -394,4 +394,27 @@ export class StorageUnitController {
       };
     }
   }
+
+  /**
+   * Get storage utilization statistics for a storage unit
+   * GET /storage-units/:id/utilization
+   */
+  @Get(':id/utilization')
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async getUtilizationStats(@Param('id') id: string) {
+    try {
+      const stats = await this.storageUnitService.getStorageUtilizationStats(id);
+      return {
+        statusCode: HttpStatus.OK,
+        message: 'Storage utilization statistics retrieved successfully',
+        data: stats,
+      };
+    } catch (error) {
+      return {
+        statusCode: HttpStatus.NOT_FOUND,
+        message: error.message,
+        data: null,
+      };
+    }
+  }
 }

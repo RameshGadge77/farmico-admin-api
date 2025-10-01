@@ -317,4 +317,123 @@ export class StorageUnitService {
 
     return storeId;
   }
+
+  /**
+   * Update storage utilization when orders are placed
+   */
+  async updateStorageUtilization(
+    storageUnitId: string,
+    quantityToAdd: number,
+    unit: string = 'units',
+  ): Promise<StorageUnit> {
+    const storageUnit = await this.storageUnitModel.findById(storageUnitId);
+    
+    if (!storageUnit) {
+      throw new NotFoundException(`Storage unit with ID ${storageUnitId} not found`);
+    }
+
+    // Initialize utilizedStorage if not set
+    if (!storageUnit.utilizedStorage) {
+      storageUnit.utilizedStorage = { unit: unit, amount: 0 };
+    }
+
+    // Calculate new utilized amount
+    const currentUtilized = storageUnit.utilizedStorage.amount || 0;
+    const newUtilizedAmount = currentUtilized + quantityToAdd;
+
+    // Check capacity constraint
+    const totalCapacity = storageUnit.capacity.total;
+    if (newUtilizedAmount > totalCapacity) {
+      throw new Error(
+        `Cannot utilize ${quantityToAdd} ${unit}. Would exceed storage capacity. ` +
+        `Current: ${currentUtilized}/${totalCapacity} ${storageUnit.capacity.unit || unit}`
+      );
+    }
+
+    // Update the utilizedStorage
+    const updatedStorageUnit = await this.storageUnitModel.findByIdAndUpdate(
+      storageUnitId,
+      {
+        $set: {
+          'utilizedStorage.amount': newUtilizedAmount,
+          'utilizedStorage.unit': unit,
+        },
+      },
+      { new: true }
+    );
+
+    console.log(
+      `Updated storage utilization for ${storageUnitId}: ${currentUtilized} -> ${newUtilizedAmount} ${unit}`
+    );
+
+    return updatedStorageUnit;
+  }
+
+  /**
+   * Reduce storage utilization (when orders are cancelled or products are shipped)
+   */
+  async reduceStorageUtilization(
+    storageUnitId: string,
+    quantityToReduce: number,
+    unit: string = 'units',
+  ): Promise<StorageUnit> {
+    const storageUnit = await this.storageUnitModel.findById(storageUnitId);
+    
+    if (!storageUnit) {
+      throw new NotFoundException(`Storage unit with ID ${storageUnitId} not found`);
+    }
+
+    // Initialize utilizedStorage if not set
+    if (!storageUnit.utilizedStorage) {
+      storageUnit.utilizedStorage = { unit: unit, amount: 0 };
+    }
+
+    // Calculate new utilized amount
+    const currentUtilized = storageUnit.utilizedStorage.amount || 0;
+    const newUtilizedAmount = Math.max(0, currentUtilized - quantityToReduce);
+
+    // Update the utilizedStorage
+    const updatedStorageUnit = await this.storageUnitModel.findByIdAndUpdate(
+      storageUnitId,
+      {
+        $set: {
+          'utilizedStorage.amount': newUtilizedAmount,
+          'utilizedStorage.unit': unit,
+        },
+      },
+      { new: true }
+    );
+
+    console.log(
+      `Reduced storage utilization for ${storageUnitId}: ${currentUtilized} -> ${newUtilizedAmount} ${unit}`
+    );
+
+    return updatedStorageUnit;
+  }
+
+  /**
+   * Get storage utilization statistics
+   */
+  async getStorageUtilizationStats(storageUnitId: string) {
+    const storageUnit = await this.storageUnitModel.findById(storageUnitId);
+    
+    if (!storageUnit) {
+      throw new NotFoundException(`Storage unit with ID ${storageUnitId} not found`);
+    }
+
+    const totalCapacity = storageUnit.capacity.total;
+    const utilized = storageUnit.utilizedStorage?.amount || 0;
+    const available = totalCapacity - utilized;
+    const utilizationPercentage = totalCapacity > 0 ? (utilized / totalCapacity) * 100 : 0;
+
+    return {
+      storageUnitId,
+      storeId: storageUnit.storeId,
+      totalCapacity,
+      utilized,
+      available,
+      utilizationPercentage: Math.round(utilizationPercentage * 100) / 100,
+      unit: storageUnit.capacity.unit || 'units',
+    };
+  }
 }

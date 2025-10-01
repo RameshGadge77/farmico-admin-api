@@ -1,13 +1,24 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, forwardRef } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { SellerInventory } from './schemas/seller-inventory.schema';
+import { ProductListingsService } from './product-listings.service';
+
+// Interface for storage allocation breakdown
+export interface StorageAllocation {
+  storageUnitId: string;
+  listingId: string;
+  quantity: number;
+  storageInfo?: any; // Storage unit details
+}
 
 @Injectable()
 export class SellerInventoryService {
   constructor(
     @InjectModel(SellerInventory.name)
     private sellerInventoryModel: Model<SellerInventory>,
+    @Inject(forwardRef(() => ProductListingsService))
+    private productListingsService: ProductListingsService,
   ) {}
 
   /**
@@ -119,15 +130,73 @@ export class SellerInventoryService {
 
   /**
    * Confirm sale - remove from reserved (already deducted from available)
+   * Returns storage unit allocation breakdown
    */
   async confirmSale(
     sellerId: string,
     productId: string,
     quantity: number,
-  ): Promise<void> {
+  ): Promise<StorageAllocation[]> {
+    console.log(
+      `🔍 CONFIRM SALE DEBUG: seller=${sellerId}, product=${productId}, quantity=${quantity}`,
+    );
+    
     const sellerObjectId = new Types.ObjectId(sellerId);
     const productObjectId = new Types.ObjectId(productId);
 
+    // Get all product listings for this seller and product to determine storage allocation
+    const listings =
+      await this.productListingsService.getSellerListingsForProduct(
+        sellerId,
+        productId,
+      );
+
+    console.log(
+      `🏢 Found ${listings.length} product listings for seller/product`,
+    );
+    listings.forEach((listing, i) => {
+      console.log(
+        `  Listing ${i + 1}: storage=${listing.storageUnit}, available=${listing.availableUnits}, status=${listing.status}`,
+      );
+    });
+
+    const allocations: StorageAllocation[] = [];
+    let remainingQuantity = quantity;
+
+    // Allocate from available listings (LIFO - Last In, First Out)
+    // Reverse the listings array to implement LIFO
+    const lifoListings = [...listings].reverse();
+    for (const listing of lifoListings) {
+      if (remainingQuantity <= 0) break;
+      
+      const allocatedQuantity = Math.min(
+        remainingQuantity,
+        listing.availableUnits,
+      );
+      if (allocatedQuantity > 0) {
+        // Deduct from this specific listing
+        await this.productListingsService.updateAvailableUnits(
+          listing._id.toString(),
+          listing.availableUnits - allocatedQuantity,
+        );
+
+        // Add to allocation breakdown
+        allocations.push({
+          storageUnitId: listing.storageUnit.toString(),
+          listingId: listing._id.toString(),
+          quantity: allocatedQuantity,
+          storageInfo: listing.storageUnit, // Will be populated if needed
+        });
+
+        console.log(
+          `✅ Allocated ${allocatedQuantity} units from storage ${listing.storageUnit}`,
+        );
+
+        remainingQuantity -= allocatedQuantity;
+      }
+    }
+
+    // Update overall seller inventory
     await this.sellerInventoryModel.updateOne(
       {
         sellerId: sellerObjectId,
@@ -140,6 +209,17 @@ export class SellerInventoryService {
         },
       },
     );
+
+    console.log(
+      `📊 CONFIRM SALE RESULT: ${allocations.length} storage allocations created`,
+    );
+    allocations.forEach((allocation, i) => {
+      console.log(
+        `  Allocation ${i + 1}: ${allocation.quantity} units from storage ${allocation.storageUnitId}`,
+      );
+    });
+
+    return allocations;
   }
 
   /**
