@@ -33,6 +33,7 @@ import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 import { RolesGuard } from '../common/roles.guard';
 import { S3Service } from '../s3/s3.service';
+import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
 
 @Controller('users')
 export class UsersController {
@@ -256,5 +257,56 @@ export class UsersController {
       'attachment; filename=users_template.csv',
     );
     res.send(csvTemplate);
+  }
+
+  @Post('send-otp')
+  async sendOtp(
+    @Body('target') target: string, // email or phone number
+    @Body('type') type: 'email' | 'phone',
+  ) {
+    if (!target || !type) {
+      throw new BadRequestException('Target and type are required');
+    }
+
+    console.log(`Received request to send OTP to ${type}: ${target}`);
+    return this.usersService.sendOtp(target, type);
+  }
+
+  @Post('verify-otp')
+  async verifyOtp(
+    @Body('target') target: string,
+    @Body('otp') otp: string,
+    @Body('type') type: 'email' | 'phone',
+    @Body('actualOtp') actualOtp: string,
+  ) {
+    if (!target || !otp || !type || !actualOtp) {
+      throw new BadRequestException('All fields are required');
+    }
+
+    console.log(`Received OTP verification request for ${type}: ${target}`);
+    return this.usersService.verifyOtp(target, otp, type, actualOtp);
+  }
+
+  @Post('check-user-exists')
+  async checkUserExists(
+    @Body('target') target: string,
+    @Body('type') type: 'email' | 'phone',
+  ) {
+    if (!target || !type) {
+      throw new BadRequestException('Target and type are required');
+    }
+
+    console.log(`Received request to check if user exists: ${type}: ${target}`);
+    return this.usersService.checkUserExists(target, type);
+  }
+
+  @Post('sign-up')
+  async signUp(@Body() signUpUserDto: SignUpUserDto) {
+    return this.usersService.signUpUser(signUpUserDto);
+  }
+
+  @Post('login')
+  async login(@Body() loginDto: LoginUserDto) {
+    return this.usersService.loginUser(loginDto);
   }
 }

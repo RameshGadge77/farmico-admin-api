@@ -3,11 +3,16 @@ import { Document, Types } from 'mongoose';
 
 @Schema({ timestamps: true })
 export class User extends Document {
-  @Prop({ required: true })
+  @Prop({ required: false, nullable: true })
   name: string;
 
-  @Prop({ required: true, unique: true })
+  // @Prop({ required: true, unique: true })
+  // email: string;
+  @Prop({ nullable: true, unique: true })
   email: string;
+
+  @Prop({ nullable: true, unique: true })
+  phone: string;
 
   @Prop({ required: true })
   password: string;

@@ -19,10 +19,34 @@ import { PaginatedResponse } from '../common/pagination.dto';
 import * as bcrypt from 'bcrypt';
 import * as csv from 'csv-parser';
 import { Readable } from 'stream';
+import * as twilio from 'twilio';
+import * as nodemailer from 'nodemailer';
+import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
+import { JwtService } from '@nestjs/jwt';
 
 @Injectable()
 export class UsersService {
-  constructor(@InjectModel(User.name) private userModel: Model<User>) {}
+  private transporter: nodemailer.Transporter;
+  private twilioClient: twilio.Twilio;
+  constructor(
+    @InjectModel(User.name) private userModel: Model<User>,
+    private jwtService: JwtService,
+  ) {
+    this.transporter = nodemailer.createTransport({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
+      auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS,
+      },
+    });
+
+    this.twilioClient = twilio(
+      process.env.TWILIO_SID,
+      process.env.TWILIO_AUTH_TOKEN,
+    );
+  }
 
   async register(registerUserDto: RegisterUserDto): Promise<User> {
     // Check if user already exists
@@ -365,5 +389,166 @@ export class UsersService {
           );
         });
     });
+  }
+
+  private generateOtp(length = 6) {
+    return String(
+      Math.floor(
+        10 ** (length - 1) +
+          Math.random() * (10 ** length - 10 ** (length - 1)),
+      ),
+    );
+  }
+
+  // send OTP (email or phone)
+  async sendOtp(target: string, type: 'email' | 'phone') {
+    console.log({ target, type });
+    const existingUser = await this.checkUserExists(target, type);
+
+    if (existingUser.success) {
+      return {
+        success: false,
+        userExists: true,
+        message: 'User already exists',
+      };
+    }
+
+    const otp = this.generateOtp(6);
+    console.log(`Generated OTP for ${type} ${target}: ${otp}`);
+
+    if (type === 'email') {
+      await this.transporter.sendMail({
+        from: process.env.EMAIL_USER,
+        to: target,
+        subject: 'Your OTP Code',
+        text: `Your OTP is ${otp}. It expires in 5 minutes.`,
+      });
+      console.log(`OTP sent to email: ${target}`);
+    } else if (type === 'phone') {
+      await this.twilioClient.messages.create({
+        body: `Your OTP is ${otp}. It expires in 5 minutes.`,
+        from: process.env.TWILIO_PHONE,
+        to: `+91${target}`,
+      });
+      console.log(`OTP sent to phone: ${target}`);
+    }
+
+    // For demo/testing: return OTP (remove in production)
+    return { success: true, otp };
+  }
+
+  async checkUserExists(target: string, type: 'email' | 'phone') {
+    const user = await this.userModel.findOne({ [type]: target.toLowerCase() });
+    return {
+      success: user ? true : false,
+    };
+  }
+
+  // verify OTP (for demo, compare with passed value)
+  async verifyOtp(
+    target: string,
+    otp: string,
+    type: 'email' | 'phone',
+    actualOtp: string,
+  ) {
+    console.log(`Verifying OTP for ${type} ${target}: ${otp}`);
+    if (otp === actualOtp) {
+      console.log('OTP verification successful');
+      return { success: true };
+    } else {
+      console.log('OTP verification failed');
+      throw new BadRequestException('Invalid OTP');
+    }
+  }
+
+  private async generateToken(id: string) {
+    const accessToken = await this.jwtService.signAsync(
+      { id },
+      {
+        expiresIn: '1h',
+      },
+    );
+    return accessToken;
+  }
+
+  async signUpUser(body: SignUpUserDto) {
+    console.log({ body });
+    const hashedPassword = await bcrypt.hash(body.password, 10);
+    if (body.type === 'email') {
+      const existingUer = await this.userModel.findOne({
+        email: body.target.toLowerCase(),
+      });
+      if (existingUer) {
+        return {
+          success: false,
+          userExists: true,
+          message: 'User already exists',
+        };
+      }
+      const newUser = await this.userModel.create({
+        email: body.target.toLowerCase(),
+        password: hashedPassword,
+        status: 'pending',
+        role: 'user',
+      });
+      const token = this.generateToken(newUser.id);
+      return {
+        success: true,
+        accessToken: token,
+      };
+    } else if (body.type === 'phone') {
+      const existingUer = await this.userModel.findOne({
+        phone: body.target,
+      });
+      if (existingUer) {
+        return {
+          success: false,
+          userExists: true,
+          message: 'User already exists',
+        };
+      }
+      const newUser = await this.userModel.create({
+        phone: body.target,
+        password: hashedPassword,
+        status: 'pending',
+        role: 'user',
+      });
+      const token = this.generateToken(newUser.id);
+      return {
+        success: true,
+        accessToken: token,
+      };
+    }
+  }
+
+  async loginUser(data: LoginUserDto) {
+    console.log({ data });
+    const user = await this.userModel.findOne({
+      [data.type]: data.target.toLowerCase(),
+    });
+    if (user) {
+      const isPasswordValid = await bcrypt.compare(
+        data.password,
+        user.password,
+      );
+      if (isPasswordValid) {
+        const token = this.generateToken(user.id);
+        return {
+          success: true,
+          accessToken: token,
+        };
+      } else {
+        return {
+          success: false,
+          userExists: true,
+          message: 'Invalid Password',
+        };
+      }
+    }
+    return {
+      success: false,
+      message: 'User Does Not Exists!',
+      userExists: false,
+    };
   }
 }
