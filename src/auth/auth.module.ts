@@ -8,6 +8,8 @@ import { AuthService } from './auth.service';
 import { JwtStrategy } from './jwt.strategy';
 import { Admin, AdminSchema } from './admin.schema';
 import { User, UserSchema } from '../users/user.schema';
+import { JwtUserStrategy } from './jwt-user.strategy';
+import { JwtUserAuthGuard } from './jwt-auth.guard';
 
 @Module({
   imports: [
@@ -28,7 +30,7 @@ import { User, UserSchema } from '../users/user.schema';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
-  exports: [JwtStrategy, PassportModule],
+  providers: [AuthService, JwtStrategy, JwtUserStrategy],
+  exports: [JwtStrategy, PassportModule, JwtUserStrategy],
 })
 export class AuthModule {}

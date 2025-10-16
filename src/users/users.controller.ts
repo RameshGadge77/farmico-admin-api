@@ -14,6 +14,7 @@ import {
   UploadedFiles,
   BadRequestException,
   Res,
+  Request,
 } from '@nestjs/common';
 import {
   FileInterceptor,
@@ -27,8 +28,9 @@ import {
   UserFilterDto,
   RegisterUserDto,
   ApproveUserDto,
+  ResetPasswordDto,
 } from './user.dto';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 import { RolesGuard } from '../common/roles.guard';
@@ -272,6 +274,19 @@ export class UsersController {
     return this.usersService.sendOtp(target, type);
   }
 
+  @Post('send-otp-forgot-password')
+  async sendForgotOtp(
+    @Body('target') target: string, // email or phone number
+    @Body('type') type: 'email' | 'phone',
+  ) {
+    if (!target || !type) {
+      throw new BadRequestException('Target and type are required');
+    }
+
+    console.log(`Received request to send OTP to ${type}: ${target}`);
+    return this.usersService.sendOtpForgotPassword(target, type);
+  }
+
   @Post('verify-otp')
   async verifyOtp(
     @Body('target') target: string,
@@ -308,5 +323,24 @@ export class UsersController {
   @Post('login')
   async login(@Body() loginDto: LoginUserDto) {
     return this.usersService.loginUser(loginDto);
+  }
+
+  @Post('reset-password')
+  async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
+    return this.usersService.resetPassword(resetPasswordDto);
+  }
+
+  @Get('status/approval-status')
+  @UseGuards(JwtUserAuthGuard)
+  async getApprovalStatus(@Request() req: any) {
+    console.log('auth');
+    // return this.usersService.getUserApprovalStatus(req.user._id);
+    return this.usersService.getUserApprovalStatus(req.user._id);
+  }
+
+  @Get('status/redirection-details')
+  @UseGuards(JwtUserAuthGuard)
+  async getRedirectionDetails(@Request() req: any) {
+    return this.usersService.getUserRedirectionDetails(req.user._id);
   }
 }

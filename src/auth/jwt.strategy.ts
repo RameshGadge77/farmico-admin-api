@@ -5,13 +5,14 @@ import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Admin } from './admin.schema';
+import { User } from 'src/users/user.schema';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     configService: ConfigService,
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
-    @InjectModel('User') private userModel: Model<any>,
+    @InjectModel(User.name) private userModel: Model<User>,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -38,6 +39,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // Then check user table
     const user = await this.userModel.findById(payload.sub);
     if (user && user.status === 'approved') {
+    // if (user) {
       return {
         _id: user._id,
         sub: user._id, // Standardized field

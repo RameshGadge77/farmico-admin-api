@@ -133,3 +133,17 @@ export class BulkUploadResponseDto {
     companyName?: string;
   }[];
 }
+
+export class ResetPasswordDto {
+  @IsString()
+  @IsNotEmpty()
+  target: string;
+
+  @IsString()
+  @IsNotEmpty()
+  type: string;
+  
+  @IsString()
+  @MinLength(6)
+  password: string;
+}

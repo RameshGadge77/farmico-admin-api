@@ -16,6 +16,8 @@ import { StorageModule } from './storage/storage.module';
 import { DispatchModule } from './dispatch/dispatch.module';
 import { OrderStatusModule } from './order-status/order-status.module';
 import { AtomicOrderModule } from './atomic-orders/atomic-order.module';
+import { JwtUserStrategy } from './auth/jwt-user.strategy';
+import { PassportModule } from '@nestjs/passport';
 
 @Module({
   imports: [
@@ -41,9 +43,11 @@ import { AtomicOrderModule } from './atomic-orders/atomic-order.module';
     DispatchModule,
     OrderStatusModule,
     AtomicOrderModule,
+    PassportModule,
   ],
   controllers: [AppController],
   providers: [
+    JwtUserStrategy,
     AppService,
     {
       provide: APP_PIPE,

@@ -14,6 +14,7 @@ import {
   ApproveUserDto,
   RegisterUserDto,
   BulkUploadResponseDto,
+  ResetPasswordDto,
 } from './user.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import * as bcrypt from 'bcrypt';
@@ -23,6 +24,7 @@ import * as twilio from 'twilio';
 import * as nodemailer from 'nodemailer';
 import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
 import { JwtService } from '@nestjs/jwt';
+import { ObjectId } from 'mongodb';
 
 @Injectable()
 export class UsersService {
@@ -436,6 +438,32 @@ export class UsersService {
     // For demo/testing: return OTP (remove in production)
     return { success: true, otp };
   }
+  async sendOtpForgotPassword(target: string, type: 'email' | 'phone') {
+    console.log({ target, type });
+
+    const otp = this.generateOtp(6);
+    console.log(`Generated OTP for ${type} ${target}: ${otp}`);
+
+    if (type === 'email') {
+      await this.transporter.sendMail({
+        from: process.env.EMAIL_USER,
+        to: target,
+        subject: 'Your OTP Code',
+        text: `Your OTP is ${otp}. It expires in 5 minutes.`,
+      });
+      console.log(`OTP sent to email: ${target}`);
+    } else if (type === 'phone') {
+      await this.twilioClient.messages.create({
+        body: `Your OTP is ${otp}. It expires in 5 minutes.`,
+        from: process.env.TWILIO_PHONE,
+        to: `+91${target}`,
+      });
+      console.log(`OTP sent to phone: ${target}`);
+    }
+
+    // For demo/testing: return OTP (remove in production)
+    return { success: true, otp };
+  }
 
   async checkUserExists(target: string, type: 'email' | 'phone') {
     const user = await this.userModel.findOne({ [type]: target.toLowerCase() });
@@ -461,13 +489,14 @@ export class UsersService {
     }
   }
 
-  private async generateToken(id: string) {
+  private async generateToken(id: ObjectId) {
     const accessToken = await this.jwtService.signAsync(
-      { id },
+      { sub: id },
       {
         expiresIn: '1h',
       },
     );
+    console.log({ accessToken });
     return accessToken;
   }
 
@@ -491,7 +520,7 @@ export class UsersService {
         status: 'pending',
         role: 'user',
       });
-      const token = this.generateToken(newUser.id);
+      const token = await this.generateToken(newUser.id);
       return {
         success: true,
         accessToken: token,
@@ -513,7 +542,7 @@ export class UsersService {
         status: 'pending',
         role: 'user',
       });
-      const token = this.generateToken(newUser.id);
+      const token = await this.generateToken(newUser.id);
       return {
         success: true,
         accessToken: token,
@@ -532,7 +561,11 @@ export class UsersService {
         user.password,
       );
       if (isPasswordValid) {
-        const token = this.generateToken(user.id);
+        const token = await this.generateToken(user.id);
+        console.log({
+          success: true,
+          accessToken: token,
+        });
         return {
           success: true,
           accessToken: token,
@@ -550,5 +583,62 @@ export class UsersService {
       message: 'User Does Not Exists!',
       userExists: false,
     };
+  }
+
+  async resetPassword(data: ResetPasswordDto) {
+    const user = await this.userModel.findOne({
+      [data.type]: data.target.toLowerCase(),
+    });
+    if (user) {
+      const hashedPassword = await bcrypt.hash(data.password, 10);
+      user.password = hashedPassword;
+      await user.save();
+      return {
+        success: true,
+        message: 'Password Reset Successfully',
+      };
+    }
+    return {
+      success: false,
+      userExists: false,
+      message: 'User Does Not Exists!',
+    };
+  }
+
+  async getUserApprovalStatus(userId: string) {
+    const user = await this.userModel.findById(userId);
+    if (user) {
+      return {
+        success: true,
+        status: user.status,
+      };
+    }
+    return {
+      success: false,
+      message: 'User Does Not Exists!',
+    };
+  }
+
+  async getUserRedirectionDetails(userId: string) {
+    const user = await this.userModel.findById(userId);
+    if (user) {
+      if (!user.profileCompleted) {
+        return {
+          success: true,
+          profileCompleted: false,
+          adminApproved: false,
+          appprovalStatus: user.status,
+          message: 'Profile Not Completed',
+        };
+      } else if (user.profileCompleted && user.status === 'pending') {
+        return {
+          success: true,
+          profileCompleted: true,
+          adminApproved: false,
+          appprovalStatus: user.status,
+          message: 'Profile Completed',
+        };
+      }
+    }
   }
 }
