@@ -126,6 +126,33 @@ export class ProductListingsController {
     return this.listingsService.getUserAvailableUnitsSum(userId, productId);
   }
 
+  /**
+   * Get seller's storage units available for trading
+   * Returns storage units with active listings for order placement
+   */
+  @Get('my-storage-units')
+  @UseGuards(JwtAuthGuard)
+  async getMyStorageUnitsForTrading(@Request() req) {
+    try {
+      const userId = req.user.sub || req.user._id;
+      const result = await this.listingsService.getSellerStorageUnitsForTrading(
+        userId.toString(),
+      );
+
+      return {
+        success: true,
+        message: 'Storage units retrieved successfully',
+        data: result,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: 'Failed to retrieve storage units',
+        error: error.message,
+      };
+    }
+  }
+
   @Get(':id')
   async findOne(@Param('id') id: string) {
     return this.listingsService.findOne(id);
@@ -215,5 +242,55 @@ export class ProductListingsController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async syncSingleListingInventory(@Param('id') id: string, @Request() req) {
     return this.listingsService.syncSingleListingInventory(id, req.user._id);
+  }
+
+  /**
+   * Get expired product listings
+   */
+  @Get('expired')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getExpiredListings() {
+    try {
+      const expiredListings = await this.listingsService.getExpiredListings();
+      return {
+        success: true,
+        message: 'Expired listings retrieved successfully',
+        data: expiredListings,
+        count: expiredListings.length,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: 'Failed to retrieve expired listings',
+        error: error.message,
+      };
+    }
+  }
+
+  /**
+   * Get listings expiring within specified days (default 7 days)
+   */
+  @Get('expiring-soon')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async getListingsExpiringSoon(@Query('days') days?: string) {
+    try {
+      const daysNumber = days ? parseInt(days, 10) : 7;
+      const expiringListings =
+        await this.listingsService.getListingsExpiringWithinDays(daysNumber);
+      return {
+        success: true,
+        message: `Listings expiring within ${daysNumber} days retrieved successfully`,
+        data: expiringListings,
+        count: expiringListings.length,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: 'Failed to retrieve expiring listings',
+        error: error.message,
+      };
+    }
   }
 }

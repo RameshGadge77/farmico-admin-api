@@ -58,6 +58,9 @@ export class CreateAtomicOrderDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  consolidatedFrom?: any[]; // Array of original allocation data for consolidated orders
 }
 
 export class UpdateAtomicOrderDto {

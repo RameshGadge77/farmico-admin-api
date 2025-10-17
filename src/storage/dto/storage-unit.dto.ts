@@ -102,7 +102,7 @@ export class CreateStorageUnitDto {
   @IsString()
   storeId?: string;
 
-  @IsEnum(['warehouse', 'cold_storage'])
+  @IsEnum(['warehouse', 'cold_storage', 'general_storage'])
   type: string;
 
   @IsObject()
@@ -158,7 +158,7 @@ export class UpdateStorageUnitDto {
   storeId?: string;
 
   @IsOptional()
-  @IsEnum(['warehouse', 'cold_storage'])
+  @IsEnum(['warehouse', 'cold_storage', 'general_storage'])
   type?: string;
 
   @IsOptional()

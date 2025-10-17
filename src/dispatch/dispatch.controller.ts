@@ -103,11 +103,14 @@ export class DispatchController {
   @Post('create-from-atomic-orders')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  async createFromAtomicOrders(@Body() body: {
-    warehouseLocation: string;
-    storageUnit: string;
-    notes?: string;
-  }) {
+  async createFromAtomicOrders(
+    @Body()
+    body: {
+      warehouseLocation: string;
+      storageUnit: string;
+      notes?: string;
+    },
+  ) {
     try {
       const dispatch = await this.dispatchService.createFromAtomicOrders(
         body.warehouseLocation,
@@ -137,7 +140,9 @@ export class DispatchController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async markOrdersReady(@Body() body: { orderIds: string[] }) {
     try {
-      const orders = await this.dispatchService.markOrdersReadyForDispatch(body.orderIds);
+      const orders = await this.dispatchService.markOrdersReadyForDispatch(
+        body.orderIds,
+      );
       return {
         statusCode: HttpStatus.OK,
         message: 'Orders marked as ready for dispatch',

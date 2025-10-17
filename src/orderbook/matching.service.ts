@@ -16,6 +16,7 @@ import { StorageUnitService } from '../storage/storage-unit.service';
 @Injectable()
 export class MatchingService {
   private matchingEnabled = true; // Circuit breaker
+  private matchingInProgress = new Set<string>(); // Track symbols currently being matched
 
   constructor(
     @InjectModel(Order.name) private orderModel: Model<Order>,
@@ -39,6 +40,20 @@ export class MatchingService {
       productId: orderDto.productId,
       userId: orderDto.userId,
     });
+
+    // CRITICAL: Verify Redis before allowing any order operations
+    try {
+      await this.verifyRedisConnection();
+    } catch (error) {
+      console.error('❌ CRITICAL: Cannot place order - Redis unavailable', {
+        orderId: orderDto.userId,
+        symbol: orderDto.symbol,
+        error: error.message,
+      });
+      throw new Error(
+        `Order placement blocked: Redis unavailable - ${error.message}`,
+      );
+    }
 
     // Validate market order
     if (orderDto.orderType === 'MARKET' && orderDto.price) {
@@ -107,6 +122,19 @@ export class MatchingService {
       orderDto.price = marketPrice;
     }
 
+    // For SELL orders, extract location from product listing if not provided
+    let orderLocation = orderDto.location;
+    if (
+      orderDto.side === 'SELL' &&
+      orderDto.productListingId &&
+      !orderLocation
+    ) {
+      const listingLocation = await this.getLocationFromListing(
+        orderDto.productListingId,
+      );
+      orderLocation = listingLocation;
+    }
+
     // Create order object
     const orderData = {
       ...orderDto,
@@ -117,6 +145,7 @@ export class MatchingService {
         : undefined,
       filledQuantity: 0,
       remainingQuantity: orderDto.quantity,
+      location: orderLocation,
     };
 
     // Save to MongoDB
@@ -217,15 +246,41 @@ export class MatchingService {
     return price;
   }
 
+  /**
+   * Get location from product listing for SELL orders
+   */
+  private async getLocationFromListing(
+    productListingId: string,
+  ): Promise<string | null> {
+    try {
+      const ProductListingModel = this.orderModel.db.model('ProductListing');
+      const listing = await ProductListingModel.findById(productListingId)
+        .populate('storageUnit', 'address.city address.state address.country')
+        .exec();
+
+      if (!listing || !listing.storageUnit) {
+        console.warn(`No storage unit found for listing ${productListingId}`);
+        return null;
+      }
+
+      // Create location string from storage unit address
+      const address = listing.storageUnit.address;
+      return `${address.city}, ${address.state || ''}, ${address.country}`.trim();
+    } catch (error) {
+      console.error(
+        `Error getting location from listing ${productListingId}:`,
+        error,
+      );
+      return null;
+    }
+  }
+
   async executeMarketOrder(order: any) {
-    const oppositeSide = order.side === 'BUY' ? 'SELL' : 'BUY';
     let remainingQuantity = order.remainingQuantity;
 
     while (remainingQuantity > 0) {
-      const bestOpposite = await OrderBookManager.getTopOrder(
-        order.symbol,
-        oppositeSide,
-      );
+      // Use location-based matching to find the best opposite order
+      const bestOpposite = await OrderBookManager.findBestMatch(order);
       if (!bestOpposite) break; // No more orders to match against
 
       const tradeQty = Math.min(
@@ -302,6 +357,20 @@ export class MatchingService {
         timestamp: new Date().toISOString(),
       });
 
+      // CRITICAL: Verify Redis before executing trades
+      try {
+        await this.verifyRedisConnection();
+      } catch (error) {
+        console.error('❌ CRITICAL: Cannot execute trade - Redis unavailable', {
+          buyOrderId: buyOrder?._id,
+          sellOrderId: sellOrder?._id,
+          error: error.message,
+        });
+        throw new Error(
+          `Trade execution blocked: Redis unavailable - ${error.message}`,
+        );
+      }
+
       // Add validation to prevent null order issues
       if (!buyOrder || !sellOrder) {
         console.error('❌ CRITICAL ERROR: null order passed to executeTrade', {
@@ -332,6 +401,25 @@ export class MatchingService {
       const actualBuyOrder = buyOrder.side === 'BUY' ? buyOrder : sellOrder;
       const actualSellOrder = buyOrder.side === 'SELL' ? buyOrder : sellOrder;
 
+      // Check if a trade already exists for these orders to prevent duplicates
+      const existingTrade = await this.tradeModel.findOne({
+        buyOrderId: new Types.ObjectId(actualBuyOrder._id),
+        sellOrderId: new Types.ObjectId(actualSellOrder._id),
+        price: price,
+        quantity: quantity,
+      });
+
+      if (existingTrade) {
+        console.warn('❌ DUPLICATE TRADE DETECTED - Trade already exists:', {
+          tradeId: existingTrade._id,
+          buyOrderId: actualBuyOrder._id,
+          sellOrderId: actualSellOrder._id,
+          price,
+          quantity,
+        });
+        throw new Error('Duplicate trade prevented');
+      }
+
       const trade = await this.tradeModel.create({
         buyOrderId: new Types.ObjectId(actualBuyOrder._id),
         sellOrderId: new Types.ObjectId(actualSellOrder._id),
@@ -341,6 +429,15 @@ export class MatchingService {
         productId: new Types.ObjectId(
           buyOrder.productId || sellOrder.productId,
         ),
+      });
+
+      console.log('✅ NEW TRADE CREATED:', {
+        tradeId: trade._id,
+        buyOrderId: actualBuyOrder._id,
+        sellOrderId: actualSellOrder._id,
+        price,
+        quantity,
+        symbol: trade.symbol,
       });
 
       // Process fund spending for the buyer
@@ -374,6 +471,7 @@ export class MatchingService {
 
       // Confirm the sale - convert reserved inventory to sold
       let storageAllocations: any[] = [];
+      let consolidatedAllocations: any[] = [];
       try {
         console.log('📦 Processing inventory transfer:', {
           tradeId: trade._id.toString(),
@@ -398,6 +496,13 @@ export class MatchingService {
           })),
           timestamp: new Date().toISOString(),
         });
+
+        // CONSOLIDATE ALLOCATIONS BY STORAGE UNIT
+        consolidatedAllocations =
+          this.consolidateByStorageUnit(storageAllocations);
+        console.log(
+          '📦 Using consolidated storage allocations for atomic orders',
+        );
       } catch (error) {
         console.error('❌ Inventory transfer failed:', {
           error: error.message,
@@ -430,21 +535,23 @@ export class MatchingService {
         console.warn('Failed to broadcast WebSocket updates:', error.message);
       }
 
-      // Auto-create atomic orders (per seller/storage unit)
+      // Auto-create atomic orders (consolidated per storage unit)
       try {
-        if (storageAllocations && storageAllocations.length > 0) {
-          // Create separate atomic orders for each storage allocation
-          for (const allocation of storageAllocations) {
+        if (consolidatedAllocations && consolidatedAllocations.length > 0) {
+          // Create consolidated atomic orders for each storage unit
+          for (const consolidatedAllocation of consolidatedAllocations) {
             // Fetch complete storage unit details
             const storageUnit = await this.storageUnitService.findOne(
-              allocation.storageUnitId,
+              consolidatedAllocation.storageUnitId,
             );
 
-            console.log('📦 Storage unit details:', {
+            console.log('📦 Consolidated storage unit details:', {
               id: storageUnit._id,
               storeId: storageUnit.storeId,
               location: storageUnit.address.city,
               type: storageUnit.type,
+              totalQuantity: consolidatedAllocation.totalQuantity,
+              fromListings: consolidatedAllocation.originalAllocations.length,
             });
 
             const atomicOrderData = {
@@ -456,35 +563,31 @@ export class MatchingService {
               seller: actualSellOrder.userId.toString(),
               sellerModel: actualSellOrder.userModel || 'User',
               symbol: trade.symbol,
-              quantity: allocation.quantity,
+              quantity: consolidatedAllocation.totalQuantity, // Consolidated quantity
               price: trade.price,
               storageUnit: storageUnit._id.toString(),
-              warehouseLocation: `${storageUnit.address.city}, ${
-                storageUnit.address.state || ''
-              }, ${storageUnit.address.country}`.trim(),
+              warehouseLocation: this.formatLocation(storageUnit.address),
               sellerWarehouse: storageUnit.storeId,
               sellerStorageUnit: storageUnit._id.toString(),
-              notes: `Auto-created from trade execution - Storage unit: ${
-                storageUnit.storeId
-              } (${storageUnit.address.city}), Listing: ${allocation.listingId}`,
+              consolidatedFrom: consolidatedAllocation.originalAllocations, // Track original splits
+              notes: `Consolidated order: ${consolidatedAllocation.totalQuantity} units from ${consolidatedAllocation.originalAllocations.length} listings in storage ${storageUnit.storeId} (${storageUnit.address.city})`,
             };
 
             await this.atomicOrderService.createFromTrade(atomicOrderData);
             console.log(
-              `✅ Atomic order created for ${allocation.quantity} units from storage ${storageUnit.storeId} in ${storageUnit.address.city}`,
+              `✅ Consolidated atomic order created: ${consolidatedAllocation.totalQuantity} units from storage ${storageUnit.storeId} in ${storageUnit.address.city} (consolidated from ${consolidatedAllocation.originalAllocations.length} listings)`,
             );
           }
         } else {
-          // Fallback to single atomic order if no storage allocations
-          // Attempt to find default storage unit for the seller
+          // Fallback to single atomic order if no consolidated storage allocations
           console.warn(
-            '⚠️ No storage allocations found, attempting to find default storage...',
+            '⚠️ No consolidated storage allocations found, creating fallback atomic order...',
           );
-          
+
           const storageUnitId =
             actualSellOrder.productListingId?.toString() || 'default';
           let storageUnit;
-          
+
           try {
             storageUnit = await this.storageUnitService.findOne(storageUnitId);
           } catch (error) {
@@ -515,17 +618,15 @@ export class MatchingService {
             quantity: trade.quantity,
             price: trade.price,
             storageUnit: storageUnit._id.toString(),
-            warehouseLocation: `${storageUnit.address.city}, ${
-              storageUnit.address.state || ''
-            }, ${storageUnit.address.country}`.trim(),
+            warehouseLocation: this.formatLocation(storageUnit.address),
             sellerWarehouse: storageUnit.storeId,
             sellerStorageUnit: storageUnit._id.toString(),
-            notes: `Auto-created from trade execution (fallback) - Using default storage: ${storageUnit.storeId} at ${new Date().toISOString()}`,
+            notes: `Fallback atomic order - single storage: ${storageUnit.storeId} at ${new Date().toISOString()}`,
           };
 
           await this.atomicOrderService.createFromTrade(atomicOrderData);
           console.log(
-            `✅ Fallback atomic order created for trade ${trade._id} - Storage: ${storageUnit}`,
+            `✅ Fallback atomic order created for trade ${trade._id} - Storage: ${storageUnit.storeId}`,
           );
         }
       } catch (error) {
@@ -536,60 +637,9 @@ export class MatchingService {
         // Don't throw - atomic order creation failure shouldn't break trade execution
       }
 
-      // Auto-create order status flow records for each atomic order
-      try {
-        if (storageAllocations && storageAllocations.length > 0) {
-          // Create separate order status flows for each storage allocation
-          for (const allocation of storageAllocations) {
-            const orderStatusData = {
-              tradeId: trade._id.toString(),
-              buyOrderId: actualBuyOrder._id.toString(),
-              sellOrderId: actualSellOrder._id.toString(),
-              symbol: trade.symbol,
-              quantity: allocation.quantity,
-              price: trade.price,
-              buyer: actualBuyOrder.userId.toString(),
-              buyerModel: actualBuyOrder.userModel || 'User',
-              seller: actualSellOrder.userId.toString(),
-              sellerModel: actualSellOrder.userModel || 'User',
-              storageUnitId: allocation.storageUnitId,
-              listingId: allocation.listingId,
-            };
-
-            await this.orderStatusService.createFromTrade(orderStatusData);
-            console.log(
-              `✅ Order status flow created for ${allocation.quantity} units from storage ${allocation.storageUnitId}`,
-            );
-          }
-        } else {
-          // Create single order status flow for fallback case
-          const orderStatusData = {
-            tradeId: trade._id.toString(),
-            buyOrderId: actualBuyOrder._id.toString(),
-            sellOrderId: actualSellOrder._id.toString(),
-            symbol: trade.symbol,
-            quantity: trade.quantity,
-            price: trade.price,
-            buyer: actualBuyOrder.userId.toString(),
-            buyerModel: actualBuyOrder.userModel || 'User',
-            seller: actualSellOrder.userId.toString(),
-            sellerModel: actualSellOrder.userModel || 'User',
-            storageUnitId:
-              actualSellOrder.productListingId?.toString() || 'default',
-          };
-
-          await this.orderStatusService.createFromTrade(orderStatusData);
-          console.log(
-            `✅ Order status flow created for fallback case - trade ${trade._id}`,
-          );
-        }
-      } catch (error) {
-        console.warn(
-          `❌ Failed to create order status flow(s) for trade ${trade._id}:`,
-          error.message,
-        );
-        // Don't throw - order status creation failure shouldn't break trade execution
-      }
+      // NOTE: Order status flows are NOT created here for partial trades
+      // They will be created only when the buyer's order is fully filled
+      // in the main matching logic to avoid multiple status flows for partial fills
 
       return trade;
     } catch (error) {
@@ -602,8 +652,97 @@ export class MatchingService {
     }
   }
 
+  /**
+   * Consolidate storage allocations by storage unit
+   * Combines multiple allocations from the same storage unit into single shipments
+   */
+  private consolidateByStorageUnit(storageAllocations: any[]): any[] {
+    const storageMap = new Map();
+
+    console.log('🔧 Consolidating storage allocations:', {
+      originalCount: storageAllocations.length,
+      allocations: storageAllocations.map((a) => ({
+        storageUnitId: a.storageUnitId,
+        quantity: a.quantity,
+        listingId: a.listingId,
+      })),
+    });
+
+    // Group allocations by storage unit
+    storageAllocations.forEach((allocation) => {
+      const storageUnitId = allocation.storageUnitId;
+
+      if (!storageMap.has(storageUnitId)) {
+        storageMap.set(storageUnitId, {
+          storageUnitId,
+          totalQuantity: 0,
+          originalAllocations: [],
+        });
+      }
+
+      const consolidated = storageMap.get(storageUnitId);
+      consolidated.totalQuantity += allocation.quantity;
+      consolidated.originalAllocations.push({
+        listingId: allocation.listingId,
+        quantity: allocation.quantity,
+        sellerId: allocation.sellerId || allocation.userId,
+      });
+    });
+
+    const result = Array.from(storageMap.values());
+
+    console.log('✅ Storage consolidation complete:', {
+      originalAllocations: storageAllocations.length,
+      consolidatedGroups: result.length,
+      consolidatedData: result.map((r) => ({
+        storageUnitId: r.storageUnitId,
+        totalQuantity: r.totalQuantity,
+        fromListings: r.originalAllocations.length,
+      })),
+    });
+
+    return result;
+  }
+
+  /**
+   * Format storage unit address for display
+   */
+  private formatLocation(address: any): string {
+    if (!address) return 'Unknown Location';
+
+    const parts = [address.city, address.state, address.country].filter(
+      (part) => part && part.trim(),
+    );
+
+    return parts.join(', ');
+  }
+
+  /**
+   * Verify Redis connection before allowing matching operations
+   * This prevents matching when Redis is unavailable, maintaining data consistency
+   */
+  private async verifyRedisConnection(): Promise<void> {
+    try {
+      // Test Redis connectivity by checking if we can access OrderBookManager
+      const testSymbol = 'HEALTH_CHECK';
+      await OrderBookManager.getAvailableLocations(testSymbol, 'BUY');
+
+      console.log('✅ Redis health check passed');
+    } catch (error) {
+      console.error('❌ Redis health check failed:', error.message);
+
+      // Disable matching engine as safety measure
+      this.matchingEnabled = false;
+      console.error(
+        '🚨 EMERGENCY: Matching engine disabled due to Redis failure',
+      );
+
+      throw new Error(`Redis health check failed: ${error.message}`);
+    }
+  }
+
   async match(symbol: string) {
-    console.log(`🔄 MATCH STARTED for symbol: ${symbol}`);
+    console.log(`🔄 LOCATION-BASED MATCH STARTED for symbol: ${symbol}`);
 
     // Circuit breaker - disable matching if issues detected
     if (!this.matchingEnabled) {
@@ -611,131 +750,380 @@ export class MatchingService {
       return;
     }
 
-    console.log('✅ Matching engine is enabled, proceeding...');
-
-    // This method handles limit order matching
-    let iterations = 0;
-    const MAX_ITERATIONS = 3; // Further reduced to minimize duplicates
-
-    while (iterations < MAX_ITERATIONS) {
-      iterations++;
-
-      console.log(`🔍 Match iteration ${iterations} for ${symbol}...`);
-
-      const bestBuy = await OrderBookManager.getTopOrder(symbol, 'BUY');
-      const bestSell = await OrderBookManager.getTopOrder(symbol, 'SELL');
-
-      console.log(`Match iteration ${iterations} for ${symbol}:`, {
-        bestBuy: bestBuy
-          ? {
-              price: bestBuy.price,
-              qty: bestBuy.remainingQuantity,
-              id: bestBuy._id,
-            }
-          : null,
-        bestSell: bestSell
-          ? {
-              price: bestSell.price,
-              qty: bestSell.remainingQuantity,
-              id: bestSell._id,
-            }
-          : null,
-      });
-
-      if (!bestBuy || !bestSell) {
-        console.log('No matching orders found, exiting loop');
-        break;
-      }
-
-      // Only match if prices cross (limit order logic)
-      if (bestBuy.price < bestSell.price) {
-        console.log('Prices do not cross, exiting loop', {
-          buyPrice: bestBuy.price,
-          sellPrice: bestSell.price,
-        });
-        break;
-      }
-
-      // Match found - determine trade price (typically the passive order's price)
-      const tradeQty = Math.min(
-        bestBuy.remainingQuantity,
-        bestSell.remainingQuantity,
-      );
-      const tradePrice = bestSell.price; // Price of the resting order
-
-      // Execute the trade (this will create the trade record and handle inventory)
-      await this.executeTrade(bestBuy, bestSell, tradePrice, tradeQty);
-
-      // Update filled quantities
-      bestBuy.filledQuantity += tradeQty;
-      bestBuy.remainingQuantity -= tradeQty;
-      bestSell.filledQuantity += tradeQty;
-      bestSell.remainingQuantity -= tradeQty;
-
-      // Update orders in MongoDB
-      console.log('Updating buy order:', {
-        id: bestBuy._id,
-        filled: bestBuy.filledQuantity,
-        remaining: bestBuy.remainingQuantity,
-      });
-      const buyUpdateResult = await this.orderModel.updateOne(
-        { _id: new Types.ObjectId(bestBuy._id) },
+    // CRITICAL: Check Redis connectivity before matching
+    try {
+      await this.verifyRedisConnection();
+    } catch (error) {
+      console.error(
+        '❌ CRITICAL: Redis connection failed - BLOCKING MATCHING',
         {
-          $set: {
-            filledQuantity: bestBuy.filledQuantity,
-            remainingQuantity: bestBuy.remainingQuantity,
-            status:
-              bestBuy.remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED',
-          },
+          symbol,
+          error: error.message,
+          timestamp: new Date().toISOString(),
         },
       );
-      console.log('Buy order update result:', buyUpdateResult);
-
-      console.log('Updating sell order:', {
-        id: bestSell._id,
-        filled: bestSell.filledQuantity,
-        remaining: bestSell.remainingQuantity,
-      });
-      const sellUpdateResult = await this.orderModel.updateOne(
-        { _id: new Types.ObjectId(bestSell._id) },
-        {
-          $set: {
-            filledQuantity: bestSell.filledQuantity,
-            remainingQuantity: bestSell.remainingQuantity,
-            status:
-              bestSell.remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED',
-          },
-        },
-      );
-      console.log('Sell order update result:', sellUpdateResult);
-
-      // Remove or update in Redis
-      await OrderBookManager.removeOrder(bestBuy);
-      await OrderBookManager.removeOrder(bestSell);
-
-      if (bestBuy.remainingQuantity > 0) {
-        await OrderBookManager.addOrder(bestBuy);
-      }
-      if (bestSell.remainingQuantity > 0) {
-        await OrderBookManager.addOrder(bestSell);
-      }
-
-      console.log(`Trade executed: ${tradeQty} units at ${tradePrice}`);
-
-      // Break after successful trade to prevent multiple trades in one cycle
-      // This helps prevent duplicate trades
-      console.log('✅ Trade completed, exiting match cycle');
-      break;
+      throw new Error(`Matching blocked: Redis unavailable - ${error.message}`);
     }
 
-    if (iterations >= MAX_ITERATIONS) {
-      console.warn(
-        `🚨 Match loop reached maximum iterations (${MAX_ITERATIONS}) for symbol ${symbol}`,
+    // Prevent concurrent matching on the same symbol
+    if (this.matchingInProgress.has(symbol)) {
+      console.log(
+        `⏳ Matching already in progress for ${symbol} - skipping duplicate call`,
       );
+      return;
+    }
+
+    this.matchingInProgress.add(symbol);
+    console.log(
+      '✅ Matching engine is enabled and Redis is connected, proceeding...',
+    );
+
+    try {
+      let iterations = 0;
+      const MAX_ITERATIONS = 5; // Increased for location-based matching
+
+      while (iterations < MAX_ITERATIONS) {
+        iterations++;
+        console.log(
+          `🔍 Location-based match iteration ${iterations} for ${symbol}...`,
+        );
+
+        // Get all available locations for buy and sell orders
+        const buyLocations = await OrderBookManager.getAvailableLocations(
+          symbol,
+          'BUY',
+        );
+        const sellLocations = await OrderBookManager.getAvailableLocations(
+          symbol,
+          'SELL',
+        );
+
+        // Also check for location-less buy orders
+        const locationlessBuyOrder = await OrderBookManager.getTopOrder(
+          symbol,
+          'BUY',
+        );
+
+        console.log(
+          `Available locations - Buy: [${buyLocations.join(', ')}], Sell: [${sellLocations.join(', ')}]`,
+        );
+
+        if (locationlessBuyOrder) {
+          console.log(
+            `📍 Found location-less buy order: ${locationlessBuyOrder._id}`,
+          );
+        }
+
+        let matchFound = false;
+
+        // FIRST: Handle location-less buy orders (they can match with any sell location)
+        if (locationlessBuyOrder) {
+          console.log(
+            `🌐 Processing location-less buy order - searching all sell locations`,
+          );
+
+          // Find best sell order across all locations
+          let bestSellOrder = null;
+          let bestSellPrice = Infinity;
+          let bestSellLocation = null;
+
+          for (const sellLocation of sellLocations) {
+            const topSell = await OrderBookManager.getTopOrder(
+              symbol,
+              'SELL',
+              sellLocation,
+            );
+            if (
+              topSell &&
+              topSell.price < bestSellPrice &&
+              locationlessBuyOrder.price >= topSell.price
+            ) {
+              bestSellOrder = topSell;
+              bestSellPrice = topSell.price;
+              bestSellLocation = sellLocation;
+            }
+          }
+
+          if (bestSellOrder) {
+            console.log(
+              `💰 Location-less buy matched with sell from ${bestSellLocation} at price ${bestSellPrice}`,
+            );
+            await this.executeLocationBasedTrade(
+              locationlessBuyOrder,
+              bestSellOrder,
+            );
+            matchFound = true;
+          } else {
+            console.log(
+              `❌ No matching sell orders found for location-less buy order`,
+            );
+          }
+        }
+
+        // SECOND: For each buy location, try to find matching sell orders (existing logic)
+        if (!matchFound) {
+          for (const buyLocation of buyLocations) {
+            const bestBuy = await OrderBookManager.getTopOrder(
+              symbol,
+              'BUY',
+              buyLocation,
+            );
+            if (!bestBuy) continue;
+
+            // Check if buy order has a location specified
+            if (bestBuy.location) {
+              // Buy order has location - prioritize same location first
+              console.log(`🏠 Buy order has location: ${bestBuy.location}`);
+
+              // First, try to match within the same location
+              const sameCitySell = await OrderBookManager.getTopOrder(
+                symbol,
+                'SELL',
+                bestBuy.location,
+              );
+              if (sameCitySell && bestBuy.price >= sameCitySell.price) {
+                console.log(
+                  `🎯 Same-location match found in ${bestBuy.location}`,
+                );
+                await this.executeLocationBasedTrade(bestBuy, sameCitySell);
+                matchFound = true;
+                break;
+              }
+
+              // If no same-location match, try other locations sorted by best price
+              const sellOrdersByLocation =
+                await OrderBookManager.getBestOrdersByLocation(
+                  symbol,
+                  'SELL',
+                  bestBuy.location,
+                );
+
+              for (const {
+                location: sellLocation,
+                order: sellOrder,
+              } of sellOrdersByLocation) {
+                if (bestBuy.price >= sellOrder.price) {
+                  console.log(
+                    `🌍 Cross-location match: Buy from ${bestBuy.location} → Sell from ${sellLocation}`,
+                  );
+                  await this.executeLocationBasedTrade(bestBuy, sellOrder);
+                  matchFound = true;
+                  break;
+                }
+              }
+            } else {
+              // Buy order has NO location - find best price across ALL locations
+              console.log(
+                `🌐 Buy order has no location - searching all locations for best price`,
+              );
+
+              // Get all sell orders across all locations sorted by best price
+              let bestSellOrder = null;
+              let bestSellPrice = Infinity;
+              let bestSellLocation = null;
+
+              for (const sellLocation of sellLocations) {
+                const topSell = await OrderBookManager.getTopOrder(
+                  symbol,
+                  'SELL',
+                  sellLocation,
+                );
+                if (
+                  topSell &&
+                  topSell.price < bestSellPrice &&
+                  bestBuy.price >= topSell.price
+                ) {
+                  bestSellOrder = topSell;
+                  bestSellPrice = topSell.price;
+                  bestSellLocation = sellLocation;
+                }
+              }
+
+              if (bestSellOrder) {
+                console.log(
+                  `💰 Best price match: Buy (no location) → Sell from ${bestSellLocation} at ${bestSellPrice}`,
+                );
+                await this.executeLocationBasedTrade(bestBuy, bestSellOrder);
+                matchFound = true;
+                break;
+              }
+            }
+
+            if (matchFound) break;
+          }
+        }
+
+        if (!matchFound) {
+          console.log('No location-based matches found, exiting loop');
+          break;
+        }
+      }
+
+      if (iterations >= MAX_ITERATIONS) {
+        console.warn(
+          `🚨 Match loop reached maximum iterations (${MAX_ITERATIONS}) for symbol ${symbol}`,
+        );
+      }
+
+      console.log(
+        `🏁 LOCATION-BASED MATCH COMPLETED for ${symbol} after ${iterations} iterations`,
+      );
+    } catch (error) {
+      console.error(
+        `❌ Error during location-based matching for ${symbol}:`,
+        error.message,
+      );
+      throw error;
+    } finally {
+      // Always remove the symbol from the matching progress set
+      this.matchingInProgress.delete(symbol);
+      console.log(`🧹 Matching cleanup completed for ${symbol}`);
+    }
+  }
+
+  /**
+   * Execute a location-based trade between two orders
+   */
+  private async executeLocationBasedTrade(buyOrder: any, sellOrder: any) {
+    const tradeQty = Math.min(
+      buyOrder.remainingQuantity,
+      sellOrder.remainingQuantity,
+    );
+    const tradePrice = sellOrder.price; // Use sell order price (passive order)
+
+    console.log(`🔄 Executing location-based trade:`, {
+      buyLocation: buyOrder.location,
+      sellLocation: sellOrder.location,
+      quantity: tradeQty,
+      price: tradePrice,
+      buyOrderId: buyOrder._id,
+      sellOrderId: sellOrder._id,
+    });
+
+    // Execute the actual trade
+    await this.executeTrade(buyOrder, sellOrder, tradePrice, tradeQty);
+
+    // Update order quantities
+    buyOrder.filledQuantity += tradeQty;
+    buyOrder.remainingQuantity -= tradeQty;
+    sellOrder.filledQuantity += tradeQty;
+    sellOrder.remainingQuantity -= tradeQty;
+
+    // Update orders in database
+    await Promise.all([
+      this.orderModel.updateOne(
+        { _id: new Types.ObjectId(buyOrder._id) },
+        {
+          $set: {
+            filledQuantity: buyOrder.filledQuantity,
+            remainingQuantity: buyOrder.remainingQuantity,
+            status:
+              buyOrder.remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED',
+          },
+        },
+      ),
+      this.orderModel.updateOne(
+        { _id: new Types.ObjectId(sellOrder._id) },
+        {
+          $set: {
+            filledQuantity: sellOrder.filledQuantity,
+            remainingQuantity: sellOrder.remainingQuantity,
+            status:
+              sellOrder.remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED',
+          },
+        },
+      ),
+    ]);
+
+    // Update Redis orderbook
+    await OrderBookManager.removeOrder(buyOrder);
+    await OrderBookManager.removeOrder(sellOrder);
+
+    // Re-add orders if they have remaining quantity
+    if (buyOrder.remainingQuantity > 0) {
+      await OrderBookManager.addOrder(buyOrder);
+    }
+    if (sellOrder.remainingQuantity > 0) {
+      await OrderBookManager.addOrder(sellOrder);
+    }
+
+    // CRITICAL: Create order status flow ONLY when buyer's order is FULLY FILLED
+    if (buyOrder.remainingQuantity === 0) {
+      try {
+        console.log(
+          `🎯 Buyer's order fully filled - creating order status flow for order ${buyOrder._id}`,
+        );
+
+        // Get all trades for this buy order to create consolidated order status
+        const allTradesForBuyOrder = await this.tradeModel
+          .find({
+            buyOrderId: new Types.ObjectId(buyOrder._id),
+          })
+          .populate('sellOrderId');
+
+        console.log(
+          `📊 Found ${allTradesForBuyOrder.length} trades for completed buy order ${buyOrder._id}`,
+        );
+
+        // Group trades by location to determine if we need multiple order status flows
+        const tradesByLocation = new Map();
+
+        for (const trade of allTradesForBuyOrder) {
+          const sellOrder = trade.sellOrderId as any;
+          const location = sellOrder?.location || 'Unknown';
+
+          if (!tradesByLocation.has(location)) {
+            tradesByLocation.set(location, {
+              trades: [],
+              totalQuantity: 0,
+              sellers: new Set(),
+              storageUnits: new Set(),
+            });
+          }
+
+          const locationData = tradesByLocation.get(location);
+          locationData.trades.push(trade);
+          locationData.totalQuantity += trade.quantity;
+          locationData.sellers.add(sellOrder?.userId?.toString());
+          locationData.storageUnits.add(
+            sellOrder?.productListingId?.toString(),
+          );
+        }
+
+        // Create one order status flow per location
+        for (const [location, locationData] of tradesByLocation.entries()) {
+          const orderStatusData = {
+            tradeId: locationData.trades[0]._id.toString(), // Reference first trade
+            buyOrderId: buyOrder._id.toString(),
+            sellOrderId: locationData.trades[0].sellOrderId._id.toString(), // Primary seller
+            symbol: buyOrder.symbol,
+            quantity: locationData.totalQuantity,
+            price: locationData.trades[0].price, // Use first trade price (they should be same)
+            buyer: buyOrder.userId.toString(),
+            buyerModel: buyOrder.userModel || 'User',
+            seller: locationData.trades[0].sellOrderId.userId.toString(),
+            sellerModel: locationData.trades[0].sellOrderId.userModel || 'User',
+            storageUnitId: Array.from(locationData.storageUnits).join(','),
+            listingId: Array.from(locationData.storageUnits).join(','),
+            notes: `Consolidated fulfillment from ${location}: ${locationData.totalQuantity} units from ${locationData.sellers.size} sellers in ${locationData.storageUnits.size} storage units`,
+          };
+
+          await this.orderStatusService.createFromTrade(orderStatusData);
+          console.log(
+            `✅ Order status flow created for completed order ${buyOrder._id} from ${location} (${locationData.totalQuantity} units from ${locationData.sellers.size} sellers)`,
+          );
+        }
+      } catch (error) {
+        console.error(
+          `❌ Failed to create order status flow for completed order ${buyOrder._id}:`,
+          error.message,
+        );
+        // Don't throw - order completion should succeed even if status flow creation fails
+      }
     }
 
     console.log(
-      `🏁 MATCH COMPLETED for ${symbol} after ${iterations} iterations`,
+      `✅ Location-based trade completed: ${tradeQty} units at ${tradePrice} (${buyOrder.location} ↔ ${sellOrder.location})`,
     );
   }
 

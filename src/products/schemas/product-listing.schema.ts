@@ -39,6 +39,12 @@ export class ProductListing extends Document {
   @Prop({ type: Date, required: false })
   bestBefore?: Date;
 
+  @Prop({ type: Date, required: false })
+  startDate?: Date;
+
+  @Prop({ type: Date, required: false })
+  endDate?: Date;
+
   @Prop({ type: [String], default: [], required: false })
   documents?: string[];
 }

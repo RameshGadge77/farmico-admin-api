@@ -77,6 +77,10 @@ export class AtomicOrder extends Document {
 
   @Prop({ type: String })
   notes: string;
+
+  // Track original allocations when this atomic order represents consolidated listings
+  @Prop({ type: [Object] })
+  consolidatedFrom: any[];
 }
 
 export const AtomicOrderSchema = SchemaFactory.createForClass(AtomicOrder);

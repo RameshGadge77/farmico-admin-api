@@ -60,7 +60,8 @@ export class AtomicOrderService {
     if (filter.buyer) query.buyer = new Types.ObjectId(filter.buyer);
     if (filter.symbol) query.symbol = filter.symbol;
     if (filter.storageUnit) query.storageUnit = filter.storageUnit;
-    if (filter.warehouseLocation) query.warehouseLocation = filter.warehouseLocation;
+    if (filter.warehouseLocation)
+      query.warehouseLocation = filter.warehouseLocation;
     if (filter.dispatchGroupId) query.dispatchGroupId = filter.dispatchGroupId;
     if (filter.tradeId) query.tradeId = new Types.ObjectId(filter.tradeId);
 
@@ -91,7 +92,10 @@ export class AtomicOrderService {
   /**
    * Update atomic order
    */
-  async update(id: string, updateDto: UpdateAtomicOrderDto): Promise<AtomicOrder> {
+  async update(
+    id: string,
+    updateDto: UpdateAtomicOrderDto,
+  ): Promise<AtomicOrder> {
     const order = await this.atomicOrderModel.findByIdAndUpdate(id, updateDto, {
       new: true,
     });
@@ -156,18 +160,20 @@ export class AtomicOrderService {
    */
   async markOrdersReadyForDispatch(orderIds: string[]): Promise<AtomicOrder[]> {
     const result = await this.atomicOrderModel.updateMany(
-      { _id: { $in: orderIds.map(id => new Types.ObjectId(id)) } },
+      { _id: { $in: orderIds.map((id) => new Types.ObjectId(id)) } },
       {
         status: AtomicOrderStatus.READY_FOR_DISPATCH,
         dispatchReadyAt: new Date(),
       },
     );
 
-    console.log(`✅ Marked ${result.modifiedCount} orders as ready for dispatch`);
+    console.log(
+      `✅ Marked ${result.modifiedCount} orders as ready for dispatch`,
+    );
 
     // Return updated orders
     return this.atomicOrderModel
-      .find({ _id: { $in: orderIds.map(id => new Types.ObjectId(id)) } })
+      .find({ _id: { $in: orderIds.map((id) => new Types.ObjectId(id)) } })
       .exec();
   }
 
@@ -179,7 +185,7 @@ export class AtomicOrderService {
     dispatchId: string,
   ): Promise<AtomicOrder[]> {
     const result = await this.atomicOrderModel.updateMany(
-      { _id: { $in: orderIds.map(id => new Types.ObjectId(id)) } },
+      { _id: { $in: orderIds.map((id) => new Types.ObjectId(id)) } },
       {
         status: AtomicOrderStatus.DISPATCHED,
         dispatchId: new Types.ObjectId(dispatchId),
@@ -187,10 +193,12 @@ export class AtomicOrderService {
       },
     );
 
-    console.log(`✅ Marked ${result.modifiedCount} orders as dispatched with dispatch ID ${dispatchId}`);
+    console.log(
+      `✅ Marked ${result.modifiedCount} orders as dispatched with dispatch ID ${dispatchId}`,
+    );
 
     return this.atomicOrderModel
-      .find({ _id: { $in: orderIds.map(id => new Types.ObjectId(id)) } })
+      .find({ _id: { $in: orderIds.map((id) => new Types.ObjectId(id)) } })
       .exec();
   }
 
@@ -222,9 +230,9 @@ export class AtomicOrderService {
     ];
 
     const stats = await this.atomicOrderModel.aggregate(pipeline);
-    
+
     const result: any = {};
-    stats.forEach(stat => {
+    stats.forEach((stat) => {
       result[stat._id] = {
         count: stat.count,
         totalQuantity: stat.totalQuantity,

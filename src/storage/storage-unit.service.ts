@@ -300,10 +300,23 @@ export class StorageUnitService {
 
   /**
    * Generate a unique store ID based on storage unit type
-   * Format: WH_YYYYMMDD_XXX or CS_YYYYMMDD_XXX
+   * Format: WH_YYYYMMDD_XXX, CS_YYYYMMDD_XXX, or GS_YYYYMMDD_XXX
    */
   private async generateStoreId(type: string): Promise<string> {
-    const prefix = type === 'warehouse' ? 'WH' : 'CS';
+    let prefix: string;
+    switch (type) {
+      case 'warehouse':
+        prefix = 'WH';
+        break;
+      case 'cold_storage':
+        prefix = 'CS';
+        break;
+      case 'general_storage':
+        prefix = 'GS';
+        break;
+      default:
+        prefix = 'WH'; // Default fallback
+    }
     const dateString = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 
     let counter = 1;

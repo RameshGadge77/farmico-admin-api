@@ -251,7 +251,7 @@ export class OrderbookGateway
     try {
       const stats = await this.getMarketStatistics(symbol);
 
-      for (const [clientId, client] of this.connectedClients) {
+      for (const [, client] of this.connectedClients) {
         client.emit('market_stats_update', {
           symbol,
           stats,
@@ -318,7 +318,7 @@ export class OrderbookGateway
   private async getOrderbookData(symbol: string) {
     const maxDepth = 20;
 
-    // Get buy orders (sorted by highest price first)
+    // Get buy orders with location information
     const buyOrders = await this.orderModel
       .find({
         symbol,
@@ -326,11 +326,11 @@ export class OrderbookGateway
         status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
       })
       .sort({ price: -1, createdAt: 1 })
-      .limit(maxDepth)
-      .select('price quantity filledQuantity remainingQuantity')
+      .limit(maxDepth * 3) // Get more to handle location grouping
+      .select('price quantity filledQuantity remainingQuantity location')
       .exec();
 
-    // Get sell orders (sorted by lowest price first)
+    // Get sell orders with location information
     const sellOrders = await this.orderModel
       .find({
         symbol,
@@ -338,69 +338,156 @@ export class OrderbookGateway
         status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
       })
       .sort({ price: 1, createdAt: 1 })
-      .limit(maxDepth)
-      .select('price quantity filledQuantity remainingQuantity')
+      .limit(maxDepth * 3)
+      .select('price quantity filledQuantity remainingQuantity location')
       .exec();
 
-    // Group orders by price level
-    const groupOrdersByPrice = (
+    // Group orders by location and price
+    const groupOrdersByLocationAndPrice = (
       orders: any[],
       isDescending: boolean = false,
     ) => {
-      const grouped = orders.reduce((acc, order) => {
+      const locationGroups: any = {};
+
+      orders.forEach((order) => {
+        const orderLocation = order.location || 'Unknown';
         const price = order.price;
         const remainingQty =
           order.remainingQuantity ??
           order.quantity - (order.filledQuantity || 0);
 
         if (remainingQty > 0) {
-          if (!acc[price]) {
-            acc[price] = { price, quantity: 0, count: 0 };
+          if (!locationGroups[orderLocation]) {
+            locationGroups[orderLocation] = {};
           }
-          acc[price].quantity += remainingQty;
-          acc[price].count += 1;
+
+          if (!locationGroups[orderLocation][price]) {
+            locationGroups[orderLocation][price] = {
+              price,
+              quantity: 0,
+              count: 0,
+              location: orderLocation,
+            };
+          }
+
+          locationGroups[orderLocation][price].quantity += remainingQty;
+          locationGroups[orderLocation][price].count += 1;
         }
-        return acc;
-      }, {});
-
-      const result = Object.values(grouped) as Array<{
-        price: number;
-        quantity: number;
-        count: number;
-      }>;
-
-      result.sort((a, b) =>
-        isDescending ? b.price - a.price : a.price - b.price,
-      );
-
-      let cumulative = 0;
-      return result.map((level) => {
-        cumulative += level.quantity;
-        return { ...level, cumulative };
       });
+
+      // Convert to arrays and sort
+      const result: any = {};
+      Object.keys(locationGroups).forEach((loc) => {
+        const priceOrders = Object.values(locationGroups[loc]) as any[];
+        priceOrders.sort((a, b) =>
+          isDescending ? b.price - a.price : a.price - b.price,
+        );
+
+        // Add cumulative quantities
+        let cumulative = 0;
+        result[loc] = priceOrders.slice(0, maxDepth).map((level) => {
+          cumulative += level.quantity;
+          return { ...level, cumulative };
+        });
+      });
+
+      return result;
     };
 
-    const bids = groupOrdersByPrice(buyOrders, true);
-    const asks = groupOrdersByPrice(sellOrders, false);
+    const bidsByLocation = groupOrdersByLocationAndPrice(buyOrders, true);
+    const asksByLocation = groupOrdersByLocationAndPrice(sellOrders, false);
 
-    // Calculate spread
-    const bestBid = bids.length > 0 ? bids[0].price : 0;
-    const bestAsk = asks.length > 0 ? asks[0].price : 0;
-    const spread =
-      bestAsk > 0 && bestBid > 0
-        ? {
-            absolute: Number((bestAsk - bestBid).toFixed(2)),
-            percentage: Number(
-              (((bestAsk - bestBid) / bestAsk) * 100).toFixed(2),
-            ),
-          }
-        : undefined;
+    // Calculate global best prices
+    let globalBestBid = null;
+    let globalBestAsk = null;
+
+    Object.values(bidsByLocation).forEach((bids: any[]) => {
+      if (bids.length > 0) {
+        const topBid = bids[0];
+        if (!globalBestBid || topBid.price > globalBestBid.price) {
+          globalBestBid = topBid;
+        }
+      }
+    });
+
+    Object.values(asksByLocation).forEach((asks: any[]) => {
+      if (asks.length > 0) {
+        const topAsk = asks[0];
+        if (!globalBestAsk || topAsk.price < globalBestAsk.price) {
+          globalBestAsk = topAsk;
+        }
+      }
+    });
+
+    // Build location data with spreads
+    const locations: any = {};
+    const availableLocations = [
+      ...new Set([
+        ...Object.keys(bidsByLocation),
+        ...Object.keys(asksByLocation),
+      ]),
+    ];
+
+    availableLocations.forEach((loc) => {
+      const bids = bidsByLocation[loc] || [];
+      const asks = asksByLocation[loc] || [];
+
+      const bestBid = bids.length > 0 ? bids[0].price : 0;
+      const bestAsk = asks.length > 0 ? asks[0].price : 0;
+
+      locations[loc] = {
+        bids,
+        asks,
+        spread:
+          bestAsk > 0 && bestBid > 0
+            ? {
+                absolute: Number((bestAsk - bestBid).toFixed(2)),
+                percentage: Number(
+                  (((bestAsk - bestBid) / bestAsk) * 100).toFixed(2),
+                ),
+              }
+            : undefined,
+      };
+    });
+
+    // Create location summary
+    const locationSummary: any = {};
+    availableLocations.forEach((loc) => {
+      const bids = bidsByLocation[loc] || [];
+      const asks = asksByLocation[loc] || [];
+
+      locationSummary[loc] = {
+        totalBids: bids.length,
+        totalAsks: asks.length,
+        bidQuantity: bids.reduce((sum, bid) => sum + bid.quantity, 0),
+        askQuantity: asks.reduce((sum, ask) => sum + ask.quantity, 0),
+      };
+    });
 
     return {
       symbol,
-      bids,
-      asks,
-      spread,
+      locations,
+      globalBest: {
+        bestBid: globalBestBid,
+        bestAsk: globalBestAsk,
+        globalSpread:
+          globalBestBid && globalBestAsk
+            ? {
+                absolute: Number(
+                  (globalBestAsk.price - globalBestBid.price).toFixed(2),
+                ),
+                percentage: Number(
+                  (
+                    ((globalBestAsk.price - globalBestBid.price) /
+                      globalBestAsk.price) *
+                    100
+                  ).toFixed(2),
+                ),
+              }
+            : undefined,
+      },
+      availableLocations,
+      locationSummary,
       lastUpdate: new Date().toISOString(),
     };
   }

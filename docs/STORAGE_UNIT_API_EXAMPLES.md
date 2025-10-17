@@ -176,7 +176,7 @@ This document provides comprehensive examples and documentation for all Storage 
 **Required Roles**: `ADMIN`, `SUPER_ADMIN`
 
 **Path Parameters**:
-- `type`: Storage unit type (`warehouse` or `cold_storage`)
+- `type`: Storage unit type (`warehouse`, `cold_storage`, or `general_storage`)
 
 **Success Response (200)**:
 ```json
@@ -662,7 +662,7 @@ curl -X POST "http://localhost:5000/storage-units/64f123456789abcdef012345/skus"
 - If `maxQuantity` is not specified, there's no quantity restriction for that SKU
 
 ### Required Fields for Creation:
-- `type`: Must be "warehouse" or "cold_storage"
+- `type`: Must be "warehouse", "cold_storage", or "general_storage"
 - `address.line1`: Required string
 - `address.city`: Required string
 - `address.country`: Required string
@@ -673,6 +673,7 @@ curl -X POST "http://localhost:5000/storage-units/64f123456789abcdef012345/skus"
 - `storeId`: If not provided, will be auto-generated using format:
   - **Warehouse**: `WH_YYYYMMDD_001` (e.g., `WH_20240901_001`)
   - **Cold Storage**: `CS_YYYYMMDD_001` (e.g., `CS_20240901_001`)
+  - **General Storage**: `GS_YYYYMMDD_001` (e.g., `GS_20240901_001`)
   - Counter increments if multiple units are created on the same day
 
 ### Optional Fields:

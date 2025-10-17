@@ -44,6 +44,10 @@ export class CreateOrderDto {
   @Min(1)
   quantity: number;
 
+  @IsOptional()
+  @IsString()
+  location?: string; // Preferred location for BUY orders, or storage location for SELL orders
+
   // Removed timeInForce for now - will be added later
   // @IsOptional()
   // @IsEnum(['GTC', 'IOC', 'FOK'])

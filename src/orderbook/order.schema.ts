@@ -45,6 +45,10 @@ export class Order extends Document {
   @Prop({ type: Number })
   remainingQuantity: number;
 
+  // Location for location-based matching
+  @Prop({ type: String, required: false })
+  location?: string;
+
   // Removed timeInForce for now - will be added later
   // @Prop({ enum: ['GTC', 'IOC', 'FOK'], default: 'GTC' })
   // timeInForce: string;

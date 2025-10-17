@@ -163,10 +163,8 @@ export class SellerInventoryService {
     const allocations: StorageAllocation[] = [];
     let remainingQuantity = quantity;
 
-    // Allocate from available listings (LIFO - Last In, First Out)
-    // Reverse the listings array to implement LIFO
-    const lifoListings = [...listings].reverse();
-    for (const listing of lifoListings) {
+    // Allocate from available listings (FIFO - First In, First Out)
+    for (const listing of listings) {
       if (remainingQuantity <= 0) break;
       
       const allocatedQuantity = Math.min(

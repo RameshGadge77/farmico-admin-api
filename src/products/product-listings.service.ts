@@ -261,12 +261,33 @@ export class ProductListingsService {
       productId,
       seller,
       status = 'active',
+      startDate,
+      endDate,
+      expired,
     } = filters;
     const skip = (page - 1) * limit;
 
     const query: any = { status };
     if (productId) query.productId = new Types.ObjectId(productId);
     if (seller) query.seller = new Types.ObjectId(seller);
+    if (startDate) query.startDate = { $gte: new Date(startDate) };
+    if (endDate) query.endDate = { $lte: new Date(endDate) };
+    
+    // Handle expired filter
+    if (expired !== undefined) {
+      const now = new Date();
+      if (expired) {
+        // Show only expired listings
+        query.endDate = { $lt: now };
+      } else {
+        // Show only non-expired listings (including those without endDate)
+        query.$or = [
+          { endDate: { $gte: now } },
+          { endDate: { $exists: false } },
+          { endDate: null },
+        ];
+      }
+    }
 
     const [listings, total] = await Promise.all([
       this.listingModel
@@ -846,5 +867,187 @@ export class ProductListingsService {
       { _id: new Types.ObjectId(listingId) },
       { $set: { availableUnits: newAvailableUnits } },
     );
+  }
+
+  /**
+   * Get expired product listings for notifications
+   */
+  async getExpiredListings(): Promise<ProductListing[]> {
+    const now = new Date();
+    return this.listingModel
+      .find({
+        endDate: { $lt: now },
+        status: 'active', // Only active listings that have expired
+      })
+      .populate('productId', 'name category qualityType packagingType')
+      .populate('seller', 'name email')
+      .sort({ endDate: 1 }) // Oldest expired first
+      .exec();
+  }
+
+  /**
+   * Get listings expiring within specified days
+   */
+  async getListingsExpiringWithinDays(
+    days: number = 7,
+  ): Promise<ProductListing[]> {
+    const now = new Date();
+    const futureDate = new Date();
+    futureDate.setDate(now.getDate() + days);
+
+    return this.listingModel
+      .find({
+        endDate: {
+          $gte: now,
+          $lte: futureDate,
+        },
+        status: 'active',
+      })
+      .populate('productId', 'name category qualityType packagingType')
+      .populate('seller', 'name email')
+      .sort({ endDate: 1 }) // Earliest expiring first
+      .exec();
+  }
+
+  /**
+   * Check if a listing is expired
+   */
+  isListingExpired(listing: ProductListing): boolean {
+    if (!listing.endDate) return false;
+    return new Date() > new Date(listing.endDate);
+  }
+
+  /**
+   * Get days remaining until expiration
+   */
+  getDaysUntilExpiration(listing: ProductListing): number | null {
+    if (!listing.endDate) return null;
+
+    const today = new Date();
+    const endDate = new Date(listing.endDate);
+    const diffTime = endDate.getTime() - today.getTime();
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+    return diffDays;
+  }
+
+  /**
+   * Get seller's available storage units for trading selection
+   * Returns only storage units that have active, approved listings
+   */
+  async getSellerStorageUnitsForTrading(sellerId: string): Promise<{
+    storageUnits: Array<{
+      _id: string;
+      storeId: string;
+      location: string;
+      type: string;
+      address: {
+        city: string;
+        state?: string;
+        country: string;
+      };
+      listingCount: number;
+      totalAvailableUnits: number;
+      productCount: number;
+      products: Array<{
+        productId: string;
+        productName: string;
+        symbol: string;
+        availableUnits: number;
+        listingCount: number;
+      }>;
+    }>;
+    totalStorageUnits: number;
+    totalListings: number;
+    totalAvailableUnits: number;
+  }> {
+    const sellerObjectId = new Types.ObjectId(sellerId);
+
+    // Get all active, approved listings for this seller with storage unit info
+    const listings = await this.listingModel
+      .find({
+        seller: sellerObjectId,
+        status: 'active',
+        stockApproved: true,
+        availableUnits: { $gt: 0 },
+      })
+      .populate('storageUnit', 'storeId type address location')
+      .populate('productId', 'name symbol')
+      .exec();
+
+    // Group by storage unit
+    const storageUnitMap = new Map();
+
+    listings.forEach((listing) => {
+      if (!listing.storageUnit) return;
+
+      const storageUnitId = (listing.storageUnit as any)._id.toString();
+      const storageUnit = listing.storageUnit as any;
+      const product = listing.productId as any;
+
+      if (!storageUnitMap.has(storageUnitId)) {
+        storageUnitMap.set(storageUnitId, {
+          _id: storageUnit._id,
+          storeId: storageUnit.storeId,
+          location:
+            storageUnit.location ||
+            `${storageUnit.address?.city}, ${storageUnit.address?.country}`,
+          type: storageUnit.type,
+          address: {
+            city: storageUnit.address?.city || '',
+            state: storageUnit.address?.state,
+            country: storageUnit.address?.country || '',
+          },
+          listingCount: 0,
+          totalAvailableUnits: 0,
+          productCount: 0,
+          products: new Map(),
+        });
+      }
+
+      const storageUnitData = storageUnitMap.get(storageUnitId);
+      storageUnitData.listingCount += 1;
+      storageUnitData.totalAvailableUnits += listing.availableUnits;
+
+      // Group products within storage unit
+      const productId = product._id.toString();
+      if (!storageUnitData.products.has(productId)) {
+        storageUnitData.products.set(productId, {
+          productId,
+          productName: product.name,
+          symbol: product.symbol,
+          availableUnits: 0,
+          listingCount: 0,
+        });
+        storageUnitData.productCount += 1;
+      }
+
+      const productData = storageUnitData.products.get(productId);
+      productData.availableUnits += listing.availableUnits;
+      productData.listingCount += 1;
+    });
+
+    // Convert maps to arrays
+    const processedStorageUnits = Array.from(storageUnitMap.values()).map(
+      (unit) => ({
+        ...unit,
+        products: Array.from(unit.products.values()),
+      }),
+    );
+
+    // Calculate totals
+    const totalStorageUnits = processedStorageUnits.length;
+    const totalListings = listings.length;
+    const totalAvailableUnits = listings.reduce(
+      (sum, listing) => sum + listing.availableUnits,
+      0,
+    );
+
+    return {
+      storageUnits: processedStorageUnits,
+      totalStorageUnits,
+      totalListings,
+      totalAvailableUnits,
+    };
   }
 }

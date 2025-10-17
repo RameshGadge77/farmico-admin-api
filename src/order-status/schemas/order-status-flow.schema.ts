@@ -11,7 +11,7 @@ export enum OrderStatusEnum {
 
 @Schema({ timestamps: true })
 export class OrderStatusFlow extends Document {
-  @Prop({ type: Types.ObjectId, ref: 'Trade', required: true, unique: true })
+  @Prop({ type: Types.ObjectId, ref: 'Trade', required: true })
   tradeId: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'Order', required: true })
@@ -90,6 +90,13 @@ export class OrderStatusFlow extends Document {
   // Reference to dispatch record when created
   @Prop({ type: Types.ObjectId, ref: 'Dispatch' })
   dispatchId?: Types.ObjectId;
+
+  // Storage unit and listing references for tracking inventory source
+  @Prop({ type: String })
+  storageUnitId?: string;
+
+  @Prop({ type: String })
+  listingId?: string;
 }
 
 export const OrderStatusFlowSchema =
@@ -99,3 +106,9 @@ export const OrderStatusFlowSchema =
 OrderStatusFlowSchema.index({ status: 1 });
 OrderStatusFlowSchema.index({ buyer: 1 });
 OrderStatusFlowSchema.index({ seller: 1 });
+
+// Compound unique index to allow multiple order status flows for same trade but different storage units
+OrderStatusFlowSchema.index(
+  { tradeId: 1, storageUnitId: 1 },
+  { unique: true, sparse: true }
+);

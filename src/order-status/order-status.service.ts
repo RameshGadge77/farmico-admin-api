@@ -104,13 +104,20 @@ export class OrderStatusService {
     createDto: CreateOrderStatusFlowDto,
   ): Promise<OrderStatusFlow> {
     try {
-      // Check if order status flow already exists for this trade
-      const existing = await this.orderStatusModel.findOne({
+      // Check if order status flow already exists for this trade + storage unit combination
+      const existingQuery: any = {
         tradeId: createDto.tradeId,
-      });
+      };
+      
+      // If storageUnitId is provided, include it in uniqueness check
+      if (createDto.storageUnitId) {
+        existingQuery.storageUnitId = createDto.storageUnitId;
+      }
+      
+      const existing = await this.orderStatusModel.findOne(existingQuery);
       if (existing) {
         console.log(
-          `Order status flow already exists for trade ${createDto.tradeId}`,
+          `Order status flow already exists for trade ${createDto.tradeId}${createDto.storageUnitId ? ` + storage ${createDto.storageUnitId}` : ''}`,
         );
         return existing;
       }

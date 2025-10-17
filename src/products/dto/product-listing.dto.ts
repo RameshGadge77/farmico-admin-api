@@ -45,6 +45,14 @@ export class CreateProductListingDto {
   @IsOptional()
   bestBefore?: string;
 
+  @IsDateString()
+  @IsOptional()
+  startDate?: string;
+
+  @IsDateString()
+  @IsOptional()
+  endDate?: string;
+
   @IsArray()
   @IsOptional()
   @IsString({ each: true })
@@ -82,6 +90,14 @@ export class UpdateProductListingDto {
   @IsOptional()
   bestBefore?: string;
 
+  @IsDateString()
+  @IsOptional()
+  startDate?: string;
+
+  @IsDateString()
+  @IsOptional()
+  endDate?: string;
+
   @IsArray()
   @IsOptional()
   @IsString({ each: true })
@@ -112,6 +128,18 @@ export class ProductListingFilterDto extends PaginationDto {
   @IsDateString()
   @IsOptional()
   bestBefore?: string;
+
+  @IsDateString()
+  @IsOptional()
+  startDate?: string;
+
+  @IsDateString()
+  @IsOptional()
+  endDate?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  expired?: boolean;
 
   @IsArray()
   @IsOptional()

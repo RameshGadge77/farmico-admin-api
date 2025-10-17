@@ -44,6 +44,14 @@ export class CreateOrderStatusFlowDto {
 
   @IsEnum(['User', 'Admin'])
   sellerModel: string;
+
+  @IsOptional()
+  @IsString()
+  storageUnitId?: string;
+
+  @IsOptional()
+  @IsString()
+  listingId?: string;
 }
 
 export class UpdateOrderStatusDto {

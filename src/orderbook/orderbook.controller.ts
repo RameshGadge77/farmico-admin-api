@@ -409,105 +409,202 @@ export class OrderbookController {
   async getOrderBook(
     @Param('symbol') symbol: string,
     @Query('depth') depth: number = 20,
+    @Query('location') location?: string,
+    @Query('includeAllLocations') includeAllLocations?: string,
   ) {
     try {
-      // Validate depth parameter
       const maxDepth = Math.min(Math.max(1, depth), 100);
+      const showAllLocations = includeAllLocations === 'true';
 
-      // Get buy orders (sorted by highest price first)
-      const buyOrders = await this.orderModel
-        .find({
-          symbol,
-          side: 'BUY',
-          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
-        })
-        .sort({ price: -1, createdAt: 1 })
-        .limit(maxDepth)
-        .select(
-          'price quantity filledQuantity remainingQuantity createdAt userId',
-        )
-        .exec();
+      // Base query for orders
+      const orderFilter: any = {
+        symbol,
+        status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+        ...(location && !showAllLocations && { location }),
+      };
 
-      // Get sell orders (sorted by lowest price first)
-      const sellOrders = await this.orderModel
-        .find({
-          symbol,
-          side: 'SELL',
-          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
-        })
-        .sort({ price: 1, createdAt: 1 })
-        .limit(maxDepth)
-        .select(
-          'price quantity filledQuantity remainingQuantity createdAt userId',
-        )
-        .exec();
+      // Get buy and sell orders with location information
+      const [buyOrders, sellOrders] = await Promise.all([
+        this.orderModel
+          .find({ ...orderFilter, side: 'BUY' })
+          .sort({ price: -1, createdAt: 1 })
+          .limit(maxDepth * 5) // Get more to handle location grouping
+          .select(
+            'price quantity filledQuantity remainingQuantity location createdAt userId',
+          )
+          .exec(),
+        this.orderModel
+          .find({ ...orderFilter, side: 'SELL' })
+          .sort({ price: 1, createdAt: 1 })
+          .limit(maxDepth * 5)
+          .select(
+            'price quantity filledQuantity remainingQuantity location createdAt userId',
+          )
+          .exec(),
+      ]);
 
-      // Group orders by price level and calculate cumulative quantities
-      const groupOrdersByPrice = (
+      // Group orders by location and price
+      const groupOrdersByLocationAndPrice = (
         orders: any[],
         isDescending: boolean = false,
       ) => {
-        const grouped = orders.reduce((acc, order) => {
+        const locationGroups: any = {};
+
+        orders.forEach((order) => {
+          const orderLocation = order.location || 'Unknown';
           const price = order.price;
-          // Calculate remaining quantity (use remainingQuantity if available, otherwise calculate it)
           const remainingQty =
             order.remainingQuantity ??
             order.quantity - (order.filledQuantity || 0);
 
-          // Only include orders with remaining quantity > 0
           if (remainingQty > 0) {
-            if (!acc[price]) {
-              acc[price] = { price, quantity: 0, count: 0 };
+            if (!locationGroups[orderLocation]) {
+              locationGroups[orderLocation] = {};
             }
-            acc[price].quantity += remainingQty;
-            acc[price].count += 1;
+
+            if (!locationGroups[orderLocation][price]) {
+              locationGroups[orderLocation][price] = {
+                price,
+                quantity: 0,
+                count: 0,
+                location: orderLocation,
+              };
+            }
+
+            locationGroups[orderLocation][price].quantity += remainingQty;
+            locationGroups[orderLocation][price].count += 1;
           }
-          return acc;
-        }, {});
-
-        const result = Object.values(grouped) as Array<{
-          price: number;
-          quantity: number;
-          count: number;
-        }>;
-
-        // Sort by price (ascending for asks, descending for bids)
-        result.sort((a, b) =>
-          isDescending ? b.price - a.price : a.price - b.price,
-        );
-
-        // Add cumulative quantities
-        let cumulative = 0;
-        return result.map((level) => {
-          cumulative += level.quantity;
-          return {
-            ...level,
-            cumulative,
-          };
         });
+
+        // Convert to arrays and sort
+        const result: any = {};
+        Object.keys(locationGroups).forEach((loc) => {
+          const priceOrders = Object.values(locationGroups[loc]) as any[];
+          priceOrders.sort((a, b) =>
+            isDescending ? b.price - a.price : a.price - b.price,
+          );
+
+          // Add cumulative quantities
+          let cumulative = 0;
+          result[loc] = priceOrders.slice(0, maxDepth).map((level) => {
+            cumulative += level.quantity;
+            return { ...level, cumulative };
+          });
+        });
+        console.log('Grouped Orders:', result);
+        return result;
       };
 
-      const bids = groupOrdersByPrice(buyOrders, true);
-      const asks = groupOrdersByPrice(sellOrders, false);
+      const bidsByLocation = groupOrdersByLocationAndPrice(buyOrders, true);
+      const asksByLocation = groupOrdersByLocationAndPrice(sellOrders, false);
 
-      // Calculate spread
-      const bestBid = bids.length > 0 ? bids[0].price : 0;
-      const bestAsk = asks.length > 0 ? asks[0].price : 0;
-      const spread =
-        bestAsk > 0 && bestBid > 0
-          ? {
-              absolute: Number((bestAsk - bestBid).toFixed(2)),
-              percentage: Number(
-                (((bestAsk - bestBid) / bestAsk) * 100).toFixed(2),
-              ),
-            }
-          : undefined;
+      // Calculate global best prices
+      let globalBestBid = null;
+      let globalBestAsk = null;
 
+      Object.values(bidsByLocation).forEach((bids: any[]) => {
+        if (bids.length > 0) {
+          const topBid = bids[0];
+          if (!globalBestBid || topBid.price > globalBestBid.price) {
+            globalBestBid = topBid;
+          }
+        }
+      });
+
+      Object.values(asksByLocation).forEach((asks: any[]) => {
+        if (asks.length > 0) {
+          const topAsk = asks[0];
+          if (!globalBestAsk || topAsk.price < globalBestAsk.price) {
+            globalBestAsk = topAsk;
+          }
+        }
+      });
+
+      // Calculate spreads and build location data
+      const locations: any = {};
+      const availableLocations = [
+        ...new Set([
+          ...Object.keys(bidsByLocation),
+          ...Object.keys(asksByLocation),
+        ]),
+      ];
+
+      availableLocations.forEach((loc) => {
+        const bids = bidsByLocation[loc] || [];
+        const asks = asksByLocation[loc] || [];
+
+        const bestBid = bids.length > 0 ? bids[0].price : 0;
+        const bestAsk = asks.length > 0 ? asks[0].price : 0;
+
+        locations[loc] = {
+          bids,
+          asks,
+          spread:
+            bestAsk > 0 && bestBid > 0
+              ? {
+                  absolute: Number((bestAsk - bestBid).toFixed(2)),
+                  percentage: Number(
+                    (((bestAsk - bestBid) / bestAsk) * 100).toFixed(2),
+                  ),
+                }
+              : undefined,
+        };
+      });
+
+      // Create location summary
+      const locationSummary: any = {};
+      availableLocations.forEach((loc) => {
+        const bids = bidsByLocation[loc] || [];
+        const asks = asksByLocation[loc] || [];
+
+        locationSummary[loc] = {
+          totalBids: bids.length,
+          totalAsks: asks.length,
+          bidQuantity: bids.reduce((sum, bid) => sum + bid.quantity, 0),
+          askQuantity: asks.reduce((sum, ask) => sum + ask.quantity, 0),
+        };
+      });
+
+      // If requesting single location or legacy format, return simplified structure
+      if (location && !showAllLocations) {
+        const locationData = locations[location];
+        if (locationData) {
+          return {
+            symbol,
+            location,
+            bids: locationData.bids,
+            asks: locationData.asks,
+            spread: locationData.spread,
+            lastUpdate: new Date().toISOString(),
+          };
+        }
+      }
+
+      // Return location-enhanced orderbook
       return {
         symbol,
-        bids,
-        asks,
-        spread,
+        locations,
+        globalBest: {
+          bestBid: globalBestBid,
+          bestAsk: globalBestAsk,
+          globalSpread:
+            globalBestBid && globalBestAsk
+              ? {
+                  absolute: Number(
+                    (globalBestAsk.price - globalBestBid.price).toFixed(2),
+                  ),
+                  percentage: Number(
+                    (
+                      ((globalBestAsk.price - globalBestBid.price) /
+                        globalBestAsk.price) *
+                      100
+                    ).toFixed(2),
+                  ),
+                }
+              : undefined,
+        },
+        availableLocations,
+        locationSummary,
         lastUpdate: new Date().toISOString(),
       };
     } catch (error) {
@@ -941,11 +1038,7 @@ export class OrderbookController {
       });
 
       // Clear Redis orderbook completely
-      const buyKey = OrderBookManager.getBuyKey(symbol);
-      const sellKey = OrderBookManager.getSellKey(symbol);
-
-      // Clear Redis keys (assuming we have access to redis client)
-      // For now, let's get all orders and remove them one by one
+      // Get all orders and remove them one by one
       const buyOrders = await OrderBookManager.getAllOrders(symbol, 'BUY');
       const sellOrders = await OrderBookManager.getAllOrders(symbol, 'SELL');
 
@@ -974,6 +1067,78 @@ export class OrderbookController {
     } catch (error) {
       throw new BadRequestException(
         `Failed to clean Redis orderbook: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('debug/resync-orders/:symbol')
+  async resyncOrdersToRedis(@Param('symbol') symbol: string) {
+    try {
+      console.log(`🔄 RESYNCING ORDERS FROM MONGODB TO REDIS for ${symbol}...`);
+
+      // Get all open orders for this symbol from MongoDB
+      const openOrders = await this.orderModel
+        .find({
+          symbol: symbol,
+          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+          remainingQuantity: { $gt: 0 },
+        })
+        .exec();
+
+      console.log(
+        `Found ${openOrders.length} open orders in MongoDB for ${symbol}`,
+      );
+
+      let syncedCount = 0;
+      let errors = [];
+
+      // Add each order to Redis
+      for (const order of openOrders) {
+        try {
+          await OrderBookManager.addOrder(order.toObject());
+          syncedCount++;
+          console.log(`✅ Synced order ${order._id} (${order.side}) to Redis`);
+        } catch (error) {
+          const errorMsg = `Failed to sync order ${order._id}: ${error.message}`;
+          console.error(`❌ ${errorMsg}`);
+          errors.push(errorMsg);
+        }
+      }
+
+      // Verify Redis state after sync by checking orderbook
+      let buyCount = 0;
+      let sellCount = 0;
+      try {
+        const buyOrders = await OrderBookManager.getAllOrders(symbol, 'BUY');
+        const sellOrders = await OrderBookManager.getAllOrders(symbol, 'SELL');
+        buyCount = buyOrders.length;
+        sellCount = sellOrders.length;
+      } catch (error) {
+        console.warn('Could not get Redis state verification:', error.message);
+      }
+
+      return {
+        message: `Orders resynced for ${symbol}`,
+        mongoOrders: openOrders.length,
+        syncedToRedis: syncedCount,
+        errors: errors,
+        redisState: {
+          buyOrders: buyCount,
+          sellOrders: sellCount,
+        },
+        orders: openOrders.map((o) => ({
+          id: o._id,
+          side: o.side,
+          price: o.price,
+          quantity: o.remainingQuantity,
+          location: o.location || 'no location',
+        })),
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      console.error('❌ Error resyncing orders:', error);
+      throw new BadRequestException(
+        'Failed to resync orders: ' + error.message,
       );
     }
   }
