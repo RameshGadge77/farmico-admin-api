@@ -1,6 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
-import { Document, Types } from 'mongoose';
+import { Types } from 'mongoose';
 
 export type UserDocument = HydratedDocument<User>;
 @Schema({ timestamps: true })
@@ -8,8 +8,21 @@ export class User {
   @Prop({ required: false, nullable: true })
   name: string;
 
-  // @Prop({ required: true, unique: true })
-  // email: string;
+  @Prop({ required: false })
+  fullName: string;
+
+  @Prop({ required: false })
+  dateOfBirth: Date;
+
+  @Prop({ required: false })
+  designation: string;
+
+  @Prop({ required: false })
+  panNumber: string;
+
+  @Prop({ required: false })
+  gstNumber: string;
+
   @Prop({ nullable: true, unique: true })
   email: string;
 
@@ -41,6 +54,19 @@ export class User {
 
   @Prop({ type: [String], default: [] })
   documents: string[];
+
+  @Prop({
+    type: {
+      line1: { type: String, required: false },
+      line2: { type: String },
+      city: { type: String, required: false },
+      state: { type: String },
+      country: { type: String, required: false },
+      postalCode: { type: String },
+    },
+    required: false,
+  })
+  address: Record<string, any>;
 
   @Prop({ type: Date })
   approvedAt: Date;

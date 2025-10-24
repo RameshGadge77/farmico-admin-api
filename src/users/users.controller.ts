@@ -25,6 +25,7 @@ import { UsersService } from './users.service';
 import {
   CreateUserDto,
   UpdateUserDto,
+  UpdateInfoDto,
   UserFilterDto,
   RegisterUserDto,
   ApproveUserDto,
@@ -162,9 +163,58 @@ export class UsersController {
     return this.usersService.findOne(id);
   }
 
-  @Put(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  // @Put(':id')
+  // @UseGuards(JwtAuthGuard, RolesGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  // @UseInterceptors(
+  //   FileFieldsInterceptor([{ name: 'documents', maxCount: 5 }], {
+  //     fileFilter: (req, file, callback) => {
+  //       const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+  //       if (!allowedTypes.includes(file.mimetype)) {
+  //         return callback(
+  //           new BadRequestException(
+  //             'Only PDF, JPEG, or PNG files are allowed!',
+  //           ),
+  //           false,
+  //         );
+  //       }
+  //       callback(null, true);
+  //     },
+  //     limits: {
+  //       fileSize: 5 * 1024 * 1024, // limit to 5 MB per file
+  //     },
+  //   }),
+  // )
+  // async update(
+  //   @Param('id') id: string,
+  //   @Body() updateUserDto: UpdateUserDto,
+  //   @UploadedFiles() files: { documents?: Express.Multer.File[] },
+  // ) {
+  //   const documentUrls: string[] = [];
+
+  //   // If new documents are uploaded
+  //   if (files?.documents) {
+  //     for (const file of files.documents) {
+  //       const url = await this.s3Service.uploadFile(
+  //         file.buffer,
+  //         file.originalname,
+  //         file.mimetype,
+  //       );
+  //       documentUrls.push(url);
+  //     }
+  //   }
+
+  //   // Only include documents in update if new files were uploaded
+  //   const updateData = {
+  //     ...updateUserDto,
+  //     ...(documentUrls.length > 0 && { documents: documentUrls }),
+  //   };
+
+  //   return this.usersService.update(id, updateData);
+  // }
+
+  @Put('update-info')
+  @UseGuards(JwtUserAuthGuard)
   @UseInterceptors(
     FileFieldsInterceptor([{ name: 'documents', maxCount: 5 }], {
       fileFilter: (req, file, callback) => {
@@ -184,32 +234,93 @@ export class UsersController {
       },
     }),
   )
-  async update(
-    @Param('id') id: string,
-    @Body() updateUserDto: UpdateUserDto,
+  async updateInfo(
+    @Body() updateInfoDto: UpdateInfoDto,
     @UploadedFiles() files: { documents?: Express.Multer.File[] },
+    @Request() req,
   ) {
-    const documentUrls: string[] = [];
+    try {
+      console.log('=== UPDATE INFO CONTROLLER START ===');
+      console.log(
+        'Raw request user object:',
+        JSON.stringify(req.user, null, 2),
+      );
+      console.log('Request headers:', JSON.stringify(req.headers, null, 2));
+      console.log(
+        'Update info DTO received:',
+        JSON.stringify(updateInfoDto, null, 2),
+      );
+      console.log('Files received:', files ? Object.keys(files) : 'No files');
 
-    // If new documents are uploaded
-    if (files?.documents) {
-      for (const file of files.documents) {
-        const url = await this.s3Service.uploadFile(
-          file.buffer,
-          file.originalname,
-          file.mimetype,
+      // Get user ID from authenticated token
+      const userId = req.user._id || req.user.id || req.user.sub;
+      console.log('Extracted user ID:', userId);
+      console.log('User ID type:', typeof userId);
+
+      if (!userId) {
+        console.error('❌ No user ID found in token!');
+        console.log('Available user object keys:', Object.keys(req.user || {}));
+        throw new BadRequestException(
+          'User ID not found in authentication token',
         );
-        documentUrls.push(url);
       }
+
+      const documentUrls: string[] = [];
+
+      // If new documents are uploaded
+      if (files?.documents) {
+        console.log(
+          `📁 Processing ${files.documents.length} document files...`,
+        );
+        for (const file of files.documents) {
+          console.log(
+            `Uploading file: ${file.originalname}, size: ${file.size}, type: ${file.mimetype}`,
+          );
+          const url = await this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          );
+          documentUrls.push(url);
+          console.log(`✅ File uploaded successfully: ${url}`);
+        }
+      } else {
+        console.log('📁 No documents to upload');
+      }
+
+      // Only include documents in update if new files were uploaded
+      const updateData = {
+        ...updateInfoDto,
+        ...(documentUrls.length > 0 && { documents: documentUrls }),
+      };
+
+      console.log(
+        'Final update data being sent to service:',
+        JSON.stringify(updateData, null, 2),
+      );
+      console.log('User ID being passed to service:', userId);
+
+      const result = await this.usersService.updateInfo(updateData, userId);
+
+      console.log(
+        '✅ Update successful, result:',
+        JSON.stringify(result, null, 2),
+      );
+      console.log('=== UPDATE INFO CONTROLLER END ===');
+
+      return result;
+    } catch (error) {
+      console.error('❌ UPDATE INFO CONTROLLER ERROR:');
+      console.error('Error name:', error.name);
+      console.error('Error message:', error.message);
+      console.error('Error stack:', error.stack);
+      console.error(
+        'Full error object:',
+        JSON.stringify(error, Object.getOwnPropertyNames(error), 2),
+      );
+      console.log('=== UPDATE INFO CONTROLLER ERROR END ===');
+      throw error;
     }
-
-    // Only include documents in update if new files were uploaded
-    const updateData = {
-      ...updateUserDto,
-      ...(documentUrls.length > 0 && { documents: documentUrls }),
-    };
-
-    return this.usersService.update(id, updateData);
   }
 
   @Put(':id/approve')

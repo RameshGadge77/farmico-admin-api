@@ -5,6 +5,7 @@ import {
   IsString,
   IsOptional,
   MinLength,
+  IsDateString,
 } from 'class-validator';
 import { PaginationDto } from '../common/pagination.dto';
 
@@ -23,6 +24,26 @@ export class RegisterUserDto {
   @IsNotEmpty()
   name: string;
 
+  @IsString()
+  @IsOptional()
+  fullName?: string;
+
+  @IsDateString()
+  @IsOptional()
+  dateOfBirth?: Date;
+
+  @IsString()
+  @IsOptional()
+  designation?: string;
+
+  @IsString()
+  @IsOptional()
+  panNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  gstNumber?: string;
+
   @IsEmail()
   @IsNotEmpty()
   email: string;
@@ -34,6 +55,64 @@ export class RegisterUserDto {
   @IsString()
   @IsOptional()
   companyName?: string;
+
+  @IsOptional()
+  address?: {
+    line1?: string;
+    line2?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+  };
+
+  @IsString({ each: true })
+  @IsOptional()
+  documents?: string[];
+}
+
+export class UpdateInfoDto {
+  @IsString()
+  @IsOptional()
+  name?: string;
+
+  @IsString()
+  @IsOptional()
+  fullName?: string;
+
+  @IsDateString()
+  @IsOptional()
+  dateOfBirth?: Date;
+
+  @IsString()
+  @IsOptional()
+  designation?: string;
+
+  @IsString()
+  @IsOptional()
+  panNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  gstNumber?: string;
+
+  @IsEmail()
+  @IsOptional()
+  email?: string;
+
+  @IsString()
+  @IsOptional()
+  companyName?: string;
+
+  @IsOptional()
+  address?: {
+    line1?: string;
+    line2?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+  };
 
   @IsString({ each: true })
   @IsOptional()
@@ -47,7 +126,37 @@ export class CreateUserDto {
 
   @IsString()
   @IsOptional()
+  fullName?: string;
+
+  @IsDateString()
+  @IsOptional()
+  dateOfBirth?: Date;
+
+  @IsString()
+  @IsOptional()
+  designation?: string;
+
+  @IsString()
+  @IsOptional()
+  panNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  gstNumber?: string;
+
+  @IsString()
+  @IsOptional()
   companyName?: string;
+
+  @IsOptional()
+  address?: {
+    line1?: string;
+    line2?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+  };
 
   @IsString({ each: true })
   @IsOptional()
@@ -70,6 +179,26 @@ export class UpdateUserDto {
   @IsOptional()
   name?: string;
 
+  @IsString()
+  @IsOptional()
+  fullName?: string;
+
+  @IsDateString()
+  @IsOptional()
+  dateOfBirth?: Date;
+
+  @IsString()
+  @IsOptional()
+  designation?: string;
+
+  @IsString()
+  @IsOptional()
+  panNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  gstNumber?: string;
+
   @IsEmail()
   @IsOptional()
   email?: string;
@@ -86,6 +215,16 @@ export class UpdateUserDto {
   @IsString()
   @IsOptional()
   companyName?: string;
+
+  @IsOptional()
+  address?: {
+    line1?: string;
+    line2?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+  };
 
   @IsString({ each: true })
   @IsOptional()
@@ -142,7 +281,7 @@ export class ResetPasswordDto {
   @IsString()
   @IsNotEmpty()
   type: string;
-  
+
   @IsString()
   @MinLength(6)
   password: string;

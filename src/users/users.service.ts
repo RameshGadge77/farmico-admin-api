@@ -10,6 +10,7 @@ import { User } from './user.schema';
 import {
   CreateUserDto,
   UpdateUserDto,
+  UpdateInfoDto,
   UserFilterDto,
   ApproveUserDto,
   RegisterUserDto,
@@ -56,10 +57,6 @@ export class UsersService {
       email: registerUserDto.email,
     });
 
-    if (existingUser) {
-      throw new ConflictException('Email already exists');
-    }
-
     // Validate document URLs if provided
     if (registerUserDto.documents?.length > 5) {
       throw new BadRequestException('Maximum 5 documents allowed');
@@ -68,7 +65,29 @@ export class UsersService {
     // Hash password
     const hashedPassword = await bcrypt.hash(registerUserDto.password, 10);
 
-    // Create user with pending status
+    if (existingUser) {
+      // Update existing user with new information
+      const updateData = {
+        ...registerUserDto,
+        password: hashedPassword,
+        documents: registerUserDto.documents || existingUser.documents || [],
+        // Preserve original creation data
+        status: existingUser.status,
+        role: existingUser.role,
+        approvedBy: existingUser.approvedBy,
+        approvedAt: existingUser.approvedAt,
+      };
+
+      const updatedUser = await this.userModel.findByIdAndUpdate(
+        existingUser._id,
+        { $set: updateData },
+        { new: true },
+      );
+
+      return updatedUser;
+    }
+
+    // Create new user with pending status
     const user = new this.userModel({
       ...registerUserDto,
       password: hashedPassword,
@@ -78,6 +97,119 @@ export class UsersService {
     });
 
     return user.save();
+  }
+
+  async updateInfo(
+    updateInfoDto: UpdateInfoDto,
+    userId: string,
+  ): Promise<User> {
+    try {
+      console.log('=== UPDATE INFO SERVICE START ===');
+      console.log(
+        'Service received update DTO:',
+        JSON.stringify(updateInfoDto, null, 2),
+      );
+      console.log('Service received user ID:', userId);
+      console.log('User ID type:', typeof userId);
+
+      // Find the user by ID
+      console.log('🔍 Searching for user with ID:', userId);
+      const existingUser = await this.userModel.findById(userId);
+
+      if (!existingUser) {
+        console.error('❌ User not found with ID:', userId);
+        throw new NotFoundException('User not found');
+      }
+
+      console.log('✅ Found existing user:', {
+        id: existingUser._id,
+        email: existingUser.email,
+        name: existingUser.name,
+        status: existingUser.status,
+      });
+
+      // If email is being updated, check if it already exists for another user
+      if (updateInfoDto.email && updateInfoDto.email !== existingUser.email) {
+        console.log(
+          '📧 Email is being updated from',
+          existingUser.email,
+          'to',
+          updateInfoDto.email,
+        );
+        console.log('🔍 Checking if new email already exists...');
+
+        const emailExists = await this.userModel.findOne({
+          email: updateInfoDto.email,
+          _id: { $ne: userId }, // Exclude current user
+        });
+
+        if (emailExists) {
+          console.error(
+            '❌ Email already exists for another user:',
+            emailExists._id,
+          );
+          throw new ConflictException('Email already exists for another user');
+        }
+        console.log('✅ New email is available');
+      } else {
+        console.log('📧 Email not being changed or same as current');
+      }
+
+      // Validate document URLs if provided
+      if (updateInfoDto.documents?.length > 5) {
+        console.error('❌ Too many documents:', updateInfoDto.documents.length);
+        throw new BadRequestException('Maximum 5 documents allowed');
+      }
+
+      console.log(
+        '📁 Documents validation passed. Count:',
+        updateInfoDto.documents?.length || 0,
+      );
+
+      // Prepare update data (excluding password)
+      const updateData = {
+        ...updateInfoDto,
+        documents: updateInfoDto.documents || existingUser.documents || [],
+        profileCompleted: true, // Mark profile as completed when user updates info
+      };
+
+      console.log(
+        '📝 Final update data prepared:',
+        JSON.stringify(updateData, null, 2),
+      );
+      console.log('✅ Setting profileCompleted: true (keeping status as pending until admin approval)');
+
+      // Update user information
+      console.log('💾 Updating user in database...');
+      const updatedUser = await this.userModel.findByIdAndUpdate(
+        userId,
+        { $set: updateData },
+        { new: true },
+      );
+
+      console.log('✅ User updated successfully:', {
+        id: updatedUser._id,
+        email: updatedUser.email,
+        name: updatedUser.name,
+        fullName: updatedUser.fullName,
+        status: updatedUser.status,
+        profileCompleted: updatedUser.profileCompleted,
+      });
+
+      console.log('=== UPDATE INFO SERVICE END ===');
+      return updatedUser;
+    } catch (error) {
+      console.error('❌ UPDATE INFO SERVICE ERROR:');
+      console.error('Error name:', error.name);
+      console.error('Error message:', error.message);
+      console.error('Error stack:', error.stack);
+      console.error(
+        'Full error object:',
+        JSON.stringify(error, Object.getOwnPropertyNames(error), 2),
+      );
+      console.log('=== UPDATE INFO SERVICE ERROR END ===');
+      throw error;
+    }
   }
 
   async create(createUserDto: CreateUserDto, adminId: string): Promise<User> {
@@ -404,7 +536,14 @@ export class UsersService {
 
   // send OTP (email or phone)
   async sendOtp(target: string, type: 'email' | 'phone') {
-    console.log({ target, type });
+    console.log('📨 sendOtp called with:', { target, type });
+
+    // Validate target is not empty
+    if (!target || target.trim() === '') {
+      console.error('❌ Empty target provided to sendOtp');
+      throw new Error('Target email/phone cannot be empty');
+    }
+
     const existingUser = await this.checkUserExists(target, type);
 
     if (existingUser.success) {
@@ -419,6 +558,8 @@ export class UsersService {
     console.log(`Generated OTP for ${type} ${target}: ${otp}`);
 
     if (type === 'email') {
+      console.log('📧 Sending email to:', target);
+      console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
         from: process.env.EMAIL_USER,
         to: target,
@@ -439,12 +580,20 @@ export class UsersService {
     return { success: true, otp };
   }
   async sendOtpForgotPassword(target: string, type: 'email' | 'phone') {
-    console.log({ target, type });
+    console.log('📨 sendOtpForgotPassword called with:', { target, type });
+
+    // Validate target is not empty
+    if (!target || target.trim() === '') {
+      console.error('❌ Empty target provided to sendOtpForgotPassword');
+      throw new Error('Target email/phone cannot be empty');
+    }
 
     const otp = this.generateOtp(6);
     console.log(`Generated OTP for ${type} ${target}: ${otp}`);
 
     if (type === 'email') {
+      console.log('📧 Sending forgot password email to:', target);
+      console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
         from: process.env.EMAIL_USER,
         to: target,
