@@ -26,6 +26,7 @@ import * as nodemailer from 'nodemailer';
 import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { ObjectId } from 'mongodb';
+import { License, LicenseStatus } from 'src/licenses/license.schema';
 
 @Injectable()
 export class UsersService {
@@ -777,6 +778,7 @@ export class UsersService {
           profileCompleted: false,
           adminApproved: false,
           appprovalStatus: user.status,
+          LicenseStatus: !!user.activeLicense,
           message: 'Profile Not Completed',
         };
       } else if (user.profileCompleted && user.status === 'pending') {
@@ -785,6 +787,7 @@ export class UsersService {
           profileCompleted: true,
           adminApproved: false,
           appprovalStatus: user.status,
+          LicenseStatus: !!user.activeLicense,
           message: 'Profile Completed',
         };
       }

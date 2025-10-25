@@ -18,17 +18,18 @@ import {
   RenewLicenseDto,
   AdminGrantLicenseDto,
 } from './license.dto';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 
 @Controller('licenses')
-@UseGuards(JwtAuthGuard)
+// @UseGuards(JwtAuthGuard)
 export class LicensesController {
   constructor(private readonly licensesService: LicensesService) {}
 
   @Post()
+  @UseGuards(JwtUserAuthGuard)
   create(@Body() createLicenseDto: CreateLicenseDto, @Request() req) {
     return this.licensesService.create(createLicenseDto, req.user._id);
   }

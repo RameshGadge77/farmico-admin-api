@@ -24,23 +24,28 @@ export class JwtUserStrategy extends PassportStrategy(Strategy, 'jwt-user') {
     console.log('🔐 JwtUserStrategy.validate() called');
     console.log('📋 Payload received:', JSON.stringify(payload, null, 2));
     console.log('🔍 Looking for user with ID:', payload.sub);
-    
+
     const user = await this.userModel.findById(payload.sub);
-    console.log('👤 User found:', user ? {
-      id: user._id,
-      email: user.email, 
-      name: user.name,
-      status: user.status,
-      role: user.role
-    } : 'NULL');
-    
+    console.log(
+      '👤 User found:',
+      user
+        ? {
+            id: user._id,
+            email: user.email,
+            name: user.name,
+            status: user.status,
+            role: user.role,
+          }
+        : 'NULL',
+    );
+
     if (!user) {
       console.error('❌ User not found in database with ID:', payload.sub);
       throw new UnauthorizedException('User not found');
     }
-    
+
     // Allow users with any status to access user endpoints (pending, approved, etc.)
     console.log('✅ User validated successfully with status:', user.status);
-    return user; 
+    return user;
   }
 }
