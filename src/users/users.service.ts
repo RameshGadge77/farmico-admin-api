@@ -34,6 +34,7 @@ export class UsersService {
   private twilioClient: twilio.Twilio;
   constructor(
     @InjectModel(User.name) private userModel: Model<User>,
+    @InjectModel(License.name) private licenseModel: Model<License>,
     private jwtService: JwtService,
   ) {
     this.transporter = nodemailer.createTransport({
@@ -178,7 +179,9 @@ export class UsersService {
         '📝 Final update data prepared:',
         JSON.stringify(updateData, null, 2),
       );
-      console.log('✅ Setting profileCompleted: true (keeping status as pending until admin approval)');
+      console.log(
+        '✅ Setting profileCompleted: true (keeping status as pending until admin approval)',
+      );
 
       // Update user information
       console.log('💾 Updating user in database...');
@@ -758,11 +761,42 @@ export class UsersService {
   async getUserApprovalStatus(userId: string) {
     const user = await this.userModel.findById(userId);
     if (user) {
-      return {
-        success: true,
-        status: user.status,
-      };
+      // return {
+      //   success: true,
+      //   status: user.status,
+      // };
+      if (!user.profileCompleted) {
+        return {
+          success: true,
+          profileCompleted: false,
+          licensePurchased: false,
+          status: user.status,
+          message: 'Profile Not Completed',
+        };
+      }
+      const existingActiveLicense = await this.licenseModel.findOne({
+        userId: new Types.ObjectId(userId),
+        status: LicenseStatus.ACTIVE,
+      });
+      if (!existingActiveLicense) {
+        return {
+          success: true,
+          profileCompleted: true,
+          licensePurchased: false,
+          status: user.status,
+          message: 'License Not Purchased',
+        };
+      } else {
+        return {
+          success: true,
+          profileCompleted: true,
+          licensePurchased: true,
+          status: user.status,
+          message: '',
+        };
+      }
     }
+
     return {
       success: false,
       message: 'User Does Not Exists!',
