@@ -1341,29 +1341,64 @@ export class OrderbookController {
       }
       console.log('✅ Found product:', product._id);
 
-      // Find the last trade for this product
-      const lastTrade = await this.tradeModel.findOne(
+      // Find the last two trades for this product
+      const lastTwoTrades = await this.tradeModel.find(
         { productId: product._id },
         { price: 1, quantity: 1, createdAt: 1 },
-        { sort: { createdAt: -1 } },
+        { sort: { createdAt: -1 }, limit: 2 },
       );
 
-      if (!lastTrade) {
+      if (lastTwoTrades.length === 0) {
         console.log('ℹ️ No trades found for SKU:', skuId);
         return {
           skuId,
           lastTradePrice: null,
           lastTradeQuantity: null,
           lastTradeTime: null,
+          priceTrend: null,
+          trendValue: null,
+          trendPercentage: null,
           message: 'No trades found for this product',
         };
       }
 
+      const lastTrade = lastTwoTrades[0];
+      const secondLastTrade = lastTwoTrades[1];
+
+      // Calculate price trend
+      let priceTrend = null;
+      let trendValue = null;
+      let trendPercentage = null;
+
+      if (secondLastTrade) {
+        trendValue = Number(
+          (lastTrade.price - secondLastTrade.price).toFixed(2),
+        );
+        trendPercentage = Number(
+          ((trendValue / secondLastTrade.price) * 100).toFixed(2),
+        );
+        priceTrend = trendValue > 0 ? 'up' : trendValue < 0 ? 'down' : 'stable';
+      }
+
       console.log('✅ Found last trade:', lastTrade);
+      console.log(
+        'Previous trade price:',
+        secondLastTrade ? secondLastTrade.price : 'N/A',
+      );
+      console.log('Price trend:', priceTrend, 'Value:', trendValue);
+
+      // Get createdAt timestamp
+      const lastTradeTime = (lastTrade as any).createdAt;
+
       return {
         skuId,
         lastTradePrice: lastTrade.price,
         lastTradeQuantity: lastTrade.quantity,
+        lastTradeTime,
+        priceTrend,
+        trendValue,
+        // trendPercentage,
+        previousPrice: secondLastTrade ? secondLastTrade.price : null,
         message: 'Last trade found successfully',
       };
     } catch (error) {
