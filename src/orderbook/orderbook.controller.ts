@@ -21,6 +21,7 @@ import { Order } from './order.schema';
 import { Trade } from './trade.schema';
 import { OrderBookManager } from './orderbook.manager';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Product } from '../products/schemas/product.schema';
 
 @Controller('orders')
 export class OrderbookController {
@@ -29,6 +30,7 @@ export class OrderbookController {
     private readonly productMarketService: ProductMarketService,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
+    @InjectModel(Product.name) private productModel: Model<Product>,
   ) {}
 
   @Post()
@@ -1322,6 +1324,52 @@ export class OrderbookController {
     } catch (error) {
       throw new BadRequestException(
         `Failed to get all market statistics: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('last-trade-price/:skuId')
+  async getLastTradePrice(@Param('skuId') skuId: string) {
+    try {
+      console.log('🔍 Fetching last trade price for SKU:', skuId);
+
+      // Find the product by SKU ID
+      const product = await this.productModel.findOne({ sku: skuId });
+      if (!product) {
+        console.log('❌ Product not found for SKU:', skuId);
+        throw new BadRequestException(`Product not found for SKU: ${skuId}`);
+      }
+      console.log('✅ Found product:', product._id);
+
+      // Find the last trade for this product
+      const lastTrade = await this.tradeModel.findOne(
+        { productId: product._id },
+        { price: 1, quantity: 1, createdAt: 1 },
+        { sort: { createdAt: -1 } },
+      );
+
+      if (!lastTrade) {
+        console.log('ℹ️ No trades found for SKU:', skuId);
+        return {
+          skuId,
+          lastTradePrice: null,
+          lastTradeQuantity: null,
+          lastTradeTime: null,
+          message: 'No trades found for this product',
+        };
+      }
+
+      console.log('✅ Found last trade:', lastTrade);
+      return {
+        skuId,
+        lastTradePrice: lastTrade.price,
+        lastTradeQuantity: lastTrade.quantity,
+        message: 'Last trade found successfully',
+      };
+    } catch (error) {
+      console.error('❌ Error fetching last trade price:', error);
+      throw new BadRequestException(
+        `Failed to get last trade price: ${error.message}`,
       );
     }
   }
