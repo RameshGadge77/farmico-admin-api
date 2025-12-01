@@ -23,12 +23,16 @@ import { Trade } from './trade.schema';
     credentials: true,
   },
   namespace: '/orderbook',
+  // cors: {
+  //   origin: '*',
+  // },
 })
 export class OrderbookGateway
   implements OnGatewayConnection, OnGatewayDisconnect
 {
   @WebSocketServer()
   server: Server;
+  private clients = new Map<string, string[]>();
 
   private readonly logger = new Logger(OrderbookGateway.name);
   private connectedClients = new Map<string, Socket>();
@@ -465,5 +469,75 @@ export class OrderbookGateway
       symbols.map((symbol) => this.getMarketStatistics(symbol)),
     );
     return allStats;
+  }
+
+  // @SubscribeMessage('subscribe_price_updates')
+  // handleSubscribe(@MessageBody() data: { sku: string }, client: Socket) {
+  //   const { sku } = data;
+  //   if (!sku) return;
+  //   const current = this.clients.get(sku) || [];
+  //   if (!current.includes(client.id)) current.push(client.id);
+  //   this.clients.set(sku, current);
+  //   console.log(`Client ${client.id} subscribed to SKU: ${sku}`);
+  // }
+
+  // broadcastPriceUpdate(sku: string, payload: any) {
+  //   const subscribers = this.clients.get(sku) || [];
+  //   subscribers.forEach((socketId) => {
+  //     this.server.to(socketId).emit('tradeUpdate', payload);
+  //   });
+  // }
+
+  @SubscribeMessage('subscribe_price_updates')
+  handleSubscribe(
+    @MessageBody() data: { sku: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const { sku } = data;
+    if (!sku) return;
+
+    const current = this.clients.get(sku) || [];
+    if (!current.includes(client.id)) current.push(client.id);
+    this.clients.set(sku, current);
+
+    console.log(`Client ${client.id} subscribed to SKU: ${sku}`);
+  }
+
+  // 🔹 When client wants to stop receiving updates for a SKU
+  @SubscribeMessage('unsubscribe_price_updates')
+  handleUnsubscribe(
+    @MessageBody() data: { sku: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const { sku } = data;
+    if (!sku) return;
+
+    const current = this.clients.get(sku) || [];
+    const filtered = current.filter((id) => id !== client.id);
+    if (filtered.length === 0) this.clients.delete(sku);
+    else this.clients.set(sku, filtered);
+
+    console.log(`Client ${client.id} unsubscribed from SKU: ${sku}`);
+  }
+
+  // 🔹 Called internally when you want to broadcast a price update
+  broadcastPriceUpdate(sku: string, payload: any) {
+    const subscribers = this.clients.get(sku) || [];
+    subscribers.forEach((socketId) => {
+      this.server.to(socketId).emit('tradeUpdate', payload);
+    });
+  }
+
+  broadcastPriceUpdate2(sku: string, payload: any) {
+    if (sku) {
+      // dynamic event name — merchant listens to `payment:status:{intentId}`
+      const eventName = `price:update:${sku}`;
+      this.server.emit(eventName, payload);
+      console.log(`Emitted ${eventName} to all clients`);
+    } else {
+      // fallback broadcast event for legacy / unspecified intent flows
+      this.server.emit('payment:status', payload);
+      this.logger.log(`Emitted payment:status (broadcast) — intentId missing`);
+    }
   }
 }

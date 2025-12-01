@@ -263,11 +263,254 @@ export class ProductsService {
     }
   }
 
+  async findAllV2(filters: ProductFilterDto): Promise<Product[]> {
+    const { search, category, packagingUnit, qualityType } = filters;
+
+    const query: any = {};
+    if (search) {
+      query.$or = [
+        { name: new RegExp(search, 'i') },
+        { sku: new RegExp(search, 'i') },
+      ];
+    }
+
+    console.log('Filter params:', { category, packagingUnit, qualityType });
+
+    let categoryAttr = null;
+    let packagingAttr = null;
+    let qualityAttr = null;
+
+    try {
+      if (category) {
+        categoryAttr = await this.attributeModel
+          .findOne({
+            type: 'category',
+            $or: [
+              { value: category },
+              ...(Types.ObjectId.isValid(category)
+                ? [{ _id: new Types.ObjectId(category) }]
+                : []),
+            ],
+          })
+          .exec();
+        console.log('Category lookup result:', categoryAttr);
+      }
+
+      if (packagingUnit) {
+        packagingAttr = await this.attributeModel
+          .findOne({
+            type: 'packaging',
+            $or: [
+              { value: packagingUnit },
+              ...(Types.ObjectId.isValid(packagingUnit)
+                ? [{ _id: new Types.ObjectId(packagingUnit) }]
+                : []),
+            ],
+          })
+          .exec();
+        console.log('Packaging lookup result:', packagingAttr);
+      }
+
+      if (qualityType) {
+        qualityAttr = await this.attributeModel
+          .findOne({
+            type: 'quality',
+            $or: [
+              { value: qualityType },
+              ...(Types.ObjectId.isValid(qualityType)
+                ? [{ _id: new Types.ObjectId(qualityType) }]
+                : []),
+            ],
+          })
+          .exec();
+        console.log('Quality lookup result:', qualityAttr);
+      }
+    } catch (error) {
+      console.error('Error looking up attributes:', error);
+      return [];
+    }
+
+    if (category && categoryAttr) query.category = categoryAttr._id;
+    if (packagingUnit && packagingAttr) query.packagingUnit = packagingAttr._id;
+    if (qualityType && qualityAttr) query.qualityType = qualityAttr._id;
+
+    console.log('Final MongoDB query:', JSON.stringify(query, null, 2));
+
+    try {
+      const products = await this.productModel
+        .find(query)
+        .populate({
+          path: 'packagingUnit',
+          select: 'name value type defaultQuantity',
+          model: 'ProductAttribute',
+        })
+        .populate({
+          path: 'category',
+          select: 'name value type',
+          model: 'ProductAttribute',
+        })
+        .populate({
+          path: 'qualityType',
+          select: 'name value type',
+          model: 'ProductAttribute',
+        })
+        .populate('createdBy', 'name email')
+        .sort({ createdAt: -1 })
+        .exec();
+
+      console.log('Found products:', products?.length || 0);
+
+      return products;
+    } catch (error) {
+      console.error('Error in findAll:', error);
+      return [];
+    }
+  }
+
+  // In your product controller
+  async getCategories(): Promise<any> {
+    try {
+      // Get all category attributes
+      const categoryAttributes = await this.attributeModel
+        .find({ type: 'category' })
+        .select('name value _id')
+        .sort({ name: 1 })
+        .exec();
+
+      console.log('Found category attributes:', categoryAttributes);
+
+      // Extract unique category names/values
+      const uniqueCategories: any = [
+        { _id: '', name: 'All', value: undefined },
+      ];
+      const seenValues = new Set();
+
+      categoryAttributes.forEach((attr) => {
+        // Use name if available, otherwise use value
+        const categoryName = attr.name || attr.value;
+        if (categoryName && !seenValues.has(categoryName.toLowerCase())) {
+          seenValues.add(categoryName.toLowerCase());
+          uniqueCategories.push({
+            _id: attr._id,
+            name: categoryName,
+            value: attr.value,
+          });
+        }
+      });
+
+      return {
+        success: true,
+        data: uniqueCategories,
+        count: uniqueCategories.length,
+      };
+    } catch (error) {
+      console.error('Error fetching categories:', error);
+      return {
+        success: false,
+        message: 'Failed to fetch categories',
+        data: [],
+      };
+    }
+  }
+
+  // async findAllV2(filters: ProductFilterDto): Promise<Product[]> {
+  //   const { search, category, packagingUnit, qualityType } = filters;
+
+  //   const query: any = {};
+  //   if (search) {
+  //     query.$or = [
+  //       { name: new RegExp(search, 'i') },
+  //       { sku: new RegExp(search, 'i') },
+  //     ];
+  //   }
+
+  //   console.log('Filter params:', { category, packagingUnit, qualityType });
+
+  //   let categoryAttr = null;
+  //   let packagingAttr = null;
+  //   let qualityAttr = null;
+
+  //   try {
+  //     if (category) {
+  //       // More flexible category matching
+  //       const categoryConditions = [];
+
+  //       // Exact match
+  //       categoryConditions.push({ value: category });
+
+  //       // Case-insensitive match
+  //       categoryConditions.push({ value: new RegExp(`^${category}$`, 'i') });
+
+  //       // Handle plural/singular variations
+  //       if (category.toLowerCase() === 'spices') {
+  //         categoryConditions.push({ value: 'spice' });
+  //         categoryConditions.push({ value: new RegExp('spice', 'i') });
+  //       }
+  //       if (category.toLowerCase() === 'herbs') {
+  //         categoryConditions.push({ value: 'herb' });
+  //         categoryConditions.push({ value: new RegExp('herb', 'i') });
+  //       }
+
+  //       // ObjectId match
+  //       if (Types.ObjectId.isValid(category)) {
+  //         categoryConditions.push({ _id: new Types.ObjectId(category) });
+  //       }
+
+  //       categoryAttr = await this.attributeModel
+  //         .findOne({
+  //           type: 'category',
+  //           $or: categoryConditions,
+  //         })
+  //         .exec();
+  //       console.log('Category lookup result:', categoryAttr);
+  //     }
+
+  //     // ... rest of your existing code for packagingUnit and qualityType
+  //   } catch (error) {
+  //     console.error('Error looking up attributes:', error);
+  //     return [];
+  //   }
+
+  //   if (category && categoryAttr) query.category = categoryAttr._id;
+  //   if (packagingUnit && packagingAttr) query.packagingUnit = packagingAttr._id;
+  //   if (qualityType && qualityAttr) query.qualityType = qualityAttr._id;
+
+  //   console.log('Final MongoDB query:', JSON.stringify(query, null, 2));
+
+  //   try {
+  //     const products = await this.productModel
+  //       .find(query)
+  //       .populate({
+  //         path: 'packagingUnit',
+  //         select: 'name value type defaultQuantity',
+  //         model: 'ProductAttribute',
+  //       })
+  //       .populate({
+  //         path: 'category',
+  //         select: 'name value type',
+  //         model: 'ProductAttribute',
+  //       })
+  //       .populate({
+  //         path: 'qualityType',
+  //         select: 'name value type',
+  //         model: 'ProductAttribute',
+  //       })
+  //       .populate('createdBy', 'name email')
+  //       .sort({ createdAt: -1 })
+  //       .exec();
+
+  //     console.log('Found products:', products?.length || 0);
+
+  //     return products;
+  //   } catch (error) {
+  //     console.error('Error in findAll:', error);
+  //     return [];
+  //   }
+  // }
+
   async findOne(id: string): Promise<Product> {
     if (!Types.ObjectId.isValid(id)) {
-      throw new BadRequestException(
-        `Invalid product ID format: ${id}`,
-      );
+      throw new BadRequestException(`Invalid product ID format: ${id}`);
     }
 
     const product = await this.productModel

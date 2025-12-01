@@ -25,6 +25,7 @@ import { AtomicOrderModule } from '../atomic-orders/atomic-order.module';
 import { OrderStatusModule } from '../order-status/order-status.module';
 import { ProductsModule } from '../products/products.module';
 import { StorageModule } from '../storage/storage.module';
+import { PriceGateway } from './price.gateway';
 
 @Module({
   imports: [
@@ -52,8 +53,8 @@ import { StorageModule } from '../storage/storage.module';
     StorageModule, // Import StorageModule to access StorageUnitService
     ProductsModule, // Import ProductsModule to access SellerInventoryService and ProductListingsService
   ],
-  providers: [MatchingService, ProductMarketService, OrderbookGateway],
+  providers: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
   controllers: [OrderbookController],
-  exports: [MatchingService, ProductMarketService, OrderbookGateway],
+  exports: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
 })
 export class OrderbookModule {}

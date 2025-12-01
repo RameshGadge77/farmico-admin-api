@@ -646,7 +646,7 @@ export class UsersService {
     const accessToken = await this.jwtService.signAsync(
       { sub: id },
       {
-        expiresIn: '1h',
+        expiresIn: '10d',
       },
     );
     console.log({ accessToken });

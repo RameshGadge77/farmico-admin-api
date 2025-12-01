@@ -53,6 +53,16 @@ export class ProductsController {
     return this.productsService.findAll(filters);
   }
 
+  @Get('productsV2')
+  findAllV2(@Query() filters: ProductFilterDto) {
+    return this.productsService.findAllV2(filters);
+  }
+
+  @Get('products-categories')
+  getProductCategories() {
+    return this.productsService.getCategories();
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.productsService.findOne(id);
