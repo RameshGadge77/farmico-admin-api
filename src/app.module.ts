@@ -18,6 +18,7 @@ import { OrderStatusModule } from './order-status/order-status.module';
 import { AtomicOrderModule } from './atomic-orders/atomic-order.module';
 import { JwtUserStrategy } from './auth/jwt-user.strategy';
 import { PassportModule } from '@nestjs/passport';
+import { WatchlistModule } from './watchlist/watchlist.module';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { PassportModule } from '@nestjs/passport';
     OrderStatusModule,
     AtomicOrderModule,
     PassportModule,
+    WatchlistModule,
   ],
   controllers: [AppController],
   providers: [

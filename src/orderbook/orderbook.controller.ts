@@ -22,6 +22,8 @@ import { Trade } from './trade.schema';
 import { OrderBookManager } from './orderbook.manager';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Product } from '../products/schemas/product.schema';
+import { OrderbookGateway } from './orderbook.gateway';
+import { PriceGateway } from './price.gateway';
 
 @Controller('orders')
 export class OrderbookController {
@@ -31,6 +33,8 @@ export class OrderbookController {
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Product.name) private productModel: Model<Product>,
+    private readonly orderbookGateway: OrderbookGateway,
+    private readonly priceGateway: PriceGateway,
   ) {}
 
   @Post()
@@ -1331,7 +1335,7 @@ export class OrderbookController {
   @Get('last-trade-price/:skuId')
   async getLastTradePrice(@Param('skuId') skuId: string) {
     try {
-      console.log('🔍 Fetching last trade price for SKU:', skuId);
+      // console.log('🔍 Fetching last trade price for SKU:', skuId);
 
       // Find the product by SKU ID
       const product = await this.productModel.findOne({ sku: skuId });
@@ -1339,7 +1343,7 @@ export class OrderbookController {
         console.log('❌ Product not found for SKU:', skuId);
         throw new BadRequestException(`Product not found for SKU: ${skuId}`);
       }
-      console.log('✅ Found product:', product._id);
+      // console.log('✅ Found product:', product._id);
 
       // Find the last two trades for this product
       const lastTwoTrades = await this.tradeModel.find(
@@ -1349,7 +1353,7 @@ export class OrderbookController {
       );
 
       if (lastTwoTrades.length === 0) {
-        console.log('ℹ️ No trades found for SKU:', skuId);
+        // console.log('ℹ️ No trades found for SKU:', skuId);
         return {
           skuId,
           lastTradePrice: null,
@@ -1380,12 +1384,12 @@ export class OrderbookController {
         priceTrend = trendValue > 0 ? 'up' : trendValue < 0 ? 'down' : 'stable';
       }
 
-      console.log('✅ Found last trade:', lastTrade);
-      console.log(
-        'Previous trade price:',
-        secondLastTrade ? secondLastTrade.price : 'N/A',
-      );
-      console.log('Price trend:', priceTrend, 'Value:', trendValue);
+      // console.log('✅ Found last trade:', lastTrade);
+      // console.log(
+      //   'Previous trade price:',
+      //   secondLastTrade ? secondLastTrade.price : 'N/A',
+      // );
+      // console.log('Price trend:', priceTrend, 'Value:', trendValue);
 
       // Get createdAt timestamp
       const lastTradeTime = (lastTrade as any).createdAt;
@@ -1407,5 +1411,29 @@ export class OrderbookController {
         `Failed to get last trade price: ${error.message}`,
       );
     }
+  }
+
+  @Get('price-update/:skuId')
+  async priceUpdate(@Param('skuId') skuId: string) {
+    this.priceGateway.broadcastPriceUpdate(skuId, {
+      skuId,
+      lastTradePrice: 90,
+      lastTradeQuantity: 8,
+      lastTradeTime: null,
+      priceTrend: 'up',
+      trendValue: 10,
+      trendPercentage: 10.0,
+      message: 'Wow!',
+    });
+    return {
+      skuId,
+      lastTradePrice: 14.0,
+      lastTradeQuantity: 8,
+      lastTradeTime: null,
+      priceTrend: 'up',
+      trendValue: 4,
+      trendPercentage: 4.0,
+      message: 'Wow!',
+    };
   }
 }

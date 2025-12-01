@@ -72,6 +72,16 @@ export class StorageUnitService {
     };
   }
 
+  async findAllV2() {
+    const cities = await this.storageUnitModel.distinct('address.city').exec();
+
+    return {
+      success: true,
+      data: cities,
+      total: cities.length,
+    };
+  }
+
   async findOne(id: string): Promise<StorageUnit> {
     const storageUnit = await this.storageUnitModel.findById(id).exec();
     if (!storageUnit) {
@@ -327,9 +337,11 @@ export class StorageUnitService {
     unit: string = 'units',
   ): Promise<StorageUnit> {
     const storageUnit = await this.storageUnitModel.findById(storageUnitId);
-    
+
     if (!storageUnit) {
-      throw new NotFoundException(`Storage unit with ID ${storageUnitId} not found`);
+      throw new NotFoundException(
+        `Storage unit with ID ${storageUnitId} not found`,
+      );
     }
 
     // Initialize utilizedStorage if not set
@@ -346,7 +358,7 @@ export class StorageUnitService {
     if (newUtilizedAmount > totalCapacity) {
       throw new Error(
         `Cannot utilize ${quantityToAdd} ${unit}. Would exceed storage capacity. ` +
-        `Current: ${currentUtilized}/${totalCapacity} ${storageUnit.capacity.unit || unit}`
+          `Current: ${currentUtilized}/${totalCapacity} ${storageUnit.capacity.unit || unit}`,
       );
     }
 
@@ -359,11 +371,11 @@ export class StorageUnitService {
           'utilizedStorage.unit': unit,
         },
       },
-      { new: true }
+      { new: true },
     );
 
     console.log(
-      `Updated storage utilization for ${storageUnitId}: ${currentUtilized} -> ${newUtilizedAmount} ${unit}`
+      `Updated storage utilization for ${storageUnitId}: ${currentUtilized} -> ${newUtilizedAmount} ${unit}`,
     );
 
     return updatedStorageUnit;
@@ -378,9 +390,11 @@ export class StorageUnitService {
     unit: string = 'units',
   ): Promise<StorageUnit> {
     const storageUnit = await this.storageUnitModel.findById(storageUnitId);
-    
+
     if (!storageUnit) {
-      throw new NotFoundException(`Storage unit with ID ${storageUnitId} not found`);
+      throw new NotFoundException(
+        `Storage unit with ID ${storageUnitId} not found`,
+      );
     }
 
     // Initialize utilizedStorage if not set
@@ -401,11 +415,11 @@ export class StorageUnitService {
           'utilizedStorage.unit': unit,
         },
       },
-      { new: true }
+      { new: true },
     );
 
     console.log(
-      `Reduced storage utilization for ${storageUnitId}: ${currentUtilized} -> ${newUtilizedAmount} ${unit}`
+      `Reduced storage utilization for ${storageUnitId}: ${currentUtilized} -> ${newUtilizedAmount} ${unit}`,
     );
 
     return updatedStorageUnit;
@@ -416,15 +430,18 @@ export class StorageUnitService {
    */
   async getStorageUtilizationStats(storageUnitId: string) {
     const storageUnit = await this.storageUnitModel.findById(storageUnitId);
-    
+
     if (!storageUnit) {
-      throw new NotFoundException(`Storage unit with ID ${storageUnitId} not found`);
+      throw new NotFoundException(
+        `Storage unit with ID ${storageUnitId} not found`,
+      );
     }
 
     const totalCapacity = storageUnit.capacity.total;
     const utilized = storageUnit.utilizedStorage?.amount || 0;
     const available = totalCapacity - utilized;
-    const utilizationPercentage = totalCapacity > 0 ? (utilized / totalCapacity) * 100 : 0;
+    const utilizationPercentage =
+      totalCapacity > 0 ? (utilized / totalCapacity) * 100 : 0;
 
     return {
       storageUnitId,

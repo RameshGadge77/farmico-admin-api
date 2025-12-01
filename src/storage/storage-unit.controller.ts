@@ -22,7 +22,7 @@ import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 
 @Controller('storage-units')
-@UseGuards(JwtAuthGuard, RolesGuard)
+// @UseGuards(JwtAuthGuard, RolesGuard)
 export class StorageUnitController {
   constructor(private readonly storageUnitService: StorageUnitService) {}
 
@@ -79,6 +79,11 @@ export class StorageUnitController {
         data: null,
       };
     }
+  }
+
+  @Get('locations')
+  async findAllV2() {
+    return this.storageUnitService.findAllV2();
   }
 
   /**
@@ -403,7 +408,8 @@ export class StorageUnitController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async getUtilizationStats(@Param('id') id: string) {
     try {
-      const stats = await this.storageUnitService.getStorageUtilizationStats(id);
+      const stats =
+        await this.storageUnitService.getStorageUtilizationStats(id);
       return {
         statusCode: HttpStatus.OK,
         message: 'Storage utilization statistics retrieved successfully',
