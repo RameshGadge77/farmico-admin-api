@@ -403,7 +403,8 @@ export class StorageUnitController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async getUtilizationStats(@Param('id') id: string) {
     try {
-      const stats = await this.storageUnitService.getStorageUtilizationStats(id);
+      const stats =
+        await this.storageUnitService.getStorageUtilizationStats(id);
       return {
         statusCode: HttpStatus.OK,
         message: 'Storage utilization statistics retrieved successfully',

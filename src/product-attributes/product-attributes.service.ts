@@ -45,10 +45,14 @@ export class ProductAttributesService {
 
     // Handle string-based type filter
     if (filters.type) {
-      if (Object.values(AttributeType).includes(filters.type as AttributeType)) {
+      if (
+        Object.values(AttributeType).includes(filters.type as AttributeType)
+      ) {
         query.type = filters.type;
       } else {
-        throw new BadRequestException(`Invalid attribute type: ${filters.type}`);
+        throw new BadRequestException(
+          `Invalid attribute type: ${filters.type}`,
+        );
       }
     }
 
