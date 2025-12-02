@@ -10,6 +10,9 @@ import { ProductDto, ProductFilterDto } from './dto/product.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
 import { ProductAttribute } from '../product-attributes/schemas/attribute.schema';
+import { ProductListing } from './schemas/product-listing.schema';
+import { StorageUnit } from '../storage/schemas/storage-unit.schema';
+import { Trade } from '../orderbook/trade.schema';
 
 @Injectable()
 export class ProductsService {
@@ -17,6 +20,12 @@ export class ProductsService {
     @InjectModel(Product.name) private productModel: Model<Product>,
     @InjectModel(ProductAttribute.name)
     private attributeModel: Model<ProductAttribute>,
+    @InjectModel(ProductListing.name)
+    private productListingModel: Model<ProductListing>,
+    @InjectModel(StorageUnit.name)
+    private storageUnitModel: Model<StorageUnit>,
+    @InjectModel(Trade.name)
+    private tradeModel: Model<Trade>,
     private s3Service: S3Service,
   ) {}
 
@@ -129,6 +138,9 @@ export class ProductsService {
       category,
       packagingUnit,
       qualityType,
+      location,
+      minPrice,
+      maxPrice,
     } = filters;
     const skip = (page - 1) * limit;
 
@@ -140,7 +152,12 @@ export class ProductsService {
       ];
     }
 
-    console.log('Filter params:', { category, packagingUnit, qualityType });
+    console.log('Filter params:', {
+      category,
+      packagingUnit,
+      qualityType,
+      location,
+    });
 
     // Build attribute queries
     let categoryAttr = null;
@@ -221,6 +238,107 @@ export class ProductsService {
       }
     }
 
+    // Handle location filter
+    if (location) {
+      try {
+        // Find storage units matching the location (city)
+        const storageUnits = await this.storageUnitModel
+          .find({
+            'address.city': new RegExp(location, 'i'),
+          })
+          .select('_id')
+          .exec();
+
+        if (storageUnits && storageUnits.length > 0) {
+          const storageUnitIds = storageUnits.map((unit) => unit._id);
+
+          // Find product listings in these storage units
+          const productListings = await this.productListingModel
+            .find({
+              storageUnit: { $in: storageUnitIds },
+            })
+            .select('productId')
+            .exec();
+
+          if (productListings && productListings.length > 0) {
+            const productIds = productListings.map(
+              (listing) => listing.productId,
+            );
+            query._id = { $in: productIds };
+          } else {
+            // No products found in this location
+            console.log('No product listings found for location:', location);
+            return new PaginatedResponse<Product>([], 0, page, limit);
+          }
+        } else {
+          // No storage units found in this location
+          console.log('No storage units found for location:', location);
+          return new PaginatedResponse<Product>([], 0, page, limit);
+        }
+      } catch (error) {
+        console.error('Error filtering by location:', error);
+        return new PaginatedResponse<Product>([], 0, page, limit);
+      }
+    }
+
+    // Handle price range filter based on last trade price
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      try {
+        // Build price filter for trades
+        const priceFilter: any = {};
+        if (minPrice !== undefined) priceFilter.$gte = minPrice;
+        if (maxPrice !== undefined) priceFilter.$lte = maxPrice;
+
+        // Get all products first (or use existing query results)
+        const allProducts = await this.productModel.find(query).select('_id').exec();
+        const allProductIds = allProducts.map((p) => p._id);
+
+        // Find the last trade for each product within price range
+        const trades = await this.tradeModel.aggregate([
+          {
+            $match: {
+              productId: { $in: allProductIds },
+              price: priceFilter,
+            },
+          },
+          {
+            $sort: { createdAt: -1 },
+          },
+          {
+            $group: {
+              _id: '$productId',
+              lastPrice: { $first: '$price' },
+              lastTradeDate: { $first: '$createdAt' },
+            },
+          },
+        ]);
+
+        if (trades && trades.length > 0) {
+          const productIdsWithPriceMatch = trades.map((t) => t._id);
+          // Combine with existing query filter
+          if (query._id && query._id.$in) {
+            // If there's already an _id filter (from location), intersect them
+            const existingIds = query._id.$in.map((id: any) => id.toString());
+            const newIds = productIdsWithPriceMatch.map((id: any) => id.toString());
+            const intersection = existingIds.filter((id: string) => newIds.includes(id));
+            query._id = { $in: intersection.map((id) => new Types.ObjectId(id)) };
+          } else {
+            query._id = { $in: productIdsWithPriceMatch };
+          }
+        } else {
+          // No products found with trades in this price range
+          console.log('No products found with last trade price in range:', {
+            minPrice,
+            maxPrice,
+          });
+          return new PaginatedResponse<Product>([], 0, page, limit);
+        }
+      } catch (error) {
+        console.error('Error filtering by price range:', error);
+        return new PaginatedResponse<Product>([], 0, page, limit);
+      }
+    }
+
     console.log('Final MongoDB query:', JSON.stringify(query, null, 2));
 
     try {
@@ -264,7 +382,15 @@ export class ProductsService {
   }
 
   async findAllV2(filters: ProductFilterDto): Promise<Product[]> {
-    const { search, category, packagingUnit, qualityType } = filters;
+    const {
+      search,
+      category,
+      packagingUnit,
+      qualityType,
+      location,
+      minPrice,
+      maxPrice,
+    } = filters;
 
     const query: any = {};
     if (search) {
@@ -274,7 +400,12 @@ export class ProductsService {
       ];
     }
 
-    console.log('Filter params:', { category, packagingUnit, qualityType });
+    console.log('Filter params:', {
+      category,
+      packagingUnit,
+      qualityType,
+      location,
+    });
 
     let categoryAttr = null;
     let packagingAttr = null;
@@ -333,6 +464,113 @@ export class ProductsService {
     if (category && categoryAttr) query.category = categoryAttr._id;
     if (packagingUnit && packagingAttr) query.packagingUnit = packagingAttr._id;
     if (qualityType && qualityAttr) query.qualityType = qualityAttr._id;
+
+    // Handle location filter
+    if (location) {
+      try {
+        // Find storage units matching the location (city)
+        const storageUnits = await this.storageUnitModel
+          .find({
+            'address.city': new RegExp(location, 'i'),
+          })
+          .select('_id')
+          .exec();
+
+        if (storageUnits && storageUnits.length > 0) {
+          const storageUnitIds = storageUnits.map((unit) => unit._id);
+
+          // Find product listings in these storage units
+          const productListings = await this.productListingModel
+            .find({
+              storageUnit: { $in: storageUnitIds },
+            })
+            .select('productId')
+            .exec();
+
+          if (productListings && productListings.length > 0) {
+            const productIds = productListings.map(
+              (listing) => listing.productId,
+            );
+            query._id = { $in: productIds };
+          } else {
+            console.log('No product listings found for location:', location);
+            return [];
+          }
+        } else {
+          console.log('No storage units found for location:', location);
+          return [];
+        }
+      } catch (error) {
+        console.error('Error filtering by location:', error);
+        return [];
+      }
+    }
+
+    // Handle price range filter based on last trade price
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      try {
+        // Build price filter for trades
+        const priceFilter: any = {};
+        if (minPrice !== undefined) priceFilter.$gte = minPrice;
+        if (maxPrice !== undefined) priceFilter.$lte = maxPrice;
+
+        // Get all products first (or use existing query results)
+        const allProducts = await this.productModel
+          .find(query)
+          .select('_id')
+          .exec();
+        const allProductIds = allProducts.map((p) => p._id);
+
+        // Find the last trade for each product within price range
+        const trades = await this.tradeModel.aggregate([
+          {
+            $match: {
+              productId: { $in: allProductIds },
+              price: priceFilter,
+            },
+          },
+          {
+            $sort: { createdAt: -1 },
+          },
+          {
+            $group: {
+              _id: '$productId',
+              lastPrice: { $first: '$price' },
+              lastTradeDate: { $first: '$createdAt' },
+            },
+          },
+        ]);
+
+        if (trades && trades.length > 0) {
+          const productIdsWithPriceMatch = trades.map((t) => t._id);
+          // Combine with existing query filter
+          if (query._id && query._id.$in) {
+            // If there's already an _id filter (from location), intersect them
+            const existingIds = query._id.$in.map((id: any) => id.toString());
+            const newIds = productIdsWithPriceMatch.map((id: any) =>
+              id.toString(),
+            );
+            const intersection = existingIds.filter((id: string) =>
+              newIds.includes(id),
+            );
+            query._id = {
+              $in: intersection.map((id) => new Types.ObjectId(id)),
+            };
+          } else {
+            query._id = { $in: productIdsWithPriceMatch };
+          }
+        } else {
+          console.log('No products found with last trade price in range:', {
+            minPrice,
+            maxPrice,
+          });
+          return [];
+        }
+      } catch (error) {
+        console.error('Error filtering by price range:', error);
+        return [];
+      }
+    }
 
     console.log('Final MongoDB query:', JSON.stringify(query, null, 2));
 

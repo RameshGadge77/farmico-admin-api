@@ -23,6 +23,11 @@ import {
   ProductAttributeSchema,
 } from '../product-attributes/schemas/attribute.schema';
 import { ProductAttributesModule } from '../product-attributes/product-attributes.module';
+import {
+  StorageUnit,
+  StorageUnitSchema,
+} from '../storage/schemas/storage-unit.schema';
+import { Trade, TradeSchema } from '../orderbook/trade.schema';
 
 @Module({
   imports: [
@@ -33,6 +38,8 @@ import { ProductAttributesModule } from '../product-attributes/product-attribute
       { name: Admin.name, schema: AdminSchema },
       { name: User.name, schema: UserSchema },
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
+      { name: StorageUnit.name, schema: StorageUnitSchema },
+      { name: Trade.name, schema: TradeSchema },
     ]),
     S3Module,
     LicensesModule,

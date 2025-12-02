@@ -180,7 +180,6 @@ export class LicensesService {
 
     const updatedLicense = await this.licenseModel
       .findByIdAndUpdate(id, updateLicenseDto, { new: true })
-      .lean()
       .exec();
 
     // If status was changed, update user's activeLicense field
@@ -220,7 +219,6 @@ export class LicensesService {
 
     const updatedLicense = await this.licenseModel
       .findByIdAndUpdate(id, updateData, { new: true })
-      .lean()
       .exec();
 
     // Update user's activeLicense field since this license is renewed and active

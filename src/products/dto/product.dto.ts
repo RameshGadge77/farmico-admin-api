@@ -77,6 +77,22 @@ export class ProductFilterDto extends PaginationDto {
   @IsString()
   @IsOptional()
   qualityType?: string;
+
+  @IsString()
+  @IsOptional()
+  location?: string;
+
+  @IsNumber()
+  @IsOptional()
+  @Transform(({ value }) => (value ? parseFloat(value) : undefined))
+  @Min(0)
+  minPrice?: number;
+
+  @IsNumber()
+  @IsOptional()
+  @Transform(({ value }) => (value ? parseFloat(value) : undefined))
+  @Min(0)
+  maxPrice?: number;
 }
 
 export class UpdateProductDto {
