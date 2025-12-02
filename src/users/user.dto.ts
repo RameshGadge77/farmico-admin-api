@@ -6,6 +6,7 @@ import {
   IsOptional,
   MinLength,
   IsDateString,
+  IsNumber,
 } from 'class-validator';
 import { PaginationDto } from '../common/pagination.dto';
 
@@ -95,6 +96,10 @@ export class UpdateInfoDto {
   @IsString()
   @IsOptional()
   gstNumber?: string;
+
+  @IsNumber()
+  @IsOptional()
+  aadharNumber?: number;
 
   @IsEmail()
   @IsOptional()

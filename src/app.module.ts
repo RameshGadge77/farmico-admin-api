@@ -19,6 +19,7 @@ import { AtomicOrderModule } from './atomic-orders/atomic-order.module';
 import { JwtUserStrategy } from './auth/jwt-user.strategy';
 import { PassportModule } from '@nestjs/passport';
 import { WatchlistModule } from './watchlist/watchlist.module';
+import { VerificationModule } from './verification/verification.module';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { WatchlistModule } from './watchlist/watchlist.module';
     AtomicOrderModule,
     PassportModule,
     WatchlistModule,
+    VerificationModule,
   ],
   controllers: [AppController],
   providers: [

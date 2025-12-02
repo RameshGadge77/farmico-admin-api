@@ -23,19 +23,20 @@ async function bootstrap() {
   }
 
   // Enable CORS with proper configuration
-  // app.enableCors({
-  //   // origin: [
-  //   //   'http://localhost:3000',
-  //   //   'https://farmico-admin-ui.vercel.app',
-  //   //   'https://farmico.blokminers.io',
-  //   //   'http://localhost:8081',
-  //   // ], // Local and production URLs
-  //   origin: '*',
-  //   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], // Include OPTIONS for preflight
-  //   allowedHeaders: ['Content-Type', 'Authorization'],
-  //   credentials: true, // If you're using cookies/tokens
-  // });
-  app.enableCors();
+  app.enableCors({
+    origin: [
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'https://farmico-admin-ui.vercel.app',
+      'https://farmico.blokminers.io',
+      'http://localhost:8081',
+    ], // Local and production URLs
+    // origin: '*',
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], // Include OPTIONS for preflight
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true, // If you're using cookies/tokens
+  });
+  // app.enableCors();
 
   await app.listen(3000, '0.0.0.0');
   console.log(`Server running on http://localhost:3000`);

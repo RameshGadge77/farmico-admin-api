@@ -27,6 +27,10 @@ import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { ObjectId } from 'mongodb';
 import { License, LicenseStatus } from 'src/licenses/license.schema';
+import { Aadhaar } from 'src/schemas/aadhar.schema';
+import { Pan } from 'src/schemas/pan.schema';
+import { Gst } from 'src/schemas/gst.schema';
+import { VerificationStatus } from 'src/verification/enum/verification-status.enum';
 
 @Injectable()
 export class UsersService {
@@ -34,6 +38,9 @@ export class UsersService {
   private twilioClient: twilio.Twilio;
   constructor(
     @InjectModel(User.name) private userModel: Model<User>,
+    @InjectModel(Aadhaar.name) private aadhaarModel: Model<Aadhaar>,
+    @InjectModel(Pan.name) private panModel: Model<Pan>,
+    @InjectModel(Gst.name) private gstModel: Model<Gst>,
     @InjectModel(License.name) private licenseModel: Model<License>,
     private jwtService: JwtService,
   ) {
@@ -246,40 +253,202 @@ export class UsersService {
     return user.save();
   }
 
+  // async approveUser(
+  //   id: string,
+  //   approveUserDto: ApproveUserDto,
+  //   adminId: string,
+  // ): Promise<User> {
+  //   const user = await this.userModel.findById(id);
+  //   if (!user) {
+  //     throw new NotFoundException('User not found');
+  //   }
+
+  //   if (user.status !== 'pending') {
+  //     throw new ConflictException('User is not in pending status');
+  //   }
+
+  //   const updateData: any = {
+  //     status: approveUserDto.status,
+  //     approvedBy: new Types.ObjectId(adminId),
+  //     approvedAt: new Date(),
+  //   };
+
+  //   if (
+  //     approveUserDto.status === 'rejected' &&
+  //     approveUserDto.rejectionReason
+  //   ) {
+  //     updateData.rejectionReason = approveUserDto.rejectionReason;
+  //   }
+
+  //   const updatedUser = await this.userModel.findByIdAndUpdate(
+  //     id,
+  //     { $set: updateData },
+  //     { new: true },
+  //   );
+
+  //   return updatedUser;
+  // }
+
   async approveUser(
     id: string,
     approveUserDto: ApproveUserDto,
     adminId: string,
-  ): Promise<User> {
-    const user = await this.userModel.findById(id);
-    if (!user) {
-      throw new NotFoundException('User not found');
+  ): Promise<any> {
+    const session = await this.userModel.db.startSession();
+
+    try {
+      session.startTransaction();
+
+      const user = await this.userModel.findById(id).session(session);
+      if (!user) {
+        throw new NotFoundException('User not found');
+      }
+
+      if (user.status !== 'pending') {
+        throw new ConflictException('User is not in pending status');
+      }
+
+      const updateData: any = {
+        status: approveUserDto.status,
+        approvedBy: new Types.ObjectId(adminId),
+        approvedAt: new Date(),
+      };
+
+      if (
+        approveUserDto.status === 'rejected' &&
+        approveUserDto.rejectionReason
+      ) {
+        updateData.rejectionReason = approveUserDto.rejectionReason;
+      }
+
+      // Update user status
+      const updatedUser = await this.userModel
+        .findByIdAndUpdate(id, { $set: updateData }, { new: true, session })
+        .select('-password -refreshToken');
+
+      // If user is approved, also update verification statuses
+      if (approveUserDto.status === 'approved') {
+        const updatePromises = [];
+
+        // Update Aadhaar verification status
+        updatePromises.push(
+          this.aadhaarModel.findOneAndUpdate(
+            { user: id },
+            {
+              $set: {
+                verification_status: VerificationStatus.APPROVED,
+              },
+            },
+            { new: true, session },
+          ),
+        );
+
+        // Update PAN verification status
+        updatePromises.push(
+          this.panModel.findOneAndUpdate(
+            { user: id },
+            {
+              $set: {
+                $set: {
+                  verification_status: VerificationStatus.APPROVED,
+                },
+              },
+            },
+            { new: true, session },
+          ),
+        );
+
+        // Update GST verification status
+        updatePromises.push(
+          this.gstModel.findOneAndUpdate(
+            { user: id },
+            {
+              $set: {
+                $set: {
+                  verification_status: VerificationStatus.APPROVED,
+                },
+              },
+            },
+            { new: true, session },
+          ),
+        );
+
+        await Promise.all(updatePromises);
+      }
+
+      // If user is rejected, mark verifications as rejected
+      if (approveUserDto.status === 'rejected') {
+        const updatePromises = [];
+
+        updatePromises.push(
+          this.aadhaarModel.findOneAndUpdate(
+            { user: id },
+            {
+              $set: {
+                verification_status: 'rejected',
+                rejected_by: new Types.ObjectId(adminId),
+                rejected_at: new Date(),
+                rejection_reason: approveUserDto.rejectionReason,
+              },
+            },
+            { new: true, session },
+          ),
+        );
+
+        updatePromises.push(
+          this.panModel.findOneAndUpdate(
+            { user: id },
+            {
+              $set: {
+                verification_status: 'rejected',
+                rejected_by: new Types.ObjectId(adminId),
+                rejected_at: new Date(),
+                rejection_reason: approveUserDto.rejectionReason,
+              },
+            },
+            { new: true, session },
+          ),
+        );
+
+        updatePromises.push(
+          this.gstModel.findOneAndUpdate(
+            { user: id },
+            {
+              $set: {
+                verification_status: 'rejected',
+                rejected_by: new Types.ObjectId(adminId),
+                rejected_at: new Date(),
+                rejection_reason: approveUserDto.rejectionReason,
+              },
+            },
+            { new: true, session },
+          ),
+        );
+
+        await Promise.all(updatePromises);
+      }
+
+      await session.commitTransaction();
+
+      // Fetch the complete user data with verification details
+      const [aadhaar, pan, gst] = await Promise.all([
+        this.aadhaarModel.findOne({ user: id }).lean(),
+        this.panModel.findOne({ user: id }).lean(),
+        this.gstModel.findOne({ user: id }).lean(),
+      ]);
+
+      return {
+        ...updatedUser.toObject(),
+        aadhaar,
+        pan,
+        gst,
+      };
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      session.endSession();
     }
-
-    if (user.status !== 'pending') {
-      throw new ConflictException('User is not in pending status');
-    }
-
-    const updateData: any = {
-      status: approveUserDto.status,
-      approvedBy: new Types.ObjectId(adminId),
-      approvedAt: new Date(),
-    };
-
-    if (
-      approveUserDto.status === 'rejected' &&
-      approveUserDto.rejectionReason
-    ) {
-      updateData.rejectionReason = approveUserDto.rejectionReason;
-    }
-
-    const updatedUser = await this.userModel.findByIdAndUpdate(
-      id,
-      { $set: updateData },
-      { new: true },
-    );
-
-    return updatedUser;
   }
 
   async findAll(filters: UserFilterDto): Promise<PaginatedResponse<User>> {
@@ -357,11 +526,47 @@ export class UsersService {
     }
   }
 
-  async getPendingUsers(): Promise<User[]> {
-    return this.userModel
-      .find({ status: 'pending' })
-      .sort({ createdAt: -1 })
-      .populate('name email');
+  // async getPendingUsers(): Promise<User[]> {
+  //   return this.userModel
+  //     .find({ status: 'pending' })
+  //     .sort({ createdAt: -1 })
+  //     .populate('name email');
+  // }
+
+  async getPendingUsers(): Promise<any[]> {
+    try {
+      // First, get all pending users
+      const pendingUsers = await this.userModel
+        .find({ status: 'pending' })
+        .sort({ createdAt: -1 })
+        .select(
+          'name email designation companyName dateOfBirth address createdAt updatedAt',
+        )
+        .lean();
+
+      // For each user, get their verification details
+      const usersWithVerification = await Promise.all(
+        pendingUsers.map(async (user) => {
+          const [aadhaar, pan, gst] = await Promise.all([
+            this.aadhaarModel.findOne({ user: user._id }).lean(),
+            this.panModel.findOne({ user: user._id }).lean(),
+            this.gstModel.findOne({ user: user._id }).lean(),
+          ]);
+
+          return {
+            ...user,
+            aadhaar: aadhaar,
+            pan: pan,
+            gst: gst,
+          };
+        }),
+      );
+
+      return usersWithVerification;
+    } catch (error) {
+      console.error('Error fetching pending users:', error);
+      throw error;
+    }
   }
 
   // Additional methods for dashboard

@@ -7,12 +7,18 @@ import { License, LicenseSchema } from '../licenses/license.schema';
 import { S3Service } from '../s3/s3.service';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { Aadhaar, AadhaarSchema } from 'src/schemas/aadhar.schema';
+import { Pan, PanSchema } from 'src/schemas/pan.schema';
+import { Gst, GstSchema } from 'src/schemas/gst.schema';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },
       { name: License.name, schema: LicenseSchema },
+      { name: Aadhaar.name, schema: AadhaarSchema },
+      { name: Pan.name, schema: PanSchema },
+      { name: Gst.name, schema: GstSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
