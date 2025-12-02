@@ -290,7 +290,10 @@ export class ProductsService {
         if (maxPrice !== undefined) priceFilter.$lte = maxPrice;
 
         // Get all products first (or use existing query results)
-        const allProducts = await this.productModel.find(query).select('_id').exec();
+        const allProducts = await this.productModel
+          .find(query)
+          .select('_id')
+          .exec();
         const allProductIds = allProducts.map((p) => p._id);
 
         // Find the last trade for each product within price range
@@ -319,9 +322,15 @@ export class ProductsService {
           if (query._id && query._id.$in) {
             // If there's already an _id filter (from location), intersect them
             const existingIds = query._id.$in.map((id: any) => id.toString());
-            const newIds = productIdsWithPriceMatch.map((id: any) => id.toString());
-            const intersection = existingIds.filter((id: string) => newIds.includes(id));
-            query._id = { $in: intersection.map((id) => new Types.ObjectId(id)) };
+            const newIds = productIdsWithPriceMatch.map((id: any) =>
+              id.toString(),
+            );
+            const intersection = existingIds.filter((id: string) =>
+              newIds.includes(id),
+            );
+            query._id = {
+              $in: intersection.map((id) => new Types.ObjectId(id)),
+            };
           } else {
             query._id = { $in: productIdsWithPriceMatch };
           }
@@ -646,6 +655,48 @@ export class ProductsService {
       return {
         success: false,
         message: 'Failed to fetch categories',
+        data: [],
+      };
+    }
+  }
+
+  async getCommodities(): Promise<any> {
+    try {
+      // Get product names only
+      const products = await this.productModel
+        .find({})
+        .select('name _id')
+        .sort({ name: 1 })
+        .exec();
+
+      console.log('Found commodities:', products);
+
+      const uniqueCommodities: any = [{ _id: '', name: 'All' }];
+
+      const seenNames = new Set();
+
+      products.forEach((product) => {
+        const productName = product.name?.trim();
+
+        if (productName && !seenNames.has(productName.toLowerCase())) {
+          seenNames.add(productName.toLowerCase());
+          uniqueCommodities.push({
+            _id: product._id,
+            name: productName,
+          });
+        }
+      });
+
+      return {
+        success: true,
+        data: uniqueCommodities,
+        count: uniqueCommodities.length,
+      };
+    } catch (error) {
+      console.error('Error fetching commodities:', error);
+      return {
+        success: false,
+        message: 'Failed to fetch commodities',
         data: [],
       };
     }

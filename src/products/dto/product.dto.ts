@@ -72,6 +72,10 @@ export class ProductFilterDto extends PaginationDto {
 
   @IsString()
   @IsOptional()
+  commodity?: string;
+
+  @IsString()
+  @IsOptional()
   packagingUnit?: string;
 
   @IsString()

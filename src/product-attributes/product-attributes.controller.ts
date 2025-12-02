@@ -23,7 +23,7 @@ import {
 import { AttributeType } from './schemas/attribute.schema';
 
 @Controller('product-attributes')
-@UseGuards(JwtAuthGuard, RolesGuard)
+// @UseGuards(JwtAuthGuard, RolesGuard)
 export class ProductAttributesController {
   constructor(private readonly attributesService: ProductAttributesService) {}
 

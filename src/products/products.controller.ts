@@ -63,6 +63,11 @@ export class ProductsController {
     return this.productsService.getCategories();
   }
 
+  @Get('products-commodities')
+  getCommodities() {
+    return this.productsService.getCommodities();
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.productsService.findOne(id);

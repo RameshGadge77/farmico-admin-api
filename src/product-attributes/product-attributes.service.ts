@@ -119,4 +119,5 @@ export class ProductAttributesService {
       isActive: true,
     });
   }
+  
 }
