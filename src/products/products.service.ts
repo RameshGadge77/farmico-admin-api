@@ -660,6 +660,48 @@ export class ProductsService {
     }
   }
 
+  async getCommodities(): Promise<any> {
+    try {
+      // Get product names only
+      const products = await this.productModel
+        .find({})
+        .select('name _id')
+        .sort({ name: 1 })
+        .exec();
+
+      console.log('Found commodities:', products);
+
+      const uniqueCommodities: any = [{ _id: '', name: 'All' }];
+
+      const seenNames = new Set();
+
+      products.forEach((product) => {
+        const productName = product.name?.trim();
+
+        if (productName && !seenNames.has(productName.toLowerCase())) {
+          seenNames.add(productName.toLowerCase());
+          uniqueCommodities.push({
+            _id: product._id,
+            name: productName,
+          });
+        }
+      });
+
+      return {
+        success: true,
+        data: uniqueCommodities,
+        count: uniqueCommodities.length,
+      };
+    } catch (error) {
+      console.error('Error fetching commodities:', error);
+      return {
+        success: false,
+        message: 'Failed to fetch commodities',
+        data: [],
+      };
+    }
+  }
+
   // async findAllV2(filters: ProductFilterDto): Promise<Product[]> {
   //   const { search, category, packagingUnit, qualityType } = filters;
 
