@@ -1009,7 +1009,9 @@ export class UsersService {
   }
 
   async getUserRedirectionDetails(userId: string) {
+    console.log({ userId });
     const user = await this.userModel.findById(userId);
+    console.log({ user });
     if (user) {
       if (!user.profileCompleted) {
         return {
