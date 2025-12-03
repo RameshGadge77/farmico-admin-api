@@ -454,4 +454,10 @@ export class UsersController {
   async getRedirectionDetails(@Request() req: any) {
     return this.usersService.getUserRedirectionDetails(req.user._id);
   }
+
+  @Get('me/info')
+  @UseGuards(JwtUserAuthGuard)
+  async getUserInfo(@Request() req: any) {
+    return this.usersService.getUserInfo(req.user._id);
+  }
 }

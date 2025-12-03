@@ -27,6 +27,7 @@ async function bootstrap() {
     origin: [
       'http://localhost:3000',
       'http://localhost:3001',
+      'http://localhost:3002',
       'https://farmico-admin-ui.vercel.app',
       'https://farmico.blokminers.io',
       'http://localhost:8081',

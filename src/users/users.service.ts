@@ -1032,4 +1032,44 @@ export class UsersService {
       }
     }
   }
+
+  async getUserInfo(userId: string) {
+    const user = await this.userModel
+      .findById(userId)
+      .populate('activeLicense')
+      .populate('activeFund')
+      .select('-password');
+
+    if (!user) {
+      throw new Error('User not found');
+    }
+
+    return {
+      success: true,
+      data: {
+        _id: user._id,
+        name: user.name,
+        fullName: user.fullName,
+        email: user.email,
+        phone: user.phone,
+        dateOfBirth: user.dateOfBirth,
+        designation: user.designation,
+        companyName: user.companyName,
+        panNumber: user.panNumber,
+        gstNumber: user.gstNumber,
+        role: user.role,
+        status: user.status,
+        profileCompleted: user.profileCompleted,
+        address: user.address,
+        documents: user.documents,
+        activeLicense: user.activeLicense,
+        activeFund: user.activeFund,
+        approvedBy: user.approvedBy,
+        approvedAt: user.approvedAt,
+        rejectionReason: user.rejectionReason,
+        createdAt: user['createdAt'],
+        updatedAt: user['updatedAt'],
+      },
+    };
+  }
 }
