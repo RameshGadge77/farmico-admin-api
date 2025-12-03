@@ -146,6 +146,139 @@ export class OrderbookController {
     return this.tradeModel.find().populate('buyOrderId sellOrderId').exec();
   }
 
+  @Get('trades/product/:productId')
+  async getTradesByProductId(
+    @Param('productId') productId: string,
+    @Query('limit') limit?: number,
+    @Query('time') time?: string,
+  ) {
+    try {
+      // Validate and sanitize limit parameter
+      const limitNum = limit ? Math.min(Math.max(1, limit), 1000) : undefined;
+
+      // Build filter query for trades using productId directly
+      const filter: any = { productId: new Types.ObjectId(productId) };
+
+      // Add time filter if provided
+      if (time) {
+        const validTimeRanges = ['1w', '1m', '3m', '1y', 'all'];
+        if (!validTimeRanges.includes(time)) {
+          throw new BadRequestException(
+            `Invalid time range. Must be one of: ${validTimeRanges.join(', ')}`,
+          );
+        }
+
+        if (time !== 'all') {
+          const now = new Date();
+          let startDate: Date;
+
+          switch (time) {
+            case '1w':
+              startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+              break;
+            case '1m':
+              startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+              break;
+            case '3m':
+              startDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+              break;
+            case '1y':
+              startDate = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+              break;
+          }
+
+          filter.createdAt = { $gte: startDate };
+        }
+      }
+
+      // Get all trades for this product
+      let query = this.tradeModel
+        .find(filter)
+        .populate('buyOrderId', 'userId symbol')
+        .populate('sellOrderId', 'userId symbol')
+        .populate('productId', 'name sku')
+        .sort({ createdAt: -1 });
+
+      // Apply limit if provided
+      if (limitNum) {
+        query = query.limit(limitNum);
+      }
+
+      const trades = await query.exec();
+
+      // Calculate summary statistics
+      const summary = trades.reduce(
+        (acc, trade) => {
+          // Validate trade data before calculations
+          const price = Number(trade.price);
+          const quantity = Number(trade.quantity);
+
+          // Skip trades with invalid data
+          if (isNaN(price) || isNaN(quantity) || price <= 0 || quantity <= 0) {
+            console.warn(
+              `Skipping invalid trade: price=${trade.price}, quantity=${trade.quantity}`,
+            );
+            return acc;
+          }
+
+          acc.totalVolume += quantity;
+          acc.totalValue += price * quantity;
+          acc.high = Math.max(acc.high, price);
+          acc.low = acc.low === 0 ? price : Math.min(acc.low, price);
+          return acc;
+        },
+        { totalVolume: 0, totalValue: 0, high: 0, low: 0 },
+      );
+
+      const averagePrice =
+        summary.totalVolume > 0 ? summary.totalValue / summary.totalVolume : 0;
+
+      return {
+        trades: trades
+          .filter((trade) => {
+            // Filter out trades with invalid data or missing order references
+            const price = Number(trade.price);
+            const quantity = Number(trade.quantity);
+            const hasValidOrders = trade.buyOrderId && trade.sellOrderId;
+            return (
+              !isNaN(price) &&
+              !isNaN(quantity) &&
+              price > 0 &&
+              quantity > 0 &&
+              hasValidOrders
+            );
+          })
+          .map((trade) => ({
+            _id: trade._id,
+            productId: trade.productId,
+            symbol: (trade.buyOrderId as any)?.symbol || trade.symbol,
+            buyOrderId: trade.buyOrderId?._id || trade.buyOrderId,
+            sellOrderId: trade.sellOrderId?._id || trade.sellOrderId,
+            buyUserId: (trade.buyOrderId as any)?.userId,
+            sellUserId: (trade.sellOrderId as any)?.userId,
+            price: Number(trade.price),
+            quantity: Number(trade.quantity),
+            value: Number(trade.price) * Number(trade.quantity),
+            createdAt: (trade as any).createdAt,
+          })),
+        totalTrades: trades.length,
+        summary: {
+          totalVolume: summary.totalVolume,
+          totalValue: Number(summary.totalValue.toFixed(2)),
+          averagePrice: Number(averagePrice.toFixed(2)),
+          priceRange: {
+            high: summary.high,
+            low: summary.low,
+          },
+        },
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get trades for product ${productId}: ${error.message}`,
+      );
+    }
+  }
+
   @Get('trades/:symbol')
   async getTradesBySymbol(
     @Param('symbol') symbol: string,

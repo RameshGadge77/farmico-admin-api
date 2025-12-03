@@ -290,7 +290,10 @@ export class ProductsService {
         if (maxPrice !== undefined) priceFilter.$lte = maxPrice;
 
         // Get all products first (or use existing query results)
-        const allProducts = await this.productModel.find(query).select('_id').exec();
+        const allProducts = await this.productModel
+          .find(query)
+          .select('_id')
+          .exec();
         const allProductIds = allProducts.map((p) => p._id);
 
         // Find the last trade for each product within price range
@@ -319,9 +322,15 @@ export class ProductsService {
           if (query._id && query._id.$in) {
             // If there's already an _id filter (from location), intersect them
             const existingIds = query._id.$in.map((id: any) => id.toString());
-            const newIds = productIdsWithPriceMatch.map((id: any) => id.toString());
-            const intersection = existingIds.filter((id: string) => newIds.includes(id));
-            query._id = { $in: intersection.map((id) => new Types.ObjectId(id)) };
+            const newIds = productIdsWithPriceMatch.map((id: any) =>
+              id.toString(),
+            );
+            const intersection = existingIds.filter((id: string) =>
+              newIds.includes(id),
+            );
+            query._id = {
+              $in: intersection.map((id) => new Types.ObjectId(id)),
+            };
           } else {
             query._id = { $in: productIdsWithPriceMatch };
           }
@@ -746,7 +755,7 @@ export class ProductsService {
   //   }
   // }
 
-  async findOne(id: string): Promise<Product> {
+  async findOne(id: string): Promise<any> {
     if (!Types.ObjectId.isValid(id)) {
       throw new BadRequestException(`Invalid product ID format: ${id}`);
     }
@@ -760,7 +769,59 @@ export class ProductsService {
     if (!product) {
       throw new NotFoundException('Product not found');
     }
-    return product;
+
+    // Get today's high and low from trades
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+
+    const endOfDay = new Date();
+    endOfDay.setHours(23, 59, 59, 999);
+
+    const todayTrades = await this.tradeModel
+      .find({
+        productId: new Types.ObjectId(id),
+        createdAt: { $gte: startOfDay, $lte: endOfDay },
+      })
+      .select('price')
+      .exec();
+
+    let todayHigh = null;
+    let todayLow = null;
+
+    if (todayTrades.length > 0) {
+      const prices = todayTrades.map((trade) => trade.price);
+      todayHigh = Math.max(...prices);
+      todayLow = Math.min(...prices);
+    }
+
+    // Get the last trade for this product
+    const lastTrade = await this.tradeModel
+      .findOne({
+        productId: new Types.ObjectId(id),
+      })
+      .select('price quantity createdAt')
+      .sort({ createdAt: -1 })
+      .exec();
+
+    let lastTradePrice = null;
+    let lastTradeQuantity = null;
+    let lastTradeDateTime = null;
+
+    if (lastTrade) {
+      lastTradePrice = lastTrade.price;
+      lastTradeQuantity = lastTrade.quantity;
+      lastTradeDateTime = (lastTrade as any).createdAt;
+    }
+
+    return {
+      ...product.toObject(),
+      todayHigh,
+      todayLow,
+      todayTradesCount: todayTrades.length,
+      lastTradePrice,
+      lastTradeQuantity,
+      lastTradeDateTime,
+    };
   }
 
   async update(
