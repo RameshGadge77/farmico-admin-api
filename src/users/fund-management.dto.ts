@@ -37,6 +37,31 @@ export class SetFundsDto {
   description?: string;
 }
 
+export class DecreaseFundsDto {
+  @IsString()
+  userId: string;
+
+  @IsNumber()
+  @Type(() => Number)
+  @Min(0.01, { message: 'Amount must be greater than 0' })
+  amount: number;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+}
+
+export class DecreaseMyFundsDto {
+  @IsNumber()
+  @Type(() => Number)
+  @Min(0.01, { message: 'Amount must be greater than 0' })
+  amount: number;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+}
+
 export class FundTransactionDto {
   @IsString()
   userId: string;

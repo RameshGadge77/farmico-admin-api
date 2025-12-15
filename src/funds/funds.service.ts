@@ -97,8 +97,8 @@ export class FundsService {
       fund = new this.fundModel({
         ownerId: new Types.ObjectId(ownerId),
         ownerModel,
-        ownerEmail: owner.email,
-        ownerName: owner.name,
+        ownerEmail: owner.email || owner.phone || 'unknown@example.com',
+        ownerName: owner.name || owner.fullName || owner.email || owner.phone || 'Unknown',
         approvedFunds: 0,
         availableFunds: 0,
         reservedFunds: 0,
@@ -588,5 +588,62 @@ export class FundsService {
         averageRequestAmount: 0,
       }
     );
+  }
+
+  // Decrease funds by a given amount
+  async decreaseFunds(
+    ownerId: string,
+    amount: number,
+    adminId?: string,
+    description: string = 'Fund decrease',
+    ownerModel?: 'User' | 'Admin',
+  ): Promise<FundDocument> {
+    if (amount <= 0) {
+      throw new BadRequestException('Amount must be positive');
+    }
+
+    this.validateObjectId(ownerId, 'owner ID');
+    if (adminId) {
+      this.validateObjectId(adminId, 'admin ID');
+    }
+
+    const resolvedOwnerModel =
+      ownerModel || (await this.determineOwnerModel(ownerId));
+    const fund = await this.getOrCreateFundRecord(ownerId, resolvedOwnerModel);
+
+    // Check if there are sufficient funds to decrease
+    if (fund.approvedFunds < amount) {
+      throw new BadRequestException(
+        `Insufficient funds. Current approved funds: $${fund.approvedFunds}, Requested decrease: $${amount}`,
+      );
+    }
+
+    if (fund.availableFunds < amount) {
+      throw new BadRequestException(
+        `Insufficient available funds. Current available funds: $${fund.availableFunds}, Requested decrease: $${amount}`,
+      );
+    }
+
+    // Update fund amounts
+    fund.approvedFunds -= amount;
+    fund.availableFunds -= amount;
+    fund.lastFundUpdate = new Date();
+    if (adminId) {
+      fund.lastUpdatedBy = new Types.ObjectId(adminId);
+      fund.lastUpdatedByModel = 'Admin';
+    } else {
+      fund.lastUpdatedBy = new Types.ObjectId(ownerId);
+      fund.lastUpdatedByModel = resolvedOwnerModel;
+    }
+    fund.lastUpdateReason = description;
+
+    await fund.save();
+
+    console.log(`💸 Decreased $${amount} for ${resolvedOwnerModel.toLowerCase()}: ${fund.ownerName}`);
+    console.log(`   Previous approved: $${fund.approvedFunds + amount}`);
+    console.log(`   New approved balance: $${fund.approvedFunds}`);
+    console.log(`   New available balance: $${fund.availableFunds}`);
+
+    return fund;
   }
 }

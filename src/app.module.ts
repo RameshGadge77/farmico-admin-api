@@ -20,6 +20,7 @@ import { JwtUserStrategy } from './auth/jwt-user.strategy';
 import { PassportModule } from '@nestjs/passport';
 import { WatchlistModule } from './watchlist/watchlist.module';
 import { VerificationModule } from './verification/verification.module';
+import { ReceiptsModule } from './receipts/receipts.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { VerificationModule } from './verification/verification.module';
     PassportModule,
     WatchlistModule,
     VerificationModule,
+    ReceiptsModule,
   ],
   controllers: [AppController],
   providers: [

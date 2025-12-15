@@ -18,6 +18,8 @@ import { RolesGuard } from '../common/roles.guard';
 import {
   ApproveFundsDto,
   SetFundsDto,
+  DecreaseFundsDto,
+  DecreaseMyFundsDto,
   RequestFundsDto,
   ProcessFundRequestDto,
 } from '../users/fund-management.dto';
@@ -95,6 +97,36 @@ export class FundsController {
     };
   }
 
+  @Post('decrease')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async decreaseFunds(
+    @Body() decreaseFundsDto: DecreaseFundsDto,
+    @Req() req: any,
+  ) {
+    const adminId = req.user.sub;
+
+    const result = await this.fundsService.decreaseFunds(
+      decreaseFundsDto.userId,
+      decreaseFundsDto.amount,
+      adminId,
+      decreaseFundsDto.description,
+    );
+
+    return {
+      message: `Decreased $${decreaseFundsDto.amount} from user funds`,
+      fund: {
+        ownerId: result.ownerId,
+        ownerName: result.ownerName,
+        ownerEmail: result.ownerEmail,
+        approvedFunds: result.approvedFunds,
+        availableFunds: result.availableFunds,
+        reservedFunds: result.reservedFunds,
+        totalSpent: result.totalSpent,
+      },
+    };
+  }
+
   @Get('user')
   @UseGuards(JwtAuthGuard)
   async getUserFunds(@Req() req: any) {
@@ -115,6 +147,32 @@ export class FundsController {
     return {
       message: 'Your fund details retrieved successfully',
       funds: fundDetails,
+    };
+  }
+
+  @Post('my/decrease')
+  @UseGuards(JwtAuthGuard)
+  async decreaseMyFunds(
+    @Body() decreaseMyFundsDto: DecreaseMyFundsDto,
+    @Req() req: any,
+  ) {
+    const userId = req.user.sub;
+
+    const result = await this.fundsService.decreaseFunds(
+      userId,
+      decreaseMyFundsDto.amount,
+      undefined,
+      decreaseMyFundsDto.description || 'Fund decrease by user',
+    );
+
+    return {
+      message: `Decreased $${decreaseMyFundsDto.amount} from your funds`,
+      funds: {
+        approvedFunds: result.approvedFunds,
+        availableFunds: result.availableFunds,
+        reservedFunds: result.reservedFunds,
+        totalSpent: result.totalSpent,
+      },
     };
   }
 
