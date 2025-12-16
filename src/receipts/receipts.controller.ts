@@ -26,12 +26,10 @@ export class ReceiptsController {
   constructor(private readonly receiptsService: ReceiptsService) {}
 
   @Post()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async create(@Body() createReceiptDto: CreateReceiptDto, @Req() req: any) {
     const receipt = await this.receiptsService.create(
       createReceiptDto,
-      req.user.sub,
+      req.user?.sub,
     );
     return {
       message: 'Receipt created successfully',

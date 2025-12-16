@@ -12,35 +12,26 @@ import { Type } from 'class-transformer';
 
 export class ReceiptItemDto {
   @IsMongoId()
-  productListingId: string;
+  productId: string;
 
   @IsNumber()
   @Min(0.01)
   @Type(() => Number)
   quantity: number;
 
-  @IsNumber()
-  @Min(0.01)
-  @Type(() => Number)
-  pricePerUnit: number;
-
-  @IsOptional()
-  @IsString()
-  description?: string;
+  @IsMongoId()
+  storageUnitId: string;
 }
 
 export class CreateReceiptDto {
-  @IsMongoId()
-  userId: string;
+  @IsOptional()
+  @IsString()
+  phoneNumber?: string;
 
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ReceiptItemDto)
   items: ReceiptItemDto[];
-
-  @IsOptional()
-  @IsString()
-  notes?: string;
 
   @IsOptional()
   @IsEnum(['draft', 'confirmed'])
@@ -49,14 +40,14 @@ export class CreateReceiptDto {
 
 export class UpdateReceiptDto {
   @IsOptional()
+  @IsString()
+  phoneNumber?: string;
+
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ReceiptItemDto)
   items?: ReceiptItemDto[];
-
-  @IsOptional()
-  @IsString()
-  notes?: string;
 
   @IsOptional()
   @IsEnum(['draft', 'confirmed', 'cancelled'])
@@ -65,24 +56,22 @@ export class UpdateReceiptDto {
 
 export class AddReceiptItemDto {
   @IsMongoId()
-  productListingId: string;
+  productId: string;
 
   @IsNumber()
   @Min(0.01)
   @Type(() => Number)
   quantity: number;
 
-  @IsNumber()
-  @Min(0.01)
-  @Type(() => Number)
-  pricePerUnit: number;
-
-  @IsOptional()
-  @IsString()
-  description?: string;
+  @IsMongoId()
+  storageUnitId: string;
 }
 
 export class UpdateReceiptItemDto {
+  @IsOptional()
+  @IsMongoId()
+  productId?: string;
+
   @IsOptional()
   @IsNumber()
   @Min(0.01)
@@ -90,12 +79,6 @@ export class UpdateReceiptItemDto {
   quantity?: number;
 
   @IsOptional()
-  @IsNumber()
-  @Min(0.01)
-  @Type(() => Number)
-  pricePerUnit?: number;
-
-  @IsOptional()
-  @IsString()
-  description?: string;
+  @IsMongoId()
+  storageUnitId?: string;
 }

@@ -16,6 +16,7 @@ import {
 } from './schemas/seller-inventory.schema';
 import { Admin, AdminSchema } from '../auth/admin.schema';
 import { User, UserSchema } from '../users/user.schema';
+import { Receipt, ReceiptSchema } from '../receipts/schemas/receipt.schema';
 import { S3Module } from '../s3/s3.module';
 import { LicensesModule } from '../licenses/licenses.module';
 import {
@@ -37,6 +38,7 @@ import { Trade, TradeSchema } from '../orderbook/trade.schema';
       { name: SellerInventory.name, schema: SellerInventorySchema },
       { name: Admin.name, schema: AdminSchema },
       { name: User.name, schema: UserSchema },
+      { name: Receipt.name, schema: ReceiptSchema },
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
       { name: StorageUnit.name, schema: StorageUnitSchema },
       { name: Trade.name, schema: TradeSchema },

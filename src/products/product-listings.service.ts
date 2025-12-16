@@ -12,11 +12,13 @@ import { ProductListing } from './schemas/product-listing.schema';
 import { Product } from './schemas/product.schema';
 import { Admin } from '../auth/admin.schema';
 import { User } from '../users/user.schema';
+import { Receipt } from '../receipts/schemas/receipt.schema';
 import { SellerInventoryService } from './seller-inventory.service';
 import {
   CreateProductListingDto,
   UpdateProductListingDto,
   ProductListingFilterDto,
+  CreateListingFromReceiptDto,
 } from './dto/product-listing.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
@@ -29,6 +31,7 @@ export class ProductListingsService {
     @InjectModel(Product.name) private productModel: Model<Product>,
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
     @InjectModel(User.name) private userModel: Model<User>,
+    @InjectModel(Receipt.name) private receiptModel: Model<Receipt>,
     private s3Service: S3Service,
     @Inject(forwardRef(() => SellerInventoryService))
     private sellerInventoryService: SellerInventoryService,
@@ -250,6 +253,87 @@ export class ProductListingsService {
     await this.populateCreatedBy(listingObj);
 
     return listingObj;
+  }
+
+  async createFromReceipt(
+    dto: CreateListingFromReceiptDto,
+    createdById?: string,
+  ): Promise<ProductListing[]> {
+    // Find the receipt
+    const receipt = await this.receiptModel
+      .findOne({ receiptNumber: dto.receiptNumber })
+      .exec();
+
+    if (!receipt) {
+      throw new NotFoundException(
+        `Receipt with number ${dto.receiptNumber} not found`,
+      );
+    }
+
+    if (receipt.status !== 'confirmed') {
+      throw new BadRequestException(
+        'Only confirmed receipts can be used to create listings',
+      );
+    }
+
+    const sellerId = dto.sellerId || createdById;
+
+    if (!sellerId) {
+      throw new BadRequestException(
+        'sellerId is required when not authenticated',
+      );
+    }
+
+    // Check if user is an admin - admins don't need license validation
+    const userIsAdmin = await this.isAdmin(sellerId);
+
+    if (!userIsAdmin) {
+      // Check if user has an active license
+      const hasValidLicense = await this.hasActiveLicense(sellerId);
+
+      if (!hasValidLicense) {
+        throw new ForbiddenException(
+          'Valid active license required to create product listings',
+        );
+      }
+    }
+
+    const createdListings: ProductListing[] = [];
+
+    // Create a listing for each item in the receipt
+    for (const item of receipt.items) {
+      const product = await this.productModel.findById(item.productId);
+      if (!product) {
+        throw new NotFoundException(
+          `Product ${item.productId} not found in receipt`,
+        );
+      }
+
+      // Validate available units against product's lowest tradeable unit
+      await this.validateAvailableUnits(item.productId, item.quantity);
+
+      const listing = new this.listingModel({
+        productId: item.productId,
+        storageUnit: item.storageUnitId,
+        availableUnits: item.quantity,
+        seller: sellerId,
+        createdBy: createdById || sellerId,
+        status: 'active',
+        stockApproved: false, // Needs admin approval
+      });
+
+      const savedListing = await listing.save();
+      createdListings.push(savedListing);
+    }
+
+    // Populate all listings
+    const populatedListings = await this.listingModel
+      .find({ _id: { $in: createdListings.map((l) => l._id) } })
+      .populate('productId', 'name category qualityType packagingType')
+      .populate('storageUnit', 'name location city')
+      .exec();
+
+    return populatedListings;
   }
 
   async findAll(

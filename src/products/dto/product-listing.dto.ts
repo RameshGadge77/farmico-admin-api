@@ -14,6 +14,16 @@ import {
 import { PaginationDto } from '../../common/pagination.dto';
 import { Transform } from 'class-transformer';
 
+export class CreateListingFromReceiptDto {
+  @IsString()
+  @IsNotEmpty()
+  receiptNumber: string;
+
+  @IsMongoId()
+  @IsOptional()
+  sellerId?: string;
+}
+
 export class CreateProductListingDto {
   @IsMongoId()
   @IsNotEmpty()

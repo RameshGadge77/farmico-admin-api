@@ -25,57 +25,41 @@ export class ReceiptsService {
   ) {}
 
   private generateReceiptNumber(): string {
-    const timestamp = Date.now();
-    const random = Math.floor(Math.random() * 1000)
-      .toString()
-      .padStart(3, '0');
+    const timestamp = Date.now().toString(36).toUpperCase();
+    const random = Math.random().toString(36).substring(2, 8).toUpperCase();
     return `RCP-${timestamp}-${random}`;
   }
 
   async create(
     createReceiptDto: CreateReceiptDto,
-    createdById: string,
+    createdById?: string,
   ): Promise<Receipt> {
     const items = [];
-    let totalAmount = 0;
     let totalQuantity = 0;
 
     for (const item of createReceiptDto.items) {
-      const productListing = await this.productListingModel
-        .findById(item.productListingId)
-        .populate('productId')
-        .populate('storageUnit');
-
-      if (!productListing) {
-        throw new NotFoundException(
-          `Product listing ${item.productListingId} not found`,
-        );
+      // Validate product exists
+      const product = await this.productModel.findById(item.productId);
+      if (!product) {
+        throw new NotFoundException(`Product ${item.productId} not found`);
       }
 
-      const totalPrice = item.quantity * item.pricePerUnit;
-      totalAmount += totalPrice;
       totalQuantity += item.quantity;
 
       items.push({
-        productListingId: new Types.ObjectId(item.productListingId),
-        productId: productListing.productId,
+        productId: new Types.ObjectId(item.productId),
         quantity: item.quantity,
-        pricePerUnit: item.pricePerUnit,
-        totalPrice,
-        storageUnitId: productListing.storageUnit,
-        description: item.description,
+        storageUnitId: new Types.ObjectId(item.storageUnitId),
       });
     }
 
     const receipt = new this.receiptModel({
       receiptNumber: this.generateReceiptNumber(),
-      userId: new Types.ObjectId(createReceiptDto.userId),
+      phoneNumber: createReceiptDto.phoneNumber,
       items,
-      totalAmount,
       totalQuantity,
       status: createReceiptDto.status || 'draft',
-      notes: createReceiptDto.notes,
-      createdBy: new Types.ObjectId(createdById),
+      createdBy: createdById ? new Types.ObjectId(createdById) : undefined,
     });
 
     return await receipt.save();
@@ -84,16 +68,11 @@ export class ReceiptsService {
   async findAll(): Promise<Receipt[]> {
     return await this.receiptModel
       .find()
-      .populate('userId', 'name email phone')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email')
       .populate({
         path: 'items.productId',
         select: 'name category unit',
-      })
-      .populate({
-        path: 'items.productListingId',
-        select: 'availableUnits status',
       })
       .populate({
         path: 'items.storageUnitId',
@@ -109,16 +88,11 @@ export class ReceiptsService {
 
     const receipt = await this.receiptModel
       .findById(id)
-      .populate('userId', 'name email phone companyName')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email')
       .populate({
         path: 'items.productId',
         select: 'name category unit grade variety description',
-      })
-      .populate({
-        path: 'items.productListingId',
-        select: 'availableUnits status stockApproved qualityCheck',
       })
       .populate({
         path: 'items.storageUnitId',
@@ -135,16 +109,11 @@ export class ReceiptsService {
   async findByReceiptNumber(receiptNumber: string): Promise<Receipt> {
     const receipt = await this.receiptModel
       .findOne({ receiptNumber })
-      .populate('userId', 'name email phone companyName')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email')
       .populate({
         path: 'items.productId',
         select: 'name category unit grade variety description',
-      })
-      .populate({
-        path: 'items.productListingId',
-        select: 'availableUnits status stockApproved qualityCheck',
       })
       .populate({
         path: 'items.storageUnitId',
@@ -180,43 +149,30 @@ export class ReceiptsService {
 
     if (updateReceiptDto.items) {
       const items = [];
-      let totalAmount = 0;
       let totalQuantity = 0;
 
       for (const item of updateReceiptDto.items) {
-        const productListing = await this.productListingModel
-          .findById(item.productListingId)
-          .populate('productId')
-          .populate('storageUnit');
-
-        if (!productListing) {
-          throw new NotFoundException(
-            `Product listing ${item.productListingId} not found`,
-          );
+        // Validate product exists
+        const product = await this.productModel.findById(item.productId);
+        if (!product) {
+          throw new NotFoundException(`Product ${item.productId} not found`);
         }
 
-        const totalPrice = item.quantity * item.pricePerUnit;
-        totalAmount += totalPrice;
         totalQuantity += item.quantity;
 
         items.push({
-          productListingId: new Types.ObjectId(item.productListingId),
-          productId: productListing.productId,
+          productId: new Types.ObjectId(item.productId),
           quantity: item.quantity,
-          pricePerUnit: item.pricePerUnit,
-          totalPrice,
-          storageUnitId: productListing.storageUnit,
-          description: item.description,
+          storageUnitId: new Types.ObjectId(item.storageUnitId),
         });
       }
 
       receipt.items = items;
-      receipt.totalAmount = totalAmount;
       receipt.totalQuantity = totalQuantity;
     }
 
-    if (updateReceiptDto.notes !== undefined) {
-      receipt.notes = updateReceiptDto.notes;
+    if (updateReceiptDto.phoneNumber !== undefined) {
+      receipt.phoneNumber = updateReceiptDto.phoneNumber;
     }
 
     if (updateReceiptDto.status) {
@@ -247,30 +203,18 @@ export class ReceiptsService {
       throw new BadRequestException('Cannot add items to a cancelled receipt');
     }
 
-    const productListing = await this.productListingModel
-      .findById(addItemDto.productListingId)
-      .populate('productId')
-      .populate('storageUnit');
-
-    if (!productListing) {
-      throw new NotFoundException(
-        `Product listing ${addItemDto.productListingId} not found`,
-      );
+    // Validate product exists
+    const product = await this.productModel.findById(addItemDto.productId);
+    if (!product) {
+      throw new NotFoundException(`Product ${addItemDto.productId} not found`);
     }
 
-    const totalPrice = addItemDto.quantity * addItemDto.pricePerUnit;
-
     receipt.items.push({
-      productListingId: new Types.ObjectId(addItemDto.productListingId),
-      productId: productListing.productId,
+      productId: new Types.ObjectId(addItemDto.productId),
       quantity: addItemDto.quantity,
-      pricePerUnit: addItemDto.pricePerUnit,
-      totalPrice,
-      storageUnitId: productListing.storageUnit,
-      description: addItemDto.description,
+      storageUnitId: new Types.ObjectId(addItemDto.storageUnitId),
     });
 
-    receipt.totalAmount += totalPrice;
     receipt.totalQuantity += addItemDto.quantity;
     receipt.updatedBy = new Types.ObjectId(updatedById);
 
@@ -304,24 +248,29 @@ export class ReceiptsService {
     }
 
     const item = receipt.items[itemIndex];
-    const oldTotalPrice = item.totalPrice;
+    const oldQuantity = item.quantity;
+
+    if (updateItemDto.productId !== undefined) {
+      // Validate product exists
+      const product = await this.productModel.findById(updateItemDto.productId);
+      if (!product) {
+        throw new NotFoundException(
+          `Product ${updateItemDto.productId} not found`,
+        );
+      }
+      item.productId = new Types.ObjectId(updateItemDto.productId);
+    }
 
     if (updateItemDto.quantity !== undefined) {
       item.quantity = updateItemDto.quantity;
       receipt.totalQuantity =
-        receipt.totalQuantity - item.quantity + updateItemDto.quantity;
+        receipt.totalQuantity - oldQuantity + item.quantity;
     }
 
-    if (updateItemDto.pricePerUnit !== undefined) {
-      item.pricePerUnit = updateItemDto.pricePerUnit;
+    if (updateItemDto.storageUnitId !== undefined) {
+      item.storageUnitId = new Types.ObjectId(updateItemDto.storageUnitId);
     }
 
-    if (updateItemDto.description !== undefined) {
-      item.description = updateItemDto.description;
-    }
-
-    item.totalPrice = item.quantity * item.pricePerUnit;
-    receipt.totalAmount = receipt.totalAmount - oldTotalPrice + item.totalPrice;
     receipt.updatedBy = new Types.ObjectId(updatedById);
 
     await receipt.save();
@@ -353,7 +302,6 @@ export class ReceiptsService {
     }
 
     const item = receipt.items[itemIndex];
-    receipt.totalAmount -= item.totalPrice;
     receipt.totalQuantity -= item.quantity;
     receipt.items.splice(itemIndex, 1);
     receipt.updatedBy = new Types.ObjectId(updatedById);
@@ -385,10 +333,6 @@ export class ReceiptsService {
       .populate({
         path: 'items.productId',
         select: 'name category unit',
-      })
-      .populate({
-        path: 'items.productListingId',
-        select: 'availableUnits status',
       })
       .populate({
         path: 'items.storageUnitId',
