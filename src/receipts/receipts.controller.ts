@@ -61,15 +61,18 @@ export class ReceiptsController {
     };
   }
 
+  @Get('send-otp/:receiptNumber')
+  @UseGuards(JwtAuthGuard)
+  async getReceiptNumberAndSendOtp(
+    @Param('receiptNumber') receiptNumber: string,
+  ) {
+    return this.receiptsService.getReceiptNumberAndSendOtp(receiptNumber);
+  }
+
   @Get('number/:receiptNumber')
   @UseGuards(JwtAuthGuard)
   async findByReceiptNumber(@Param('receiptNumber') receiptNumber: string) {
-    const receipt =
-      await this.receiptsService.findByReceiptNumber(receiptNumber);
-    return {
-      message: 'Receipt retrieved successfully',
-      receipt,
-    };
+    return this.receiptsService.findByReceiptNumber(receiptNumber);
   }
 
   @Get(':id')

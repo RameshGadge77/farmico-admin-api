@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Inject,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
@@ -14,6 +15,7 @@ import {
   AddReceiptItemDto,
   UpdateReceiptItemDto,
 } from './dto/receipt.dto';
+import { UsersService } from 'src/users/users.service';
 
 @Injectable()
 export class ReceiptsService {
@@ -22,6 +24,7 @@ export class ReceiptsService {
     @InjectModel(ProductListing.name)
     private productListingModel: Model<ProductListing>,
     @InjectModel(Product.name) private productModel: Model<Product>,
+    @Inject(UsersService) private usersService: UsersService,
   ) {}
 
   private generateReceiptNumber(): string {
@@ -106,18 +109,52 @@ export class ReceiptsService {
     return receipt;
   }
 
-  async findByReceiptNumber(receiptNumber: string): Promise<Receipt> {
+  async getReceiptNumberAndSendOtp(receiptNumber: string) {
+    const receipt = await this.receiptModel.findOne({ receiptNumber });
+    if (!receipt) {
+      throw new NotFoundException(
+        `Receipt with number ${receiptNumber} not found`,
+      );
+    }
+    const otp = await this.usersService.sendOtpForReceipt(
+      receipt.phoneNumber,
+      'phone',
+    );
+    return {
+      sucess: true,
+      message: 'OTP sent successfully',
+      number: receipt.phoneNumber,
+      receiptNumber,
+      otp,
+    };
+  }
+
+  async findByReceiptNumber(receiptNumber: string) {
     const receipt = await this.receiptModel
       .findOne({ receiptNumber })
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email')
       .populate({
         path: 'items.productId',
-        select: 'name category unit grade variety description',
+        select: 'name category packagingUnit qualityType',
+        populate: [
+          {
+            path: 'category',
+            select: 'name value type defaultQuantity',
+          },
+          {
+            path: 'packagingUnit',
+            select: 'name value type defaultQuantity',
+          },
+          {
+            path: 'qualityType',
+            select: 'name value type defaultQuantity',
+          },
+        ],
       })
       .populate({
         path: 'items.storageUnitId',
-        select: 'name location city state country capacity',
+        select: 'address',
       });
 
     if (!receipt) {
@@ -126,7 +163,11 @@ export class ReceiptsService {
       );
     }
 
-    return receipt;
+    return {
+      success: true,
+      message: 'Receipt retrieved successfully',
+      data: receipt,
+    };
   }
 
   async update(

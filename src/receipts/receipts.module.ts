@@ -8,9 +8,11 @@ import {
   ProductListingSchema,
 } from '../products/schemas/product-listing.schema';
 import { Product, ProductSchema } from '../products/schemas/product.schema';
+import { UsersModule } from 'src/users/users.module';
 
 @Module({
   imports: [
+    UsersModule,
     MongooseModule.forFeature([
       { name: Receipt.name, schema: ReceiptSchema },
       { name: ProductListing.name, schema: ProductListingSchema },

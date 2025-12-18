@@ -788,6 +788,7 @@ export class UsersService {
     // For demo/testing: return OTP (remove in production)
     return { success: true, otp };
   }
+
   async sendOtpForgotPassword(target: string, type: 'email' | 'phone') {
     console.log('📨 sendOtpForgotPassword called with:', { target, type });
 
@@ -828,6 +829,18 @@ export class UsersService {
     return {
       success: user ? true : false,
     };
+  }
+
+  async sendOtpForReceipt(target: string, type = 'phone') {
+    const otp = this.generateOtp(6);
+    console.log("sending otp to ", target);
+    await this.twilioClient.messages.create({
+      body: `Your OTP is ${otp}. It expires in 5 minutes.`,
+      from: process.env.TWILIO_PHONE,
+      to: `+91${target}`,
+    });
+    console.log("otp sent to ", target);
+    return otp;
   }
 
   // verify OTP (for demo, compare with passed value)
