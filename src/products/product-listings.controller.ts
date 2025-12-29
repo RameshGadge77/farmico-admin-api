@@ -21,6 +21,7 @@ import {
   UpdateProductListingDto,
   ProductListingFilterDto,
   CreateListingFromReceiptDto,
+  CreateListingFromReceiptDto2,
 } from './dto/product-listing.dto';
 import { ListingStockApprovalDto } from './dto/listing-stock-approval.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -67,6 +68,24 @@ export class ProductListingsController {
     @Request() req,
   ) {
     const listings = await this.listingsService.createFromReceipt(
+      dto,
+      req.user?._id,
+    );
+    return {
+      message: 'Product listings created successfully from receipt',
+      count: listings.length,
+      listings,
+    };
+  }
+
+  @Post('from-receipt-2')
+  @UseGuards(JwtAuthGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async createFromReceipt2(
+    @Body() dto: CreateListingFromReceiptDto2,
+    @Request() req,
+  ) {
+    const listings = await this.listingsService.createFromReceipt2(
       dto,
       req.user?._id,
     );

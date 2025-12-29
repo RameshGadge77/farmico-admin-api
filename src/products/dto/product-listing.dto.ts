@@ -23,6 +23,11 @@ export class CreateListingFromReceiptDto {
   @IsOptional()
   sellerId?: string;
 }
+export class CreateListingFromReceiptDto2 {
+  @IsString()
+  @IsNotEmpty()
+  receiptNumber: string;
+}
 
 export class CreateProductListingDto {
   @IsMongoId()
