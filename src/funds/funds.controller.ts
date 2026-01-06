@@ -150,6 +150,50 @@ export class FundsController {
     };
   }
 
+  @Get('my/limit-details')
+  @UseGuards(JwtAuthGuard)
+  async getMyFundLimitDetails(@Req() req: any) {
+    const userId = req.user.sub;
+
+    const limitDetails = await this.fundsService.getFundLimitDetails(userId);
+
+    return {
+      message: 'Your fund limit details retrieved successfully',
+      limitDetails,
+    };
+  }
+
+  @Get('my/transactions')
+  @UseGuards(JwtAuthGuard)
+  async getMyRecentTransactions(
+    @Req() req: any,
+    @Query('limit') limit: string = '50',
+  ) {
+    const userId = req.user.sub;
+
+    const transactions = await this.fundsService.getRecentTransactions(
+      userId,
+      undefined,
+      parseInt(limit, 10),
+    );
+
+    return {
+      message: 'Recent transactions retrieved successfully',
+      transactions,
+    };
+  }
+
+  @Get('my/orders')
+  @UseGuards(JwtAuthGuard)
+  async getMyOrders(@Req() req: any) {
+    const userId = req.user.sub;
+    const orders = await this.fundsService.getMyOrders(userId);
+    return {
+      message: 'Your orders retrieved successfully',
+      orders,
+    };
+  }
+
   @Post('my/decrease')
   @UseGuards(JwtAuthGuard)
   async decreaseMyFunds(
@@ -361,6 +405,44 @@ export class FundsController {
     return {
       message: 'Fund details retrieved successfully',
       funds: fundDetails,
+    };
+  }
+
+  @Get('limit-details/:ownerId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getFundLimitDetails(
+    @Param('ownerId') ownerId: string,
+    @Query('ownerModel') ownerModel: 'User' | 'Admin' = 'User',
+  ) {
+    const limitDetails = await this.fundsService.getFundLimitDetails(
+      ownerId,
+      ownerModel,
+    );
+
+    return {
+      message: 'Fund limit details retrieved successfully',
+      limitDetails,
+    };
+  }
+
+  @Get('transactions/:ownerId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getRecentTransactions(
+    @Param('ownerId') ownerId: string,
+    @Query('ownerModel') ownerModel: 'User' | 'Admin' = 'User',
+    @Query('limit') limit: string = '50',
+  ) {
+    const transactions = await this.fundsService.getRecentTransactions(
+      ownerId,
+      ownerModel,
+      parseInt(limit, 10),
+    );
+
+    return {
+      message: 'Recent transactions retrieved successfully',
+      transactions,
     };
   }
 

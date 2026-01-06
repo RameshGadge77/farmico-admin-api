@@ -4,6 +4,13 @@ import { Fund, FundSchema } from './fund.schema';
 import { User, UserSchema } from '../users/user.schema';
 import { Admin, AdminSchema } from '../auth/admin.schema';
 import { FundRequest, FundRequestSchema } from '../users/fund-request.schema';
+import { Trade, TradeSchema } from '../orderbook/trade.schema';
+import { Order, OrderSchema } from '../orderbook/order.schema';
+import { Product, ProductSchema } from '../products/schemas/product.schema';
+import {
+  ProductAttribute,
+  ProductAttributeSchema,
+} from '../product-attributes/schemas/attribute.schema';
 import { FundsService } from './funds.service';
 import { FundsController } from './funds.controller';
 
@@ -14,6 +21,10 @@ import { FundsController } from './funds.controller';
       { name: User.name, schema: UserSchema },
       { name: Admin.name, schema: AdminSchema },
       { name: FundRequest.name, schema: FundRequestSchema },
+      { name: Trade.name, schema: TradeSchema },
+      { name: Order.name, schema: OrderSchema },
+      { name: Product.name, schema: ProductSchema },
+      { name: ProductAttribute.name, schema: ProductAttributeSchema },
     ]),
   ],
   controllers: [FundsController],

@@ -9,6 +9,9 @@ import { Fund, FundDocument } from './fund.schema';
 import { User } from '../users/user.schema';
 import { Admin } from '../auth/admin.schema';
 import { FundRequest, FundRequestDocument } from '../users/fund-request.schema';
+import { Trade } from '../orderbook/trade.schema';
+import { Order } from '../orderbook/order.schema';
+import { Product } from '../products/schemas/product.schema';
 import {
   RequestFundsDto,
   ProcessFundRequestDto,
@@ -33,6 +36,9 @@ export class FundsService {
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
     @InjectModel(FundRequest.name)
     private fundRequestModel: Model<FundRequestDocument>,
+    @InjectModel(Trade.name) private tradeModel: Model<Trade>,
+    @InjectModel(Order.name) private orderModel: Model<Order>,
+    @InjectModel(Product.name) private productModel: Model<Product>,
   ) {}
 
   // Helper method to validate ObjectId format
@@ -98,7 +104,12 @@ export class FundsService {
         ownerId: new Types.ObjectId(ownerId),
         ownerModel,
         ownerEmail: owner.email || owner.phone || 'unknown@example.com',
-        ownerName: owner.name || owner.fullName || owner.email || owner.phone || 'Unknown',
+        ownerName:
+          owner.name ||
+          owner.fullName ||
+          owner.email ||
+          owner.phone ||
+          'Unknown',
         approvedFunds: 0,
         availableFunds: 0,
         reservedFunds: 0,
@@ -215,6 +226,159 @@ export class FundsService {
       totalSpent: fund.totalSpent || 0,
       lastUpdate: fund.lastFundUpdate || fund.createdAt,
     };
+  }
+
+  async getFundLimitDetails(
+    ownerId: string,
+    ownerModel?: 'User' | 'Admin',
+  ): Promise<{
+    totalDeposit: number;
+    totalAvailableLimit: number;
+    limitUsed: number;
+    limitLeft: number;
+    lastUpdate: Date;
+  }> {
+    this.validateObjectId(ownerId, 'owner ID');
+
+    const resolvedOwnerModel =
+      ownerModel || (await this.determineOwnerModel(ownerId));
+    const fund = await this.getOrCreateFundRecord(ownerId, resolvedOwnerModel);
+
+    const totalDeposit = fund.approvedFunds || 0;
+    const totalAvailableLimit = fund.approvedFunds || 0;
+    const limitUsed = (fund.totalSpent || 0) + (fund.reservedFunds || 0);
+    const limitLeft = fund.availableFunds || 0;
+
+    return {
+      totalDeposit,
+      totalAvailableLimit,
+      limitUsed,
+      limitLeft,
+      lastUpdate: fund.lastFundUpdate || fund.createdAt,
+    };
+  }
+
+  async getRecentTransactions(
+    ownerId: string,
+    ownerModel?: 'User' | 'Admin',
+    limit: number = 50,
+  ): Promise<
+    Array<{
+      type: 'DEPOSIT' | 'TRADE';
+      transactionId: string;
+      amount: number;
+      date: Date;
+      productName?: string;
+      grade?: string;
+      sku?: string;
+    }>
+  > {
+    this.validateObjectId(ownerId, 'owner ID');
+
+    const ownerObjectId = new Types.ObjectId(ownerId);
+
+    // Get approved fund requests (DEPOSIT transactions)
+    const approvedFundRequests = await this.fundRequestModel
+      .find({
+        userId: ownerObjectId,
+        status: 'APPROVED',
+      })
+      .sort({ processedAt: -1, createdAt: -1 })
+      .limit(limit)
+      .lean();
+
+    // Get user's orders (buy and sell)
+    console.log({ ownerObjectId });
+    const userOrders = await this.orderModel
+      .find({
+        userId: ownerObjectId,
+        // userModel: 'User',
+      })
+      .select('_id')
+      .lean();
+    console.log({ userOrders });
+
+    const orderIds = userOrders.map((order) => order._id);
+
+    // Get trades where user is buyer or seller
+    const trades = await this.tradeModel
+      .find({
+        $or: [
+          { buyOrderId: { $in: orderIds } },
+          { sellOrderId: { $in: orderIds } },
+        ],
+      })
+      .populate({
+        path: 'productId',
+        select: 'name sku qualityType',
+        populate: {
+          path: 'qualityType',
+          select: 'name',
+        },
+      })
+      .populate('buyOrderId', 'userId userModel')
+      .populate('sellOrderId', 'userId userModel')
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .lean();
+
+    // Format deposit transactions
+    const depositTransactions = approvedFundRequests.map((request) => ({
+      type: 'DEPOSIT' as const,
+      transactionId: `${request._id.toString()}`,
+      amount: request.requestedAmount,
+      date: request.processedAt || request.createdAt,
+    }));
+
+    // Format trade transactions
+    const tradeTransactions = trades.map((trade: any) => {
+      const tradeAmount = trade.price * trade.quantity;
+      const product = trade.productId;
+
+      return {
+        type: 'TRADE' as const,
+        transactionId: trade._id.toString(),
+        amount: tradeAmount,
+        date: trade.createdAt,
+        productName: product?.name,
+        grade: product?.qualityType?.name,
+        sku: product?.sku,
+      };
+    });
+
+    // Combine and sort by date (most recent first)
+    const allTransactions = [...depositTransactions, ...tradeTransactions].sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+    );
+
+    // Return limited results
+    return allTransactions.slice(0, limit);
+  }
+
+  async getMyOrders(ownerId: string) {
+    this.validateObjectId(ownerId, 'owner ID');
+    const ownerObjectId = new Types.ObjectId(ownerId);
+    const orders = await this.orderModel
+      .find({ userId: ownerObjectId })
+      .populate({
+        path: 'productId',
+        populate: [
+          {
+            path: 'packagingUnit',
+            model: 'ProductAttribute',
+          },
+          {
+            path: 'qualityType',
+            model: 'ProductAttribute',
+          },
+          {
+            path: 'category',
+            model: 'ProductAttribute',
+          },
+        ],
+      })
+      .lean();
+    return orders;
   }
 
   // Reserve funds for a buy order (lock funds when order is placed)
@@ -639,7 +803,9 @@ export class FundsService {
 
     await fund.save();
 
-    console.log(`💸 Decreased $${amount} for ${resolvedOwnerModel.toLowerCase()}: ${fund.ownerName}`);
+    console.log(
+      `💸 Decreased $${amount} for ${resolvedOwnerModel.toLowerCase()}: ${fund.ownerName}`,
+    );
     console.log(`   Previous approved: $${fund.approvedFunds + amount}`);
     console.log(`   New approved balance: $${fund.approvedFunds}`);
     console.log(`   New available balance: $${fund.availableFunds}`);
