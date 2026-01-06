@@ -461,16 +461,32 @@ export class UsersController {
     return this.usersService.getUserInfo(req.user._id);
   }
 
+  @Get('me/turnover-all')
+  @UseGuards(JwtUserAuthGuard)
+  async getMyTurnoverAll(@Request() req: any) {
+    return this.usersService.getUserTurnover(req.user._id);
+  }
+
   @Get('me/turnover')
   @UseGuards(JwtUserAuthGuard)
-  async getMyTurnover(@Request() req: any) {
-    return this.usersService.getUserTurnover(req.user._id);
+  async getMyTurnover(@Request() req: any, @Query('time') time?: string) {
+    return this.usersService.getUserTurnover(req.user._id, time);
+  }
+
+  @Get(':id/turnover-all')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getUserTurnoverAll(@Param('id') userId: string) {
+    return this.usersService.getUserTurnover(userId);
   }
 
   @Get(':id/turnover')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  async getUserTurnover(@Param('id') userId: string) {
-    return this.usersService.getUserTurnover(userId);
+  async getUserTurnover(
+    @Param('id') userId: string,
+    @Query('time') time?: string,
+  ) {
+    return this.usersService.getUserTurnover(userId, time);
   }
 }

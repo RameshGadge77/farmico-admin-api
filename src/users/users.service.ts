@@ -1093,11 +1093,43 @@ export class UsersService {
     };
   }
 
-  async getUserTurnover(userId: string) {
+  async getUserTurnover(userId: string, time?: string) {
     // Validate user exists
     const user = await this.userModel.findById(userId);
     if (!user) {
       throw new NotFoundException('User not found');
+    }
+
+    // Validate time range parameter
+    const validTimeRanges = ['1w', '1m', '3m', '1y', 'all'];
+    if (time && !validTimeRanges.includes(time)) {
+      throw new BadRequestException(
+        `Invalid time range. Must be one of: ${validTimeRanges.join(', ')}`,
+      );
+    }
+
+    // Calculate time filter
+    let timeFilter: any = {};
+    if (time && time !== 'all') {
+      const now = new Date();
+      let startDate: Date;
+
+      switch (time) {
+        case '1w':
+          startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+          break;
+        case '1m':
+          startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+          break;
+        case '3m':
+          startDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+          break;
+        case '1y':
+          startDate = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+          break;
+      }
+
+      timeFilter = { createdAt: { $gte: startDate } };
     }
 
     const userObjectId = new Types.ObjectId(userId);
@@ -1129,6 +1161,7 @@ export class UsersService {
       {
         $match: {
           buyOrderId: { $in: buyOrderIds },
+          ...timeFilter,
         },
       },
       {
@@ -1149,6 +1182,7 @@ export class UsersService {
       {
         $match: {
           sellOrderId: { $in: sellOrderIds },
+          ...timeFilter,
         },
       },
       {
@@ -1183,6 +1217,7 @@ export class UsersService {
       userId,
       userName: user.name,
       userEmail: user.email,
+      timeRange: time || 'all',
       turnover: {
         buy: {
           totalQuantity: buyStats.totalQuantity,
