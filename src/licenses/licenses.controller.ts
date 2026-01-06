@@ -35,7 +35,7 @@ export class LicensesController {
   }
 
   @Get()
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   findAll(@Query() filterDto: LicenseFilterDto) {
     return this.licensesService.findAll(filterDto);
@@ -52,14 +52,14 @@ export class LicensesController {
   }
 
   @Get('expiring')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   getExpiringLicenses() {
     return this.licensesService.getExpiringLicenses();
   }
 
   @Post('update-expired')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   updateExpiredLicenses() {
     return this.licensesService.updateExpiredLicenses();
@@ -80,7 +80,7 @@ export class LicensesController {
   }
 
   @Post('admin-grant')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   adminGrantLicense(
     @Body() adminGrantLicenseDto: AdminGrantLicenseDto,
@@ -93,42 +93,42 @@ export class LicensesController {
   }
 
   @Post(':id/renew')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   renew(@Param('id') id: string, @Body() renewLicenseDto: RenewLicenseDto) {
     return this.licensesService.renew(id, renewLicenseDto);
   }
 
   @Delete(':id')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   remove(@Param('id') id: string) {
     return this.licensesService.remove(id);
   }
 
   @Get(':id/debug')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   debugLicenseUser(@Param('id') id: string) {
     return this.licensesService.debugLicenseUser(id);
   }
 
   @Post('cleanup-indexes')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.SUPER_ADMIN)
   cleanupOldIndexes() {
     return this.licensesService.cleanupOldIndexes();
   }
 
   @Post('migrate-active-licenses')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.SUPER_ADMIN)
   migrateActiveLicenses() {
     return this.licensesService.migrateActiveLicenses();
   }
 
   @Post('migrate-license-types')
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.SUPER_ADMIN)
   migrateLicenseTypes() {
     return this.licensesService.migrateLicenseTypes();

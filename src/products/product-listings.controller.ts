@@ -38,7 +38,8 @@ export class ProductListingsController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   @UseInterceptors(
     FileFieldsInterceptor([
-      { name: 'images', maxCount: 5 },
+      { name: 'images', maxCount: 8 },
+      { name: 'videos', maxCount: 4 },
       { name: 'documents', maxCount: 10 },
     ]),
   )
@@ -46,6 +47,7 @@ export class ProductListingsController {
     @UploadedFiles()
     files: {
       images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
       documents?: Express.Multer.File[];
     },
     @Body() createListingDto: CreateProductListingDto,
@@ -99,6 +101,16 @@ export class ProductListingsController {
   @Get()
   async findAll(@Query() filters: ProductListingFilterDto) {
     return this.listingsService.findAll(filters);
+  }
+
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  async getMyListings(
+    @Query() filters: ProductListingFilterDto,
+    @Request() req,
+  ) {
+    // Returns all listings for the authenticated user (no pagination)
+    return this.listingsService.findAllByUser(req.user._id, filters);
   }
 
   @Get('product/:productId')
@@ -174,7 +186,8 @@ export class ProductListingsController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   @UseInterceptors(
     FileFieldsInterceptor([
-      { name: 'images', maxCount: 5 },
+      { name: 'images', maxCount: 8 },
+      { name: 'videos', maxCount: 4 },
       { name: 'documents', maxCount: 10 },
     ]),
   )
@@ -183,6 +196,7 @@ export class ProductListingsController {
     @UploadedFiles()
     files: {
       images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
       documents?: Express.Multer.File[];
     },
     @Body() updateListingDto: UpdateProductListingDto,
@@ -194,6 +208,29 @@ export class ProductListingsController {
       req.user.id,
       files,
     );
+  }
+
+  @Patch(':id/upload-media')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  @UseInterceptors(
+    FileFieldsInterceptor([
+      { name: 'images', maxCount: 8 },
+      { name: 'videos', maxCount: 4 },
+      { name: 'documents', maxCount: 10 },
+    ]),
+  )
+  async uploadMedia(
+    @Param('id') id: string,
+    @UploadedFiles()
+    files: {
+      images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
+    @Request() req,
+  ) {
+    return this.listingsService.uploadMedia(id, req.user._id, files);
   }
 
   @Delete(':id')

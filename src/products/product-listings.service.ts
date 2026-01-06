@@ -138,6 +138,7 @@ export class ProductListingsService {
     sellerId: string,
     files?: {
       images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
       documents?: Express.Multer.File[];
     },
   ): Promise<ProductListing> {
@@ -197,6 +198,20 @@ export class ProductListingsService {
       );
     }
 
+    // Upload videos to S3 if files are provided
+    let videoUrls: string[] = [];
+    if (files?.videos && files.videos.length > 0) {
+      videoUrls = await Promise.all(
+        files.videos.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+    }
+
     // Upload documents to S3 if files are provided
     let documentUrls: string[] = [];
     if (files?.documents && files.documents.length > 0) {
@@ -217,6 +232,12 @@ export class ProductListingsService {
         ? createListingDto.images
         : imageUrls;
 
+    // Use videos from DTO if provided, otherwise use uploaded videos
+    const finalVideos =
+      createListingDto.videos && createListingDto.videos.length > 0
+        ? createListingDto.videos
+        : videoUrls;
+
     // Use documents from DTO if provided, otherwise use uploaded documents
     const finalDocuments =
       createListingDto.documents && createListingDto.documents.length > 0
@@ -228,6 +249,7 @@ export class ProductListingsService {
       productId: new Types.ObjectId(createListingDto.productId),
       storageUnit: new Types.ObjectId(createListingDto.storageUnit),
       images: finalImages,
+      videos: finalVideos,
       documents: finalDocuments,
       seller: sellerId,
       createdBy: sellerId,
@@ -495,6 +517,35 @@ export class ProductListingsService {
     return populatedListings;
   }
 
+  async findAllByUser(userId: string, filters?: ProductListingFilterDto): Promise<any[]> {
+    const query: any = { seller: new Types.ObjectId(userId) };
+    
+    // Apply optional filters
+    if (filters?.status) {
+      query.status = filters.status;
+    }
+    if (filters?.productId) {
+      query.productId = new Types.ObjectId(filters.productId);
+    }
+
+    const listings = await this.listingModel
+      .find(query)
+      .populate('productId', 'name category qualityType packagingType')
+      .sort({ createdAt: -1 })
+      .exec();
+
+    const populatedListings = await Promise.all(
+      listings.map(async (listing) => {
+        const listingObj = listing.toObject();
+        await this.populateSeller(listingObj);
+        await this.populateCreatedBy(listingObj);
+        return listingObj;
+      }),
+    );
+
+    return populatedListings;
+  }
+
   async findOne(id: string): Promise<ProductListing> {
     const listing = await this.listingModel
       .findById(id)
@@ -517,6 +568,7 @@ export class ProductListingsService {
     userId: string,
     files?: {
       images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
       documents?: Express.Multer.File[];
     },
   ): Promise<ProductListing> {
@@ -574,6 +626,26 @@ export class ProductListingsService {
       }
     }
 
+    // Upload new videos to S3 if files are provided
+    if (files?.videos && files.videos.length > 0) {
+      const videoUrls = await Promise.all(
+        files.videos.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+
+      // Merge with existing videos if videos not explicitly set in DTO
+      if (!updateListingDto.videos) {
+        updateData.videos = [...(listing.videos || []), ...videoUrls];
+      } else {
+        updateData.videos = videoUrls;
+      }
+    }
+
     // Upload new documents to S3 if files are provided
     if (files?.documents && files.documents.length > 0) {
       const documentUrls = await Promise.all(
@@ -592,6 +664,96 @@ export class ProductListingsService {
       } else {
         updateData.documents = documentUrls;
       }
+    }
+
+    const updatedListing = await this.listingModel
+      .findByIdAndUpdate(id, { $set: updateData }, { new: true })
+      .populate('productId', 'name category qualityType packagingType');
+
+    const listingObj = updatedListing.toObject();
+    await this.populateSeller(listingObj);
+    await this.populateCreatedBy(listingObj);
+
+    return listingObj;
+  }
+
+  async uploadMedia(
+    id: string,
+    userId: string,
+    files: {
+      images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
+  ): Promise<ProductListing> {
+    console.log('uploadMedia called with:', {
+      id,
+      userId,
+      imagesCount: files?.images?.length || 0,
+      videosCount: files?.videos?.length || 0,
+      documentsCount: files?.documents?.length || 0,
+    });
+
+    const listing = await this.listingModel.findById(id);
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    console.log('Ownership check:', {
+      listingSeller: listing.seller,
+      listingSellerString: listing.seller.toString(),
+      userId,
+      userIdString: userId.toString(),
+      areEqual: listing.seller.toString() === userId.toString(),
+    });
+
+    // Check ownership - compare as strings to handle both ObjectId and string inputs
+    if (listing.seller.toString() !== userId.toString()) {
+      throw new ForbiddenException('You can only upload media to your own listings');
+    }
+
+    const updateData: any = {};
+
+    // Upload new images to S3 if files are provided
+    if (files?.images && files.images.length > 0) {
+      const imageUrls = await Promise.all(
+        files.images.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+      updateData.images = [...(listing.images || []), ...imageUrls];
+    }
+
+    // Upload new videos to S3 if files are provided
+    if (files?.videos && files.videos.length > 0) {
+      const videoUrls = await Promise.all(
+        files.videos.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+      updateData.videos = [...(listing.videos || []), ...videoUrls];
+    }
+
+    // Upload new documents to S3 if files are provided
+    if (files?.documents && files.documents.length > 0) {
+      const documentUrls = await Promise.all(
+        files.documents.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+      updateData.documents = [...(listing.documents || []), ...documentUrls];
     }
 
     const updatedListing = await this.listingModel

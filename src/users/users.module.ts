@@ -10,6 +10,8 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Aadhaar, AadhaarSchema } from 'src/schemas/aadhar.schema';
 import { Pan, PanSchema } from 'src/schemas/pan.schema';
 import { Gst, GstSchema } from 'src/schemas/gst.schema';
+import { Trade, TradeSchema } from '../orderbook/trade.schema';
+import { Order, OrderSchema } from '../orderbook/order.schema';
 
 @Module({
   imports: [
@@ -19,6 +21,8 @@ import { Gst, GstSchema } from 'src/schemas/gst.schema';
       { name: Aadhaar.name, schema: AadhaarSchema },
       { name: Pan.name, schema: PanSchema },
       { name: Gst.name, schema: GstSchema },
+      { name: Trade.name, schema: TradeSchema },
+      { name: Order.name, schema: OrderSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

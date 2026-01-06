@@ -18,6 +18,9 @@ export class ProductListing extends Document {
   @Prop({ type: [String], required: false, default: [] })
   images?: string[];
 
+  @Prop({ type: [String], required: false, default: [] })
+  videos?: string[];
+
   @Prop({ type: Types.ObjectId, required: true })
   seller: Types.ObjectId;
 

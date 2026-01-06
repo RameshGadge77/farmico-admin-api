@@ -52,6 +52,11 @@ export class CreateProductListingDto {
   @IsUrl({}, { each: true })
   images?: string[];
 
+  @IsArray()
+  @IsOptional()
+  @IsUrl({}, { each: true })
+  videos?: string[];
+
   @IsBoolean()
   @IsOptional()
   qualityCheck?: boolean;
@@ -84,6 +89,11 @@ export class UpdateProductListingDto {
   @IsOptional()
   @IsUrl({}, { each: true })
   images?: string[];
+
+  @IsArray()
+  @IsOptional()
+  @IsUrl({}, { each: true })
+  videos?: string[];
 
   @IsEnum(['active', 'inactive'])
   @IsOptional()

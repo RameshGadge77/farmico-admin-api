@@ -31,6 +31,8 @@ import { Aadhaar } from 'src/schemas/aadhar.schema';
 import { Pan } from 'src/schemas/pan.schema';
 import { Gst } from 'src/schemas/gst.schema';
 import { VerificationStatus } from 'src/verification/enum/verification-status.enum';
+import { Trade } from '../orderbook/trade.schema';
+import { Order } from '../orderbook/order.schema';
 
 @Injectable()
 export class UsersService {
@@ -42,6 +44,8 @@ export class UsersService {
     @InjectModel(Pan.name) private panModel: Model<Pan>,
     @InjectModel(Gst.name) private gstModel: Model<Gst>,
     @InjectModel(License.name) private licenseModel: Model<License>,
+    @InjectModel(Trade.name) private tradeModel: Model<Trade>,
+    @InjectModel(Order.name) private orderModel: Model<Order>,
     private jwtService: JwtService,
   ) {
     this.transporter = nodemailer.createTransport({
@@ -840,6 +844,7 @@ export class UsersService {
       to: `+91${target}`,
     });
     console.log("otp sent to ", target);
+    console.log("OTP:", otp);
     return otp;
   }
 
@@ -1084,6 +1089,125 @@ export class UsersService {
         rejectionReason: user.rejectionReason,
         createdAt: user['createdAt'],
         updatedAt: user['updatedAt'],
+      },
+    };
+  }
+
+  async getUserTurnover(userId: string) {
+    // Validate user exists
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+
+    // Get all buy orders for this user
+    const buyOrders = await this.orderModel
+      .find({
+        userId: userObjectId,
+        side: 'BUY',
+      })
+      .select('_id')
+      .exec();
+
+    const buyOrderIds = buyOrders.map((order) => order._id);
+
+    // Get all sell orders for this user
+    const sellOrders = await this.orderModel
+      .find({
+        userId: userObjectId,
+        side: 'SELL',
+      })
+      .select('_id')
+      .exec();
+
+    const sellOrderIds = sellOrders.map((order) => order._id);
+
+    // Calculate buy turnover (trades where user was the buyer)
+    const buyTurnover = await this.tradeModel.aggregate([
+      {
+        $match: {
+          buyOrderId: { $in: buyOrderIds },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalQuantity: { $sum: '$quantity' },
+          totalValue: {
+            $sum: { $multiply: ['$price', '$quantity'] },
+          },
+          tradeCount: { $sum: 1 },
+          avgPrice: { $avg: '$price' },
+        },
+      },
+    ]);
+
+    // Calculate sell turnover (trades where user was the seller)
+    const sellTurnover = await this.tradeModel.aggregate([
+      {
+        $match: {
+          sellOrderId: { $in: sellOrderIds },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalQuantity: { $sum: '$quantity' },
+          totalValue: {
+            $sum: { $multiply: ['$price', '$quantity'] },
+          },
+          tradeCount: { $sum: 1 },
+          avgPrice: { $avg: '$price' },
+        },
+      },
+    ]);
+
+    const buyStats = buyTurnover[0] || {
+      totalQuantity: 0,
+      totalValue: 0,
+      tradeCount: 0,
+      avgPrice: 0,
+    };
+
+    const sellStats = sellTurnover[0] || {
+      totalQuantity: 0,
+      totalValue: 0,
+      tradeCount: 0,
+      avgPrice: 0,
+    };
+
+    return {
+      success: true,
+      userId,
+      userName: user.name,
+      userEmail: user.email,
+      turnover: {
+        buy: {
+          totalQuantity: buyStats.totalQuantity,
+          totalValue: Number(buyStats.totalValue.toFixed(2)),
+          tradeCount: buyStats.tradeCount,
+          averagePrice: Number((buyStats.avgPrice || 0).toFixed(2)),
+        },
+        sell: {
+          totalQuantity: sellStats.totalQuantity,
+          totalValue: Number(sellStats.totalValue.toFixed(2)),
+          tradeCount: sellStats.tradeCount,
+          averagePrice: Number((sellStats.avgPrice || 0).toFixed(2)),
+        },
+        overall: {
+          totalQuantity:
+            buyStats.totalQuantity + sellStats.totalQuantity,
+          totalValue: Number(
+            (buyStats.totalValue + sellStats.totalValue).toFixed(2),
+          ),
+          totalTrades: buyStats.tradeCount + sellStats.tradeCount,
+          netPosition: buyStats.totalQuantity - sellStats.totalQuantity,
+          netValue: Number(
+            (buyStats.totalValue - sellStats.totalValue).toFixed(2),
+          ),
+        },
       },
     };
   }

@@ -460,4 +460,17 @@ export class UsersController {
   async getUserInfo(@Request() req: any) {
     return this.usersService.getUserInfo(req.user._id);
   }
+
+  @Get('me/turnover')
+  @UseGuards(JwtUserAuthGuard)
+  async getMyTurnover(@Request() req: any) {
+    return this.usersService.getUserTurnover(req.user._id);
+  }
+
+  @Get(':id/turnover')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getUserTurnover(@Param('id') userId: string) {
+    return this.usersService.getUserTurnover(userId);
+  }
 }
