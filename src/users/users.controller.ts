@@ -489,4 +489,20 @@ export class UsersController {
   ) {
     return this.usersService.getUserTurnover(userId, time);
   }
+
+  @Get('me/trades')
+  @UseGuards(JwtUserAuthGuard)
+  async getMyTrades(@Request() req: any, @Query('time') time?: string) {
+    return this.usersService.getUserTrades(req.user._id, time);
+  }
+
+  @Get(':id/trades')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getUserTrades(
+    @Param('id') userId: string,
+    @Query('time') time?: string,
+  ) {
+    return this.usersService.getUserTrades(userId, time);
+  }
 }

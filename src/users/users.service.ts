@@ -1246,4 +1246,122 @@ export class UsersService {
       },
     };
   }
+
+  async getUserTrades(userId: string, time?: string) {
+    // Validate user exists
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // Validate time range parameter
+    const validTimeRanges = ['1w', '1m', '3m', '1y', 'all'];
+    if (time && !validTimeRanges.includes(time)) {
+      throw new BadRequestException(
+        `Invalid time range. Must be one of: ${validTimeRanges.join(', ')}`,
+      );
+    }
+
+    // Calculate time filter
+    let timeFilter: any = {};
+    if (time && time !== 'all') {
+      const now = new Date();
+      let startDate: Date;
+
+      switch (time) {
+        case '1w':
+          startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+          break;
+        case '1m':
+          startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+          break;
+        case '3m':
+          startDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+          break;
+        case '1y':
+          startDate = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+          break;
+      }
+
+      timeFilter = { createdAt: { $gte: startDate } };
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+
+    // Get all buy orders for this user
+    const buyOrders = await this.orderModel
+      .find({
+        userId: userObjectId,
+        side: 'BUY',
+      })
+      .select('_id')
+      .exec();
+
+    const buyOrderIds = buyOrders.map((order) => order._id);
+
+    // Get all sell orders for this user
+    const sellOrders = await this.orderModel
+      .find({
+        userId: userObjectId,
+        side: 'SELL',
+      })
+      .select('_id')
+      .exec();
+
+    const sellOrderIds = sellOrders.map((order) => order._id);
+
+    // Get individual buy trades
+    const buyTrades = await this.tradeModel
+      .find({
+        buyOrderId: { $in: buyOrderIds },
+        ...timeFilter,
+      })
+      .sort({ createdAt: -1 })
+      .exec();
+
+    // Get individual sell trades
+    const sellTrades = await this.tradeModel
+      .find({
+        sellOrderId: { $in: sellOrderIds },
+        ...timeFilter,
+      })
+      .sort({ createdAt: -1 })
+      .exec();
+
+    // Format individual trades
+    const buyTradesList = buyTrades.map((trade) => ({
+      tradeId: trade._id,
+      price: Number(trade.price.toFixed(2)),
+      quantity: trade.quantity,
+      value: Number((trade.price * trade.quantity).toFixed(2)),
+      symbol: trade.symbol,
+      createdAt: (trade as any).createdAt,
+    }));
+
+    const sellTradesList = sellTrades.map((trade) => ({
+      tradeId: trade._id,
+      price: Number(trade.price.toFixed(2)),
+      quantity: trade.quantity,
+      value: Number((trade.price * trade.quantity).toFixed(2)),
+      symbol: trade.symbol,
+      createdAt: (trade as any).createdAt,
+    }));
+
+    return {
+      success: true,
+      userId,
+      userName: user.name,
+      userEmail: user.email,
+      timeRange: time || 'all',
+      trades: {
+        buy: buyTradesList,
+        sell: sellTradesList,
+      },
+      summary: {
+        totalBuyTrades: buyTradesList.length,
+        totalSellTrades: sellTradesList.length,
+        totalTrades: buyTradesList.length + sellTradesList.length,
+      },
+    };
+  }
 }
