@@ -43,9 +43,4 @@ export class CreateOrderDto {
   @IsNumber()
   @Min(1)
   quantity: number;
-
-  // Removed timeInForce for now - will be added later
-  // @IsOptional()
-  // @IsEnum(['GTC', 'IOC', 'FOK'])
-  // timeInForce?: 'GTC' | 'IOC' | 'FOK';
 }

@@ -787,7 +787,7 @@ export class ProductListingsService {
       throw new NotFoundException('Product listing not found');
     }
 
-    if (!userIsAdmin && listing.seller.toString() !== userId) {
+    if (!userIsAdmin && listing.seller.toString() !== userId.toString()) {
       throw new ForbiddenException('You can only delete your own listings');
     }
 
@@ -1142,12 +1142,82 @@ export class ProductListingsService {
     productId: string,
   ): Promise<{
     totalAvailableUnits: number;
+    storageBreakdown?: Array<{
+      storageUnitId: string;
+      name?: string;
+      address?: any;
+      city?: string;
+      totalUnits: number;
+      listingCount: number;
+    }>;
   }> {
-    const availableQuantity =
-      await this.sellerInventoryService.getAvailableQuantity(userId, productId);
+    const sellerObjectId = new Types.ObjectId(userId);
+    const productObjectId = new Types.ObjectId(productId);
+
+    // Aggregate remaining units by storage unit (active + approved listings only)
+    const storageBreakdown = await this.listingModel.aggregate([
+      {
+        $match: {
+          seller: sellerObjectId,
+          productId: productObjectId,
+          status: 'active',
+          stockApproved: true,
+          availableUnits: { $gt: 0 },
+        },
+      },
+      {
+        $lookup: {
+          from: 'storageunits',
+          localField: 'storageUnit',
+          foreignField: '_id',
+          as: 'storageUnit',
+        },
+      },
+      { $unwind: { path: '$storageUnit', preserveNullAndEmptyArrays: true } },
+      {
+        $group: {
+          _id: '$storageUnit._id',
+          storageUnitId: { $first: '$storageUnit._id' },
+          name: { $first: '$storageUnit.name' },
+          address: { $first: '$storageUnit.address' },
+          city: { $first: '$storageUnit.address.city' },
+          totalUnits: { $sum: '$availableUnits' },
+          listingCount: { $sum: 1 },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          storageUnitId: {
+            $ifNull: [{ $toString: '$storageUnitId' }, null],
+          },
+          name: 1,
+          address: 1,
+          city: 1,
+          totalUnits: 1,
+          listingCount: 1,
+        },
+      },
+      { $sort: { totalUnits: -1 } },
+    ]);
+
+    const totalAvailableUnits = storageBreakdown.reduce(
+      (sum, s) => sum + (s.totalUnits || 0),
+      0,
+    );
+
+    // Fallback to inventory table if no active approved listings found
+    const fallbackQuantity =
+      totalAvailableUnits === 0
+        ? await this.sellerInventoryService.getAvailableQuantity(
+            userId,
+            productId,
+          )
+        : totalAvailableUnits;
 
     return {
-      totalAvailableUnits: availableQuantity,
+      totalAvailableUnits: fallbackQuantity,
+      storageBreakdown,
     };
   }
 

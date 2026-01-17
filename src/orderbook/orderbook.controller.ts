@@ -125,8 +125,10 @@ export class OrderbookController {
       return {
         orders: orders.map((order) => ({
           ...order.toObject(),
-          filledQuantity: order.status === 'FILLED' ? order.quantity : 0,
-          remainingQuantity: order.status === 'OPEN' ? order.quantity : 0,
+          filledQuantity: order.filledQuantity || 0,
+          remainingQuantity:
+            order.remainingQuantity ??
+            order.quantity - (order.filledQuantity || 0),
         })),
         pagination: {
           currentPage: pageNum,
@@ -144,6 +146,103 @@ export class OrderbookController {
   @Get('trades')
   async getAllTrades() {
     return this.tradeModel.find().populate('buyOrderId sellOrderId').exec();
+  }
+
+  @Get('trades/product/:productId/:limit')
+  async getTradesByProductIdWithLimit(
+    @Param('productId') productId: string,
+    @Param('limit') limit: string,
+  ) {
+    try {
+      // Parse and validate limit parameter
+      const limitNum = parseInt(limit, 10);
+      if (isNaN(limitNum) || limitNum < 1) {
+        throw new BadRequestException('Limit must be a positive number');
+      }
+
+      // Cap limit at 1000 to prevent excessive data retrieval
+      const validLimit = Math.min(limitNum, 1000);
+
+      // Build filter query for trades using productId directly
+      const filter: any = { productId: new Types.ObjectId(productId) };
+
+      // Get trades for this product
+      const trades = await this.tradeModel
+        .find(filter)
+        .populate('buyOrderId', 'userId symbol')
+        .populate('sellOrderId', 'userId symbol')
+        .populate('productId', 'name sku')
+        .sort({ createdAt: -1 })
+        .limit(validLimit)
+        .exec();
+
+      // Calculate summary statistics
+      const summary = trades.reduce(
+        (acc, trade) => {
+          const price = Number(trade.price);
+          const quantity = Number(trade.quantity);
+
+          if (isNaN(price) || isNaN(quantity) || price <= 0 || quantity <= 0) {
+            return acc;
+          }
+
+          acc.totalVolume += quantity;
+          acc.totalValue += price * quantity;
+          acc.high = Math.max(acc.high, price);
+          acc.low = acc.low === 0 ? price : Math.min(acc.low, price);
+          return acc;
+        },
+        { totalVolume: 0, totalValue: 0, high: 0, low: 0 },
+      );
+
+      const averagePrice =
+        summary.totalVolume > 0 ? summary.totalValue / summary.totalVolume : 0;
+
+      return {
+        trades: trades
+          .filter((trade) => {
+            const price = Number(trade.price);
+            const quantity = Number(trade.quantity);
+            const hasValidOrders = trade.buyOrderId && trade.sellOrderId;
+            return (
+              !isNaN(price) &&
+              !isNaN(quantity) &&
+              price > 0 &&
+              quantity > 0 &&
+              hasValidOrders
+            );
+          })
+          .map((trade) => ({
+            _id: trade._id,
+            productId: trade.productId,
+            symbol: (trade.buyOrderId as any)?.symbol || trade.symbol,
+            buyOrderId: trade.buyOrderId?._id || trade.buyOrderId,
+            sellOrderId: trade.sellOrderId?._id || trade.sellOrderId,
+            buyUserId: (trade.buyOrderId as any)?.userId,
+            sellUserId: (trade.sellOrderId as any)?.userId,
+            price: Number(trade.price),
+            quantity: Number(trade.quantity),
+            value: Number(trade.price) * Number(trade.quantity),
+            createdAt: (trade as any).createdAt,
+          })),
+        requestedLimit: limitNum,
+        appliedLimit: validLimit,
+        totalTrades: trades.length,
+        summary: {
+          totalVolume: summary.totalVolume,
+          totalValue: Number(summary.totalValue.toFixed(2)),
+          averagePrice: Number(averagePrice.toFixed(2)),
+          priceRange: {
+            high: summary.high,
+            low: summary.low,
+          },
+        },
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get trades for product ${productId}: ${error.message}`,
+      );
+    }
   }
 
   @Get('trades/product/:productId')
@@ -445,6 +544,196 @@ export class OrderbookController {
     }
   }
 
+  @Get('my/:productId/:limit')
+  @UseGuards(JwtAuthGuard)
+  async getMyOrdersWithLimit(
+    @Param('productId') productId: string,
+    @Param('limit') limit: string,
+    @Request() req,
+  ) {
+    try {
+      // Extract user ID from JWT token
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+
+      // Parse and validate limit parameter
+      const limitNum = parseInt(limit, 10);
+      if (isNaN(limitNum) || limitNum < 1) {
+        throw new BadRequestException('Limit must be a positive number');
+      }
+
+      // Cap limit at 1000 to prevent excessive data retrieval
+      const validLimit = Math.min(limitNum, 1000);
+
+      // Build filter query
+      const filter: any = {
+        userId: new Types.ObjectId(userId.toString()),
+        productId: new Types.ObjectId(productId),
+      };
+
+      // Get orders
+      const orders = await this.orderModel
+        .find(filter)
+        .populate('productId', 'name category sku')
+        .sort({ createdAt: -1 })
+        .limit(validLimit)
+        .exec();
+
+      return {
+        orders: orders.map((order) => ({
+          ...order.toObject(),
+          filledQuantity: order.filledQuantity || 0,
+          remainingQuantity:
+            order.remainingQuantity ??
+            order.quantity - (order.filledQuantity || 0),
+        })),
+        requestedLimit: limitNum,
+        appliedLimit: validLimit,
+        totalReturned: orders.length,
+        productId,
+        userId: userId.toString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get user orders: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('my/sold')
+  @UseGuards(JwtAuthGuard)
+  async getMySoldOrders(@Request() req, @Query('limit') limit: number = 50) {
+    try {
+      // Extract user ID from JWT token
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+
+      // Validate and sanitize limit parameter
+      const limitNum = Math.min(Math.max(1, limit), 200);
+
+      // Build filter query for FILLED SELL orders
+      const filter: any = {
+        userId: new Types.ObjectId(userId.toString()),
+        side: 'SELL',
+        status: 'FILLED',
+      };
+
+      // Get orders with populated details
+      const orders = await this.orderModel
+        .find(filter)
+        .populate('productId', 'name category sku images')
+        .sort({ createdAt: -1 })
+        .limit(limitNum)
+        .exec();
+
+      return {
+        orders: orders.map((order) => ({
+          ...order.toObject(),
+          filledQuantity: order.filledQuantity || 0,
+          remainingQuantity:
+            order.remainingQuantity ??
+            order.quantity - (order.filledQuantity || 0),
+        })),
+        totalReturned: orders.length,
+        limit: limitNum,
+        userId: userId.toString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get sold orders: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('my/all')
+  @UseGuards(JwtAuthGuard)
+  async getMyAllOrders(
+    @Request() req,
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 50,
+    @Query('symbol') symbol?: string,
+    @Query('status') status?: string,
+    @Query('side') side?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    try {
+      // Extract user ID from JWT token
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+
+      // Validate and sanitize parameters
+      const pageNum = Math.max(1, page);
+      const limitNum = Math.min(Math.max(1, limit), 200);
+      const skip = (pageNum - 1) * limitNum;
+
+      // Build filter query
+      const filter: any = { userId: new Types.ObjectId(userId.toString()) };
+      if (symbol) filter.symbol = symbol;
+      if (status) filter.status = status;
+      if (side) filter.side = side;
+      if (startDate || endDate) {
+        filter.createdAt = {};
+        if (startDate) filter.createdAt.$gte = new Date(startDate);
+        if (endDate) filter.createdAt.$lte = new Date(endDate);
+      }
+
+      // Get orders with pagination
+      const [orders, totalOrders] = await Promise.all([
+        this.orderModel
+          .find(filter)
+          .populate('productId', 'name category sku images')
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limitNum)
+          .exec(),
+        this.orderModel.countDocuments(filter),
+      ]);
+
+      const totalPages = Math.ceil(totalOrders / limitNum);
+
+      return {
+        orders: orders.map((order) => ({
+          ...order.toObject(),
+          filledQuantity: order.filledQuantity || 0,
+          remainingQuantity:
+            order.remainingQuantity ??
+            order.quantity - (order.filledQuantity || 0),
+        })),
+        pagination: {
+          currentPage: pageNum,
+          totalPages,
+          totalOrders,
+          hasNext: pageNum < totalPages,
+          hasPrev: pageNum > 1,
+        },
+        userId: userId.toString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get user orders: ${error.message}`,
+      );
+    }
+  }
+
   @Get('my')
   async getMyOrders(
     @Query('userId') userId: string,
@@ -486,8 +775,10 @@ export class OrderbookController {
       return {
         orders: orders.map((order) => ({
           ...order.toObject(),
-          filledQuantity: order.status === 'FILLED' ? order.quantity : 0,
-          remainingQuantity: order.status === 'OPEN' ? order.quantity : 0,
+          filledQuantity: order.filledQuantity || 0,
+          remainingQuantity:
+            order.remainingQuantity ??
+            order.quantity - (order.filledQuantity || 0),
         })),
         pagination: {
           currentPage: pageNum,
@@ -534,8 +825,10 @@ export class OrderbookController {
 
       return orders.map((order) => ({
         ...order.toObject(),
-        filledQuantity: order.status === 'FILLED' ? order.quantity : 0,
-        remainingQuantity: order.status === 'OPEN' ? order.quantity : 0,
+        filledQuantity: order.filledQuantity || 0,
+        remainingQuantity:
+          order.remainingQuantity ??
+          order.quantity - (order.filledQuantity || 0),
       }));
     } catch (error) {
       throw new BadRequestException(
@@ -1117,6 +1410,103 @@ export class OrderbookController {
     }
   }
 
+  @Post('debug/sync-all-redis')
+  async syncAllRedisOrderbooks() {
+    try {
+      console.log('🔄 SYNCING ALL REDIS ORDERBOOKS WITH MONGODB...');
+
+      // Get all unique symbols from MongoDB orders
+      const symbols = await this.orderModel.distinct('symbol');
+      console.log(`Found ${symbols.length} unique symbols to sync`);
+
+      const results = [];
+      let totalRemoved = 0;
+      let totalReadded = 0;
+      let successCount = 0;
+      let failedCount = 0;
+
+      // Sync each symbol
+      for (const symbol of symbols) {
+        try {
+          console.log(`Syncing symbol: ${symbol}`);
+
+          // Get all orders from MongoDB that are still OPEN
+          const openOrders = await this.orderModel.find({
+            symbol,
+            status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+          });
+
+          // Get all orders from Redis
+          const buyOrders = await OrderBookManager.getAllOrders(symbol, 'BUY');
+          const sellOrders = await OrderBookManager.getAllOrders(
+            symbol,
+            'SELL',
+          );
+
+          // Remove all orders from Redis
+          for (const order of buyOrders) {
+            await OrderBookManager.removeOrder(order);
+          }
+          for (const order of sellOrders) {
+            await OrderBookManager.removeOrder(order);
+          }
+
+          // Re-add only the OPEN orders from MongoDB
+          for (const order of openOrders) {
+            await OrderBookManager.addOrder({
+              ...order.toObject(),
+              symbol: order.symbol,
+            });
+          }
+
+          const removed = buyOrders.length + sellOrders.length;
+          const readded = openOrders.length;
+
+          totalRemoved += removed;
+          totalReadded += readded;
+          successCount++;
+
+          results.push({
+            symbol,
+            success: true,
+            removed,
+            readded,
+          });
+
+          console.log(
+            `✅ Synced ${symbol}: removed ${removed}, readded ${readded}`,
+          );
+        } catch (error) {
+          failedCount++;
+          results.push({
+            symbol,
+            success: false,
+            error: error.message,
+          });
+          console.error(`❌ Failed to sync ${symbol}:`, error.message);
+        }
+      }
+
+      return {
+        success: true,
+        message: 'Redis orderbook sync completed for all products',
+        summary: {
+          totalSymbols: symbols.length,
+          successCount,
+          failedCount,
+          totalRemoved,
+          totalReadded,
+        },
+        details: results,
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to sync all Redis orderbooks: ${error.message}`,
+      );
+    }
+  }
+
   @Post('debug/flush-redis')
   async flushRedis() {
     try {
@@ -1546,6 +1936,114 @@ export class OrderbookController {
     }
   }
 
+  @Get('market-price/:productId')
+  async getMarketPrice(
+    @Param('productId') productId: string,
+    @Query('side') side: string,
+    @Query('quantity') quantity: string,
+  ) {
+    try {
+      // Validate inputs
+      if (!side || (side !== 'BUY' && side !== 'SELL')) {
+        throw new BadRequestException('side must be either BUY or SELL');
+      }
+
+      const quantityNum = parseFloat(quantity);
+      if (!quantity || isNaN(quantityNum) || quantityNum <= 0) {
+        throw new BadRequestException('quantity must be a positive number');
+      }
+
+      // Get product to find symbol
+      const product = await this.productModel.findById(productId);
+      if (!product) {
+        throw new BadRequestException('Product not found');
+      }
+
+      const symbol = product.sku;
+
+      // Get orderbook orders for the opposite side
+      // For BUY orders, we need SELL orders (asks)
+      // For SELL orders, we need BUY orders (bids)
+      const oppositeSide = side === 'BUY' ? 'SELL' : 'BUY';
+      const orders = await OrderBookManager.getAllOrders(symbol, oppositeSide);
+
+      console.log('Market price calculation debug:');
+      console.log('Symbol:', symbol);
+      console.log('Requested side:', side);
+      console.log('Looking for orders on opposite side:', oppositeSide);
+      console.log('Orders found:', orders.length);
+      console.log(
+        'First 5 orders:',
+        orders.slice(0, 5).map((o) => ({
+          price: o.price,
+          quantity: o.quantity,
+          filledQuantity: o.filledQuantity || 0,
+          available: o.quantity - (o.filledQuantity || 0),
+        })),
+      );
+
+      if (!orders || orders.length === 0) {
+        return {
+          canFill: false,
+          estimatedPrice: null,
+          estimatedTotal: null,
+          availableQuantity: 0,
+          message: `No ${oppositeSide.toLowerCase()} orders available in orderbook`,
+        };
+      }
+
+      // Calculate estimated execution price by walking through orders
+      let remainingQuantity = quantityNum;
+      let totalCost = 0;
+      let filledQuantity = 0;
+
+      for (const order of orders) {
+        if (remainingQuantity <= 0) break;
+
+        const availableInOrder = order.quantity - (order.filledQuantity || 0);
+        if (availableInOrder <= 0) continue;
+
+        const quantityFromThisOrder = Math.min(
+          remainingQuantity,
+          availableInOrder,
+        );
+        totalCost += quantityFromThisOrder * order.price;
+        filledQuantity += quantityFromThisOrder;
+        remainingQuantity -= quantityFromThisOrder;
+      }
+
+      const canFill = remainingQuantity === 0;
+      const estimatedPrice =
+        filledQuantity > 0 ? totalCost / filledQuantity : null;
+      const estimatedTotal = filledQuantity > 0 ? totalCost : null;
+
+      // Additional warning if canFill is false - listing API can be used as fallback
+      const fallbackMessage = !canFill
+        ? ' (Check product listings API for additional supply from sellers)'
+        : '';
+
+      return {
+        canFill,
+        estimatedPrice: estimatedPrice
+          ? parseFloat(estimatedPrice.toFixed(2))
+          : null,
+        estimatedTotal: estimatedTotal
+          ? parseFloat(estimatedTotal.toFixed(2))
+          : null,
+        requestedQuantity: quantityNum,
+        availableQuantity: filledQuantity,
+        message: canFill
+          ? 'Order can be fully filled from orderbook'
+          : `Only ${filledQuantity} units available in orderbook out of ${quantityNum} requested${fallbackMessage}`,
+      };
+    } catch (error) {
+      console.error('Error calculating market price:', error);
+      throw new BadRequestException(
+        `Failed to calculate market price: ${error.message}`,
+      );
+    }
+  }
+
   @Get('price-update/:skuId')
   async priceUpdate(@Param('skuId') skuId: string) {
     this.priceGateway.broadcastPriceUpdate(skuId, {
@@ -1568,5 +2066,926 @@ export class OrderbookController {
       trendPercentage: 4.0,
       message: 'Wow!',
     };
+  }
+
+  @Get('seller/today-summary')
+  @UseGuards(JwtAuthGuard)
+  async getSellerTodaySummary(@Request() req) {
+    try {
+      // Extract user ID from JWT token
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      if (!Types.ObjectId.isValid(userId.toString())) {
+        throw new BadRequestException('Invalid seller ID format');
+      }
+
+      const sellerId = userId.toString();
+      const sellerObjectId = new Types.ObjectId(sellerId);
+
+      // Get today's start and end timestamps
+      const today = new Date();
+      const todayStart = new Date(
+        today.getFullYear(),
+        today.getMonth(),
+        today.getDate(),
+        0,
+        0,
+        0,
+        0,
+      );
+      const todayEnd = new Date(
+        today.getFullYear(),
+        today.getMonth(),
+        today.getDate(),
+        23,
+        59,
+        59,
+        999,
+      );
+
+      // Get all SELL orders created today for this seller
+      const todaysSellOrders = await this.orderModel.find({
+        userId: sellerObjectId,
+        side: 'SELL',
+        createdAt: { $gte: todayStart, $lte: todayEnd },
+      });
+
+      if (todaysSellOrders.length === 0) {
+        return {
+          sellerId,
+          date: todayStart.toISOString().split('T')[0],
+          totalListedToday: 0,
+          totalListedQuantityToday: 0,
+          totalSoldToday: 0,
+          totalSoldQuantityToday: 0,
+          totalValueListed: 0,
+          totalValueSold: 0,
+          message: 'No listings created today',
+        };
+      }
+
+      const todaysSellOrderIds = todaysSellOrders.map((o) => o._id);
+
+      // Get all trades from today where the seller matches
+      const todaysTrades = await this.tradeModel.find({
+        sellOrderId: { $in: todaysSellOrderIds },
+        createdAt: { $gte: todayStart, $lte: todayEnd },
+      });
+
+      // Calculate totals
+      let totalListedQuantity = 0;
+      let totalSoldQuantity = 0;
+      let totalValueListed = 0;
+      let totalValueSold = 0;
+
+      // Sum listed quantities and values
+      todaysSellOrders.forEach((order) => {
+        totalListedQuantity += order.quantity;
+        totalValueListed += order.price * order.quantity;
+      });
+
+      // Sum sold quantities and values
+      todaysTrades.forEach((trade) => {
+        totalSoldQuantity += trade.quantity;
+        totalValueSold += trade.price * trade.quantity;
+      });
+
+      return {
+        sellerId,
+        date: todayStart.toISOString().split('T')[0],
+        totalListedToday: todaysSellOrders.length,
+        totalListedQuantityToday: totalListedQuantity,
+        totalSoldToday: todaysTrades.length,
+        totalSoldQuantityToday: totalSoldQuantity,
+        totalValueListed: Number(totalValueListed.toFixed(2)),
+        totalValueSold: Number(totalValueSold.toFixed(2)),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get seller today summary: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('seller/inventory-summary')
+  @UseGuards(JwtAuthGuard)
+  async getSellerInventorySummary(@Request() req) {
+    try {
+      // Extract user ID from JWT token
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      if (!Types.ObjectId.isValid(userId.toString())) {
+        throw new BadRequestException('Invalid seller ID format');
+      }
+
+      const sellerId = userId.toString();
+      const sellerObjectId = new Types.ObjectId(sellerId);
+
+      // Get all SELL orders for this seller
+      const sellOrders = await this.orderModel.find({
+        userId: sellerObjectId,
+        side: 'SELL',
+      });
+
+      if (sellOrders.length === 0) {
+        return {
+          sellerId,
+          totalListings: 0,
+          totalListedQuantity: 0,
+          totalSoldQuantity: 0,
+          totalUnsolodQuantity: 0,
+          averageUnitPrice: 0,
+          totalValue: 0,
+          soldValue: 0,
+          message: 'No listings found for this seller',
+        };
+      }
+
+      const sellOrderIds = sellOrders.map((o) => o._id);
+
+      // Get all trades where the seller is the seller (sellOrderId matches our sell orders)
+      const trades = await this.tradeModel
+        .find({
+          sellOrderId: { $in: sellOrderIds },
+        })
+        .exec();
+
+      // Calculate totals
+      let totalListedQuantity = 0;
+      let totalSoldQuantity = 0;
+      let totalValue = 0;
+      let soldValue = 0;
+
+      // Sum up listed quantities from sell orders
+      sellOrders.forEach((order) => {
+        totalListedQuantity += order.quantity;
+        totalValue += order.price * order.quantity;
+      });
+
+      // Sum up sold quantities and values from trades
+      trades.forEach((trade) => {
+        totalSoldQuantity += trade.quantity;
+        soldValue += trade.price * trade.quantity;
+      });
+
+      const totalUnsolodQuantity = totalListedQuantity - totalSoldQuantity;
+      const averageUnitPrice =
+        totalListedQuantity > 0 ? totalValue / totalListedQuantity : 0;
+
+      return {
+        sellerId,
+        totalListings: sellOrders.length,
+        totalListedQuantity,
+        totalSoldQuantity,
+        totalUnsolodQuantity,
+        averageUnitPrice: Number(averageUnitPrice.toFixed(2)),
+        totalValue: Number(totalValue.toFixed(2)),
+        soldValue: Number(soldValue.toFixed(2)),
+        unsolodValue: Number((totalValue - soldValue).toFixed(2)),
+        soldPercentage: Number(
+          ((totalSoldQuantity / totalListedQuantity) * 100).toFixed(2),
+        ),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get seller inventory summary: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('seller/sales-chart')
+  @UseGuards(JwtAuthGuard)
+  async getSellerSalesChart(
+    @Request() req,
+    @Query('range') range: string = '1m',
+  ) {
+    try {
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      if (!Types.ObjectId.isValid(userId.toString())) {
+        throw new BadRequestException('Invalid seller ID format');
+      }
+
+      const sellerId = userId.toString();
+      const sellerObjectId = new Types.ObjectId(sellerId);
+
+      // Validate range parameter
+      const validRanges = ['1w', '1m', '3m', '1y'];
+      if (!validRanges.includes(range)) {
+        throw new BadRequestException(
+          `Invalid range. Must be one of: ${validRanges.join(', ')}`,
+        );
+      }
+
+      // Get all SELL orders for this seller
+      const sellOrders = await this.orderModel.find({
+        userId: sellerObjectId,
+        side: 'SELL',
+      });
+
+      const now = new Date();
+      const buckets: Array<{
+        label: string;
+        start: Date;
+        end: Date;
+        totalQuantity: number;
+        totalValue: number;
+      }> = [];
+
+      // Pre-create buckets based on range
+      if (range === '1w') {
+        // 7 days (current week, Sunday to Saturday)
+        const day = now.getDay(); // 0 = Sunday
+        const weekStart = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() - day,
+        );
+
+        for (let i = 0; i < 7; i++) {
+          const bucketStart = new Date(
+            weekStart.getFullYear(),
+            weekStart.getMonth(),
+            weekStart.getDate() + i,
+          );
+          const bucketEnd = new Date(bucketStart);
+          bucketEnd.setHours(23, 59, 59, 999);
+
+          const dayNames = [
+            'Sunday',
+            'Monday',
+            'Tuesday',
+            'Wednesday',
+            'Thursday',
+            'Friday',
+            'Saturday',
+          ];
+          buckets.push({
+            label: dayNames[i],
+            start: bucketStart,
+            end: bucketEnd,
+            totalQuantity: 0,
+            totalValue: 0,
+          });
+        }
+      } else if (range === '1m') {
+        // 4 weeks in current month
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+        for (let i = 0; i < 4; i++) {
+          const bucketStart = new Date(
+            monthStart.getFullYear(),
+            monthStart.getMonth(),
+            monthStart.getDate() + i * 7,
+          );
+          const bucketEnd = new Date(
+            bucketStart.getFullYear(),
+            bucketStart.getMonth(),
+            bucketStart.getDate() + 6,
+            23,
+            59,
+            59,
+            999,
+          );
+
+          buckets.push({
+            label: `Week ${i + 1}`,
+            start: bucketStart,
+            end: bucketEnd,
+            totalQuantity: 0,
+            totalValue: 0,
+          });
+        }
+      } else if (range === '3m') {
+        // Last 3 months
+        for (let i = 2; i >= 0; i--) {
+          const bucketStart = new Date(
+            now.getFullYear(),
+            now.getMonth() - i,
+            1,
+          );
+          const bucketEnd = new Date(
+            bucketStart.getFullYear(),
+            bucketStart.getMonth() + 1,
+            0,
+            23,
+            59,
+            59,
+            999,
+          );
+
+          const monthNames = [
+            'Jan',
+            'Feb',
+            'Mar',
+            'Apr',
+            'May',
+            'Jun',
+            'Jul',
+            'Aug',
+            'Sep',
+            'Oct',
+            'Nov',
+            'Dec',
+          ];
+          buckets.push({
+            label: monthNames[bucketStart.getMonth()],
+            start: bucketStart,
+            end: bucketEnd,
+            totalQuantity: 0,
+            totalValue: 0,
+          });
+        }
+      } else if (range === '1y') {
+        // 12 months of current year
+        for (let i = 0; i < 12; i++) {
+          const bucketStart = new Date(now.getFullYear(), i, 1);
+          const bucketEnd = new Date(
+            bucketStart.getFullYear(),
+            bucketStart.getMonth() + 1,
+            0,
+            23,
+            59,
+            59,
+            999,
+          );
+
+          const monthNames = [
+            'Jan',
+            'Feb',
+            'Mar',
+            'Apr',
+            'May',
+            'Jun',
+            'Jul',
+            'Aug',
+            'Sep',
+            'Oct',
+            'Nov',
+            'Dec',
+          ];
+          buckets.push({
+            label: monthNames[i],
+            start: bucketStart,
+            end: bucketEnd,
+            totalQuantity: 0,
+            totalValue: 0,
+          });
+        }
+      }
+
+      if (sellOrders.length === 0) {
+        return {
+          sellerId,
+          range,
+          buckets: buckets.map((b) => ({
+            label: b.label,
+            start: b.start,
+            end: b.end,
+            totalQuantity: 0,
+            totalValue: 0,
+          })),
+          totals: {
+            totalQuantity: 0,
+            totalValue: 0,
+          },
+          message: 'No sell orders found for this seller',
+        };
+      }
+
+      const sellOrderIds = sellOrders.map((o) => o._id);
+
+      // Get earliest bucket start for trade filtering
+      const earliestStart = buckets[0].start;
+
+      const tradeFilter: any = {
+        sellOrderId: { $in: sellOrderIds },
+        createdAt: { $gte: earliestStart },
+      };
+
+      const trades = await this.tradeModel.find(tradeFilter).exec();
+
+      // Fill buckets with trade data
+      trades.forEach((trade) => {
+        const tradeDate = new Date((trade as any).createdAt);
+        const qty = Number(trade.quantity) || 0;
+        const value = Number(trade.price) * qty;
+
+        // Find matching bucket
+        const bucket = buckets.find(
+          (b) => tradeDate >= b.start && tradeDate <= b.end,
+        );
+
+        if (bucket) {
+          bucket.totalQuantity += qty;
+          bucket.totalValue += value;
+        }
+      });
+
+      // Calculate overall totals
+      const totals = buckets.reduce(
+        (acc, b) => {
+          acc.totalQuantity += b.totalQuantity;
+          acc.totalValue += b.totalValue;
+          return acc;
+        },
+        { totalQuantity: 0, totalValue: 0 },
+      );
+
+      return {
+        sellerId,
+        range,
+        buckets: buckets.map((b) => ({
+          label: b.label,
+          start: b.start,
+          end: b.end,
+          totalQuantity: b.totalQuantity,
+          totalValue: Number(b.totalValue.toFixed(2)),
+        })),
+        totals: {
+          totalQuantity: totals.totalQuantity,
+          totalValue: Number(totals.totalValue.toFixed(2)),
+        },
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get seller sales chart: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('buyer/inventory-summary')
+  @UseGuards(JwtAuthGuard)
+  async getBuyerInventorySummary(@Request() req) {
+    try {
+      // Extract user ID from JWT token
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      if (!Types.ObjectId.isValid(userId.toString())) {
+        throw new BadRequestException('Invalid buyer ID format');
+      }
+
+      const buyerId = userId.toString();
+      const buyerObjectId = new Types.ObjectId(buyerId);
+
+      // Get all BUY orders for this buyer
+      const buyOrders = await this.orderModel.find({
+        userId: buyerObjectId,
+        side: 'BUY',
+      });
+
+      if (buyOrders.length === 0) {
+        return {
+          buyerId,
+          totalOrders: 0,
+          totalOrderedQuantity: 0,
+          totalPurchasedQuantity: 0,
+          totalPendingQuantity: 0,
+          averageUnitPrice: 0,
+          totalOrderValue: 0,
+          totalSpent: 0,
+          pendingValue: 0,
+          purchasedPercentage: 0,
+          message: 'No buy orders found for this buyer',
+        };
+      }
+
+      const buyOrderIds = buyOrders.map((o) => o._id);
+
+      // Get all trades where the buyer is the buyer (buyOrderId matches our buy orders)
+      const trades = await this.tradeModel
+        .find({
+          buyOrderId: { $in: buyOrderIds },
+        })
+        .exec();
+
+      // Calculate totals
+      let totalOrderedQuantity = 0;
+      let totalPurchasedQuantity = 0;
+      let totalOrderValue = 0;
+      let totalSpent = 0;
+
+      // Sum up ordered quantities from buy orders
+      buyOrders.forEach((order) => {
+        totalOrderedQuantity += order.quantity;
+        totalOrderValue += order.price * order.quantity;
+      });
+
+      // Sum up purchased quantities and values from trades
+      trades.forEach((trade) => {
+        totalPurchasedQuantity += trade.quantity;
+        totalSpent += trade.price * trade.quantity;
+      });
+
+      const totalPendingQuantity = totalOrderedQuantity - totalPurchasedQuantity;
+      const averageUnitPrice =
+        totalOrderedQuantity > 0 ? totalOrderValue / totalOrderedQuantity : 0;
+      const pendingValue = totalOrderValue - totalSpent;
+
+      return {
+        buyerId,
+        totalOrders: buyOrders.length,
+        totalOrderedQuantity,
+        totalPurchasedQuantity,
+        totalPendingQuantity,
+        averageUnitPrice: Number(averageUnitPrice.toFixed(2)),
+        totalOrderValue: Number(totalOrderValue.toFixed(2)),
+        totalSpent: Number(totalSpent.toFixed(2)),
+        pendingValue: Number(pendingValue.toFixed(2)),
+        purchasedPercentage: Number(
+          ((totalPurchasedQuantity / totalOrderedQuantity) * 100).toFixed(2),
+        ),
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get buyer inventory summary: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('buyer/today-summary')
+  @UseGuards(JwtAuthGuard)
+  async getBuyerTodaySummary(@Request() req) {
+    try {
+      // Extract user ID from JWT token
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      if (!Types.ObjectId.isValid(userId.toString())) {
+        throw new BadRequestException('Invalid buyer ID format');
+      }
+
+      const buyerId = userId.toString();
+      const buyerObjectId = new Types.ObjectId(buyerId);
+
+      // Get today's start and end timestamps
+      const today = new Date();
+      const todayStart = new Date(
+        today.getFullYear(),
+        today.getMonth(),
+        today.getDate(),
+        0,
+        0,
+        0,
+        0,
+      );
+      const todayEnd = new Date(
+        today.getFullYear(),
+        today.getMonth(),
+        today.getDate(),
+        23,
+        59,
+        59,
+        999,
+      );
+
+      // Get all BUY orders created today for this buyer
+      const todaysBuyOrders = await this.orderModel.find({
+        userId: buyerObjectId,
+        side: 'BUY',
+        createdAt: { $gte: todayStart, $lte: todayEnd },
+      });
+
+      // Count by status
+      const filledCount = todaysBuyOrders.filter(
+        (o) => o.status === 'FILLED',
+      ).length;
+      const partiallyFilledCount = todaysBuyOrders.filter(
+        (o) => o.status === 'PARTIALLY_FILLED',
+      ).length;
+      const pendingCount = todaysBuyOrders.filter(
+        (o) => o.status === 'OPEN',
+      ).length;
+
+      // Calculate quantities by status
+      let filledQuantity = 0;
+      let partiallyFilledQuantity = 0;
+      let pendingQuantity = 0;
+      let filledValue = 0;
+      let partiallyFilledValue = 0;
+      let pendingValue = 0;
+
+      todaysBuyOrders.forEach((order) => {
+        const qty = order.quantity;
+        const value = order.price * qty;
+
+        if (order.status === 'FILLED') {
+          filledQuantity += qty;
+          filledValue += value;
+        } else if (order.status === 'PARTIALLY_FILLED') {
+          partiallyFilledQuantity += qty;
+          partiallyFilledValue += value;
+        } else if (order.status === 'OPEN') {
+          pendingQuantity += qty;
+          pendingValue += value;
+        }
+      });
+
+      return {
+        buyerId,
+        date: todayStart.toISOString().split('T')[0],
+        filled: {
+          count: filledCount,
+          quantity: filledQuantity,
+          value: Number(filledValue.toFixed(2)),
+        },
+        partiallyFilled: {
+          count: partiallyFilledCount,
+          quantity: partiallyFilledQuantity,
+          value: Number(partiallyFilledValue.toFixed(2)),
+        },
+        pending: {
+          count: pendingCount,
+          quantity: pendingQuantity,
+          value: Number(pendingValue.toFixed(2)),
+        },
+        totals: {
+          totalOrders: todaysBuyOrders.length,
+          totalQuantity: filledQuantity + partiallyFilledQuantity + pendingQuantity,
+          totalValue: Number(
+            (filledValue + partiallyFilledValue + pendingValue).toFixed(2),
+          ),
+        },
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get buyer today summary: ${error.message}`,
+      );
+    }
+  }
+
+  @Get('buyer/purchases-chart')
+  @UseGuards(JwtAuthGuard)
+  async getBuyerPurchasesChart(
+    @Request() req,
+    @Query('range') range: string = '1m',
+  ) {
+    try {
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      if (!Types.ObjectId.isValid(userId.toString())) {
+        throw new BadRequestException('Invalid buyer ID format');
+      }
+
+      const buyerId = userId.toString();
+      const buyerObjectId = new Types.ObjectId(buyerId);
+
+      // Validate range parameter
+      const validRanges = ['1w', '1m', '3m', '1y'];
+      if (!validRanges.includes(range)) {
+        throw new BadRequestException(
+          `Invalid range. Must be one of: ${validRanges.join(', ')}`,
+        );
+      }
+
+      // Fetch BUY orders for this buyer
+      const buyOrders = await this.orderModel.find({
+        userId: buyerObjectId,
+        side: 'BUY',
+      });
+
+      const now = new Date();
+      const buckets: Array<{
+        label: string;
+        start: Date;
+        end: Date;
+        totalQuantity: number;
+        totalValue: number;
+      }> = [];
+
+      // Pre-create buckets based on range
+      if (range === '1w') {
+        const day = now.getDay();
+        const weekStart = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() - day,
+        );
+        const dayNames = [
+          'Sunday',
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday',
+        ];
+        for (let i = 0; i < 7; i++) {
+          const bucketStart = new Date(
+            weekStart.getFullYear(),
+            weekStart.getMonth(),
+            weekStart.getDate() + i,
+          );
+          const bucketEnd = new Date(bucketStart);
+          bucketEnd.setHours(23, 59, 59, 999);
+          buckets.push({
+            label: dayNames[i],
+            start: bucketStart,
+            end: bucketEnd,
+            totalQuantity: 0,
+            totalValue: 0,
+          });
+        }
+      } else if (range === '1m') {
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        for (let i = 0; i < 4; i++) {
+          const bucketStart = new Date(
+            monthStart.getFullYear(),
+            monthStart.getMonth(),
+            monthStart.getDate() + i * 7,
+          );
+          const bucketEnd = new Date(
+            bucketStart.getFullYear(),
+            bucketStart.getMonth(),
+            bucketStart.getDate() + 6,
+            23,
+            59,
+            59,
+            999,
+          );
+          buckets.push({
+            label: `Week ${i + 1}`,
+            start: bucketStart,
+            end: bucketEnd,
+            totalQuantity: 0,
+            totalValue: 0,
+          });
+        }
+      } else if (range === '3m') {
+        for (let i = 2; i >= 0; i--) {
+          const bucketStart = new Date(
+            now.getFullYear(),
+            now.getMonth() - i,
+            1,
+          );
+          const bucketEnd = new Date(
+            bucketStart.getFullYear(),
+            bucketStart.getMonth() + 1,
+            0,
+            23,
+            59,
+            59,
+            999,
+          );
+
+          const monthNames = [
+            'Jan',
+            'Feb',
+            'Mar',
+            'Apr',
+            'May',
+            'Jun',
+            'Jul',
+            'Aug',
+            'Sep',
+            'Oct',
+            'Nov',
+            'Dec',
+          ];
+          buckets.push({
+            label: monthNames[bucketStart.getMonth()],
+            start: bucketStart,
+            end: bucketEnd,
+            totalQuantity: 0,
+            totalValue: 0,
+          });
+        }
+      } else if (range === '1y') {
+        for (let i = 0; i < 12; i++) {
+          const bucketStart = new Date(now.getFullYear(), i, 1);
+          const bucketEnd = new Date(
+            bucketStart.getFullYear(),
+            bucketStart.getMonth() + 1,
+            0,
+            23,
+            59,
+            59,
+            999,
+          );
+          const monthNames = [
+            'Jan',
+            'Feb',
+            'Mar',
+            'Apr',
+            'May',
+            'Jun',
+            'Jul',
+            'Aug',
+            'Sep',
+            'Oct',
+            'Nov',
+            'Dec',
+          ];
+          buckets.push({
+            label: monthNames[i],
+            start: bucketStart,
+            end: bucketEnd,
+            totalQuantity: 0,
+            totalValue: 0,
+          });
+        }
+      }
+
+      if (buyOrders.length === 0) {
+        return {
+          buyerId,
+          range,
+          buckets: buckets.map((b) => ({
+            label: b.label,
+            start: b.start,
+            end: b.end,
+            totalQuantity: 0,
+            totalValue: 0,
+          })),
+          totals: {
+            totalQuantity: 0,
+            totalValue: 0,
+          },
+          message: 'No buy orders found for this buyer',
+        };
+      }
+
+      const buyOrderIds = buyOrders.map((o) => o._id);
+
+      // Only fetch trades within our precomputed window
+      const earliestStart = buckets[0].start;
+      const tradeFilter: any = {
+        buyOrderId: { $in: buyOrderIds },
+        createdAt: { $gte: earliestStart },
+      };
+      const trades = await this.tradeModel.find(tradeFilter).exec();
+
+      // Fill buckets from trades
+      trades.forEach((trade) => {
+        const tradeDate = new Date((trade as any).createdAt);
+        const qty = Number(trade.quantity) || 0;
+        const value = Number(trade.price) * qty;
+        const bucket = buckets.find(
+          (b) => tradeDate >= b.start && tradeDate <= b.end,
+        );
+        if (bucket) {
+          bucket.totalQuantity += qty;
+          bucket.totalValue += value;
+        }
+      });
+
+      const totals = buckets.reduce(
+        (acc, b) => {
+          acc.totalQuantity += b.totalQuantity;
+          acc.totalValue += b.totalValue;
+          return acc;
+        },
+        { totalQuantity: 0, totalValue: 0 },
+      );
+
+      return {
+        buyerId,
+        range,
+        buckets: buckets.map((b) => ({
+          label: b.label,
+          start: b.start,
+          end: b.end,
+          totalQuantity: b.totalQuantity,
+          totalValue: Number(b.totalValue.toFixed(2)),
+        })),
+        totals: {
+          totalQuantity: totals.totalQuantity,
+          totalValue: Number(totals.totalValue.toFixed(2)),
+        },
+      };
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get buyer purchases chart: ${error.message}`,
+      );
+    }
   }
 }

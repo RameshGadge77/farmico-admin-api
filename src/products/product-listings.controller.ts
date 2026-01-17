@@ -176,6 +176,18 @@ export class ProductListingsController {
     return this.listingsService.getUserAvailableUnitsSum(userId, productId);
   }
 
+  @Get('me/product/:productId/available-units-sum')
+  @UseGuards(JwtAuthGuard)
+  async getMyAvailableUnitsSum(
+    @Param('productId') productId: string,
+    @Request() req,
+  ) {
+    return this.listingsService.getUserAvailableUnitsSum(
+      req.user._id,
+      productId,
+    );
+  }
+
   @Get(':id')
   async findOne(@Param('id') id: string) {
     return this.listingsService.findOne(id);
@@ -205,7 +217,7 @@ export class ProductListingsController {
     return this.listingsService.update(
       id,
       updateListingDto,
-      req.user.id,
+      req.user._id,
       files,
     );
   }
@@ -250,7 +262,7 @@ export class ProductListingsController {
   ) {
     return this.listingsService.purchase(
       id,
-      req.user.id,
+      req.user._id,
       purchaseData.quantity,
       purchaseData.notes,
     );
