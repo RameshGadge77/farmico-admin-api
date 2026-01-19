@@ -2305,6 +2305,7 @@ export class OrderbookController {
         end: Date;
         totalQuantity: number;
         totalValue: number;
+        orders: number;
       }> = [];
 
       // Pre-create buckets based on range
@@ -2341,6 +2342,7 @@ export class OrderbookController {
             end: bucketEnd,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           });
         }
       } else if (range === '1m') {
@@ -2369,6 +2371,7 @@ export class OrderbookController {
             end: bucketEnd,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           });
         }
       } else if (range === '3m') {
@@ -2409,6 +2412,7 @@ export class OrderbookController {
             end: bucketEnd,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           });
         }
       } else if (range === '1y') {
@@ -2445,6 +2449,7 @@ export class OrderbookController {
             end: bucketEnd,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           });
         }
       }
@@ -2459,10 +2464,12 @@ export class OrderbookController {
             end: b.end,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           })),
           totals: {
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           },
           message: 'No sell orders found for this seller',
         };
@@ -2481,30 +2488,42 @@ export class OrderbookController {
       const trades = await this.tradeModel.find(tradeFilter).exec();
 
       // Fill buckets with trade data
+      const bucketOrderCounts = new Map<number, Set<string>>();
+      buckets.forEach((_, idx) => bucketOrderCounts.set(idx, new Set()));
+
       trades.forEach((trade) => {
         const tradeDate = new Date((trade as any).createdAt);
         const qty = Number(trade.quantity) || 0;
         const value = Number(trade.price) * qty;
 
         // Find matching bucket
-        const bucket = buckets.find(
+        const bucketIdx = buckets.findIndex(
           (b) => tradeDate >= b.start && tradeDate <= b.end,
         );
 
-        if (bucket) {
+        if (bucketIdx !== -1) {
+          const bucket = buckets[bucketIdx];
           bucket.totalQuantity += qty;
           bucket.totalValue += value;
+          bucketOrderCounts.get(bucketIdx).add(trade.sellOrderId.toString());
         }
       });
 
+      buckets.forEach((bucket, idx) => {
+        bucket.orders = bucketOrderCounts.get(idx).size;
+      });
+
       // Calculate overall totals
+      const allOrderIds = new Set<string>();
+      trades.forEach((trade) => allOrderIds.add(trade.sellOrderId.toString()));
       const totals = buckets.reduce(
         (acc, b) => {
           acc.totalQuantity += b.totalQuantity;
           acc.totalValue += b.totalValue;
+          acc.orders = allOrderIds.size;
           return acc;
         },
-        { totalQuantity: 0, totalValue: 0 },
+        { totalQuantity: 0, totalValue: 0, orders: 0 },
       );
 
       return {
@@ -2516,10 +2535,12 @@ export class OrderbookController {
           end: b.end,
           totalQuantity: b.totalQuantity,
           totalValue: Number(b.totalValue.toFixed(2)),
+          orders: b.orders,
         })),
         totals: {
           totalQuantity: totals.totalQuantity,
           totalValue: Number(totals.totalValue.toFixed(2)),
+          orders: totals.orders,
         },
       };
     } catch (error) {
@@ -2566,6 +2587,7 @@ export class OrderbookController {
           totalSpent: 0,
           pendingValue: 0,
           purchasedPercentage: 0,
+          orders: 0,
           message: 'No buy orders found for this buyer',
         };
       }
@@ -2597,11 +2619,16 @@ export class OrderbookController {
         totalSpent += trade.price * trade.quantity;
       });
 
-      const totalPendingQuantity = totalOrderedQuantity - totalPurchasedQuantity;
+      const totalPendingQuantity =
+        totalOrderedQuantity - totalPurchasedQuantity;
       const averageUnitPrice =
         totalOrderedQuantity > 0 ? totalOrderValue / totalOrderedQuantity : 0;
       const pendingValue = totalOrderValue - totalSpent;
 
+      const filledOrders =
+        trades.length > 0
+          ? new Set(trades.map((t) => t.buyOrderId.toString())).size
+          : 0;
       return {
         buyerId,
         totalOrders: buyOrders.length,
@@ -2615,6 +2642,7 @@ export class OrderbookController {
         purchasedPercentage: Number(
           ((totalPurchasedQuantity / totalOrderedQuantity) * 100).toFixed(2),
         ),
+        orders: filledOrders,
       };
     } catch (error) {
       throw new BadRequestException(
@@ -2712,23 +2740,28 @@ export class OrderbookController {
           count: filledCount,
           quantity: filledQuantity,
           value: Number(filledValue.toFixed(2)),
+          orders: filledCount,
         },
         partiallyFilled: {
           count: partiallyFilledCount,
           quantity: partiallyFilledQuantity,
           value: Number(partiallyFilledValue.toFixed(2)),
+          orders: partiallyFilledCount,
         },
         pending: {
           count: pendingCount,
           quantity: pendingQuantity,
           value: Number(pendingValue.toFixed(2)),
+          orders: pendingCount,
         },
         totals: {
           totalOrders: todaysBuyOrders.length,
-          totalQuantity: filledQuantity + partiallyFilledQuantity + pendingQuantity,
+          totalQuantity:
+            filledQuantity + partiallyFilledQuantity + pendingQuantity,
           totalValue: Number(
             (filledValue + partiallyFilledValue + pendingValue).toFixed(2),
           ),
+          orders: todaysBuyOrders.length,
         },
       };
     } catch (error) {
@@ -2780,6 +2813,7 @@ export class OrderbookController {
         end: Date;
         totalQuantity: number;
         totalValue: number;
+        orders: number;
       }> = [];
 
       // Pre-create buckets based on range
@@ -2813,6 +2847,7 @@ export class OrderbookController {
             end: bucketEnd,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           });
         }
       } else if (range === '1m') {
@@ -2838,6 +2873,7 @@ export class OrderbookController {
             end: bucketEnd,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           });
         }
       } else if (range === '3m') {
@@ -2877,6 +2913,7 @@ export class OrderbookController {
             end: bucketEnd,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           });
         }
       } else if (range === '1y') {
@@ -2911,6 +2948,7 @@ export class OrderbookController {
             end: bucketEnd,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           });
         }
       }
@@ -2925,10 +2963,12 @@ export class OrderbookController {
             end: b.end,
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           })),
           totals: {
             totalQuantity: 0,
             totalValue: 0,
+            orders: 0,
           },
           message: 'No buy orders found for this buyer',
         };
@@ -2945,26 +2985,38 @@ export class OrderbookController {
       const trades = await this.tradeModel.find(tradeFilter).exec();
 
       // Fill buckets from trades
+      const bucketOrderCounts = new Map<number, Set<string>>();
+      buckets.forEach((_, idx) => bucketOrderCounts.set(idx, new Set()));
+
       trades.forEach((trade) => {
         const tradeDate = new Date((trade as any).createdAt);
         const qty = Number(trade.quantity) || 0;
         const value = Number(trade.price) * qty;
-        const bucket = buckets.find(
+        const bucketIdx = buckets.findIndex(
           (b) => tradeDate >= b.start && tradeDate <= b.end,
         );
-        if (bucket) {
+        if (bucketIdx !== -1) {
+          const bucket = buckets[bucketIdx];
           bucket.totalQuantity += qty;
           bucket.totalValue += value;
+          bucketOrderCounts.get(bucketIdx).add(trade.buyOrderId.toString());
         }
       });
 
+      buckets.forEach((bucket, idx) => {
+        bucket.orders = bucketOrderCounts.get(idx).size;
+      });
+
+      const allOrderIds = new Set<string>();
+      trades.forEach((trade) => allOrderIds.add(trade.buyOrderId.toString()));
       const totals = buckets.reduce(
         (acc, b) => {
           acc.totalQuantity += b.totalQuantity;
           acc.totalValue += b.totalValue;
+          acc.orders = allOrderIds.size;
           return acc;
         },
-        { totalQuantity: 0, totalValue: 0 },
+        { totalQuantity: 0, totalValue: 0, orders: 0 },
       );
 
       return {
@@ -2976,10 +3028,12 @@ export class OrderbookController {
           end: b.end,
           totalQuantity: b.totalQuantity,
           totalValue: Number(b.totalValue.toFixed(2)),
+          orders: b.orders,
         })),
         totals: {
           totalQuantity: totals.totalQuantity,
           totalValue: Number(totals.totalValue.toFixed(2)),
+          orders: totals.orders,
         },
       };
     } catch (error) {
