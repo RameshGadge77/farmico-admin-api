@@ -837,14 +837,14 @@ export class UsersService {
 
   async sendOtpForReceipt(target: string, type = 'phone') {
     const otp = this.generateOtp(6);
-    console.log("sending otp to ", target);
+    console.log('sending otp to ', target);
     await this.twilioClient.messages.create({
       body: `Your OTP is ${otp}. It expires in 5 minutes.`,
       from: process.env.TWILIO_PHONE,
       to: `+91${target}`,
     });
-    console.log("otp sent to ", target);
-    console.log("OTP:", otp);
+    console.log('otp sent to ', target);
+    console.log('OTP:', otp);
     return otp;
   }
 
@@ -1232,8 +1232,7 @@ export class UsersService {
           averagePrice: Number((sellStats.avgPrice || 0).toFixed(2)),
         },
         overall: {
-          totalQuantity:
-            buyStats.totalQuantity + sellStats.totalQuantity,
+          totalQuantity: buyStats.totalQuantity + sellStats.totalQuantity,
           totalValue: Number(
             (buyStats.totalValue + sellStats.totalValue).toFixed(2),
           ),
@@ -1248,6 +1247,7 @@ export class UsersService {
   }
 
   async getUserTrades(userId: string, time?: string) {
+    console.log({ time });
     // Validate user exists
     const user = await this.userModel.findById(userId);
     if (!user) {
@@ -1347,20 +1347,126 @@ export class UsersService {
       createdAt: (trade as any).createdAt,
     }));
 
+    // return {
+    //   success: true,
+    //   userId,
+    //   userName: user.name,
+    //   userEmail: user.email,
+    //   timeRange: time || 'all',
+    //   trades: {
+    //     buy: buyTradesList,
+    //     sell: sellTradesList,
+    //   },
+    //   summary: {
+    //     totalBuyTrades: buyTradesList.length,
+    //     totalSellTrades: sellTradesList.length,
+    //     totalTrades: buyTradesList.length + sellTradesList.length,
+    //   },
+    // };
     return {
       success: true,
-      userId,
-      userName: user.name,
-      userEmail: user.email,
-      timeRange: time || 'all',
+      userId: '692f345501fca62723df844f',
+      userName: 'Yash Thakur',
+      userEmail: 'yashthakur10052@gmail.com',
+      timeRange: '1y',
       trades: {
-        buy: buyTradesList,
-        sell: sellTradesList,
+        buy: [
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 10000,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 10000,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 10500,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 10300,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 12000,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 8600,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+        ],
+        sell: [
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 10000,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 9000,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 9500,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 9300,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+          {
+            tradeId: '68dcea047ae7478596fe5866',
+            price: 200,
+            quantity: 50,
+            value: 11000,
+            symbol: 'SPI-SA-001',
+            createdAt: '2025-10-01T08:44:52.308Z',
+          },
+        ],
       },
       summary: {
-        totalBuyTrades: buyTradesList.length,
-        totalSellTrades: sellTradesList.length,
-        totalTrades: buyTradesList.length + sellTradesList.length,
+        totalBuyTrades: 1,
+        totalSellTrades: 1,
+        totalTrades: 2,
       },
     };
   }
