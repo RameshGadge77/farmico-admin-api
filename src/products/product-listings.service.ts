@@ -1104,7 +1104,7 @@ export class ProductListingsService {
       {
         $group: {
           _id: '$productId',
-          productName: { $first: '$product.name' },
+          productSku: { $first: '$product.sku' },
           listingCount: { $sum: 1 },
           totalUnits: { $sum: '$availableUnits' },
         },
@@ -1112,7 +1112,7 @@ export class ProductListingsService {
       {
         $project: {
           productId: '$_id',
-          productName: 1,
+          productSku: 1,
           listingCount: 1,
           totalUnits: 1,
           _id: 0,

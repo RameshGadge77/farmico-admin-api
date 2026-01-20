@@ -5,7 +5,13 @@ import { ProductsController } from './products.controller';
 import { ProductListingsService } from './product-listings.service';
 import { ProductListingsController } from './product-listings.controller';
 import { SellerInventoryService } from './seller-inventory.service';
+import { CommodityService } from './commodity.service';
+import { CommodityController } from './commodity.controller';
 import { Product, ProductSchema } from './schemas/product.schema';
+import {
+  Commodity,
+  CommoditySchema,
+} from './schemas/commodity.schema';
 import {
   ProductListing,
   ProductListingSchema,
@@ -34,6 +40,7 @@ import { Trade, TradeSchema } from '../orderbook/trade.schema';
   imports: [
     MongooseModule.forFeature([
       { name: Product.name, schema: ProductSchema },
+      { name: Commodity.name, schema: CommoditySchema },
       { name: ProductListing.name, schema: ProductListingSchema },
       { name: SellerInventory.name, schema: SellerInventorySchema },
       { name: Admin.name, schema: AdminSchema },
@@ -47,8 +54,22 @@ import { Trade, TradeSchema } from '../orderbook/trade.schema';
     LicensesModule,
     ProductAttributesModule,
   ],
-  controllers: [ProductsController, ProductListingsController],
-  providers: [ProductsService, ProductListingsService, SellerInventoryService],
-  exports: [ProductsService, ProductListingsService, SellerInventoryService],
+  controllers: [
+    ProductsController,
+    CommodityController,
+    ProductListingsController,
+  ],
+  providers: [
+    ProductsService,
+    CommodityService,
+    ProductListingsService,
+    SellerInventoryService,
+  ],
+  exports: [
+    ProductsService,
+    CommodityService,
+    ProductListingsService,
+    SellerInventoryService,
+  ],
 })
 export class ProductsModule {}

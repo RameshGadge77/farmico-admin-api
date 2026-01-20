@@ -10,6 +10,7 @@ import { ProductDto, ProductFilterDto } from './dto/product.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
 import { ProductAttribute } from '../product-attributes/schemas/attribute.schema';
+import { Commodity } from './schemas/commodity.schema';
 import { ProductListing } from './schemas/product-listing.schema';
 import { StorageUnit } from '../storage/schemas/storage-unit.schema';
 import { Trade } from '../orderbook/trade.schema';
@@ -18,6 +19,8 @@ import { Trade } from '../orderbook/trade.schema';
 export class ProductsService {
   constructor(
     @InjectModel(Product.name) private productModel: Model<Product>,
+    @InjectModel(Commodity.name)
+    private commodityModel: Model<Commodity>,
     @InjectModel(ProductAttribute.name)
     private attributeModel: Model<ProductAttribute>,
     @InjectModel(ProductListing.name)
@@ -30,10 +33,17 @@ export class ProductsService {
   ) {}
 
   private async generateSKU(
+    commodityId: string,
     categoryId: string,
     packagingUnitId: string,
+    qualityTypeId: string,
   ): Promise<string> {
     // Validate ObjectIds before querying
+    if (!Types.ObjectId.isValid(commodityId)) {
+      throw new BadRequestException(
+        `Invalid product category ID format: ${commodityId}`,
+      );
+    }
     if (!Types.ObjectId.isValid(categoryId)) {
       throw new BadRequestException(
         `Invalid category ID format: ${categoryId}`,
@@ -44,19 +54,37 @@ export class ProductsService {
         `Invalid packaging unit ID format: ${packagingUnitId}`,
       );
     }
-
-    const [category, packagingUnit] = await Promise.all([
-      this.attributeModel.findById(categoryId),
-      this.attributeModel.findById(packagingUnitId),
-    ]);
-
-    if (!category || !packagingUnit) {
-      throw new BadRequestException('Invalid category or packaging type');
+    if (!Types.ObjectId.isValid(qualityTypeId)) {
+      throw new BadRequestException(
+        `Invalid quality type ID format: ${qualityTypeId}`,
+      );
     }
 
-    // Get category prefix (2-3 chars)
+    const [commodity, category, packagingUnit, qualityType] =
+      await Promise.all([
+        this.commodityModel.findById(commodityId),
+        this.attributeModel.findById(categoryId),
+        this.attributeModel.findById(packagingUnitId),
+        this.attributeModel.findById(qualityTypeId),
+      ]);
+
+    if (!commodity) {
+      throw new BadRequestException('Invalid product category');
+    }
+    if (!category || !packagingUnit || !qualityType) {
+      throw new BadRequestException(
+        'Invalid category, packaging type, or quality type',
+      );
+    }
+
+    // Get product category prefix (2-3 chars from product category name like "clove")
+    const commodityPrefix = commodity.name
+      .substring(0, Math.min(3, commodity.name.length))
+      .toUpperCase();
+
+    // Get category attribute prefix (1-2 chars)
     const categoryPrefix = category.name
-      .substring(0, Math.min(3, category.name.length))
+      .substring(0, Math.min(2, category.name.length))
       .toUpperCase();
 
     // Get packaging type prefix (1-2 chars)
@@ -64,8 +92,13 @@ export class ProductsService {
       .substring(0, Math.min(2, packagingUnit.name.length))
       .toUpperCase();
 
-    // Create base prefix with category and packaging type
-    const basePrefix = `${categoryPrefix}-${packagingPrefix}`;
+    // Get quality type prefix (1 char)
+    const qualityPrefix = qualityType.name.substring(0, 1).toUpperCase();
+
+    // Create base prefix with product category + attributes
+    // Format: PRODUCTCATEGORY-CATEGORY-PACKAGING-QUALITY-NUMBER
+    // Example: CLO-SP-KG-A-001 (Clove - Spice - Kilogram - A Grade)
+    const basePrefix = `${commodityPrefix}-${categoryPrefix}-${packagingPrefix}-${qualityPrefix}`;
 
     // Find the last SKU with this prefix
     const lastProduct = await this.productModel
@@ -89,15 +122,37 @@ export class ProductsService {
     adminId: string,
     files?: Express.Multer.File[],
   ) {
+    // Fetch all attributes to generate name and SKU
+    const [commodity, category, packagingUnit, qualityType] =
+      await Promise.all([
+        this.commodityModel.findById(productDto.commodity),
+        this.attributeModel.findById(productDto.category),
+        this.attributeModel.findById(productDto.packagingUnit),
+        this.attributeModel.findById(productDto.qualityType),
+      ]);
+
+    if (!commodity) {
+      throw new BadRequestException('Invalid product category');
+    }
+    if (!category || !packagingUnit || !qualityType) {
+      throw new BadRequestException(
+        'Invalid category, packaging type, or quality type',
+      );
+    }
+
+    // Generate SKU if not provided
     if (!productDto.sku) {
       productDto.sku = await this.generateSKU(
+        productDto.commodity,
         productDto.category,
         productDto.packagingUnit,
+        productDto.qualityType,
       );
     }
 
     const productData = {
       ...productDto,
+      commodity: new Types.ObjectId(productDto.commodity),
       packagingUnit: new Types.ObjectId(productDto.packagingUnit),
       category: new Types.ObjectId(productDto.category),
       qualityType: new Types.ObjectId(productDto.qualityType),
@@ -146,10 +201,7 @@ export class ProductsService {
 
     const query: any = {};
     if (search) {
-      query.$or = [
-        { name: new RegExp(search, 'i') },
-        { sku: new RegExp(search, 'i') },
-      ];
+      query.sku = new RegExp(search, 'i');
     }
 
     console.log('Filter params:', {
@@ -356,6 +408,11 @@ export class ProductsService {
       const [products, total] = await Promise.all([
         this.productModel
           .find(query)
+          .populate({
+            path: 'commodity',
+            select: 'name description',
+            model: 'Commodity',
+          })
           .populate({
             path: 'packagingUnit',
             select: 'name value type defaultQuantity',
@@ -662,11 +719,12 @@ export class ProductsService {
 
   async getCommodities(): Promise<any> {
     try {
-      // Get product names only
+      // Get products with their categories
       const products = await this.productModel
         .find({})
-        .select('name _id')
-        .sort({ name: 1 })
+        .select('sku commodity _id')
+        .populate('commodity', 'name')
+        .sort({ sku: 1 })
         .exec();
 
       console.log('Found commodities:', products);
@@ -676,13 +734,13 @@ export class ProductsService {
       const seenNames = new Set();
 
       products.forEach((product) => {
-        const productName = product.name?.trim();
+        const categoryName = (product as any).commodity?.name?.trim();
 
-        if (productName && !seenNames.has(productName.toLowerCase())) {
-          seenNames.add(productName.toLowerCase());
+        if (categoryName && !seenNames.has(categoryName.toLowerCase())) {
+          seenNames.add(categoryName.toLowerCase());
           uniqueCommodities.push({
-            _id: product._id,
-            name: productName,
+            _id: (product as any).commodity._id,
+            name: categoryName,
           });
         }
       });
@@ -804,6 +862,7 @@ export class ProductsService {
 
     const product = await this.productModel
       .findById(id)
+      .populate('commodity')
       .populate('packagingUnit')
       .populate('category')
       .populate('qualityType')
@@ -882,6 +941,16 @@ export class ProductsService {
 
     // Prepare update data
     const updateData: any = { ...productDto };
+
+    // Handle commodity update if provided
+    if (productDto.commodity) {
+      if (!Types.ObjectId.isValid(productDto.commodity)) {
+        throw new BadRequestException('Invalid product category ID provided');
+      }
+      updateData.commodity = new Types.ObjectId(
+        productDto.commodity,
+      );
+    }
 
     // Handle packagingUnit update if provided
     if (productDto.packagingUnit) {

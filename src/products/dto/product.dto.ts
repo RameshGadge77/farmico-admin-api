@@ -14,10 +14,6 @@ import { Transform } from 'class-transformer';
 
 export class ProductDto {
   @IsString()
-  @IsNotEmpty()
-  name: string;
-
-  @IsString()
   @IsOptional()
   @Transform(({ value }) => {
     // If value is empty string or null/undefined, return undefined
@@ -38,6 +34,10 @@ export class ProductDto {
   @Transform(({ value }) => parseInt(value, 10))
   @Transform(({ value }) => parseInt(value, 10))
   lowestTradeableUnit: number;
+
+  @IsMongoId()
+  @IsNotEmpty()
+  commodity: string;
 
   @IsMongoId()
   @IsNotEmpty()
@@ -101,10 +101,6 @@ export class ProductFilterDto extends PaginationDto {
 
 export class UpdateProductDto {
   @IsOptional()
-  @IsString()
-  name?: string;
-
-  @IsOptional()
   @Transform(({ value }) => {
     if (value === undefined || value === null || value === '') {
       return undefined;
@@ -121,6 +117,10 @@ export class UpdateProductDto {
   @IsNumber()
   @Min(1)
   lowestTradeableUnit?: number;
+
+  @IsOptional()
+  @IsMongoId()
+  commodity?: string;
 
   @IsOptional()
   @IsMongoId()

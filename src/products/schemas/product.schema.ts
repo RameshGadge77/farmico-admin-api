@@ -4,13 +4,13 @@ import { Document, Types } from 'mongoose';
 @Schema({ timestamps: true })
 export class Product extends Document {
   @Prop({ required: true })
-  name: string;
-
-  @Prop({ required: true })
   sku: string;
 
   @Prop({ required: true })
   lowestTradeableUnit: number;
+
+  @Prop({ type: Types.ObjectId, ref: 'Commodity', required: true })
+  commodity: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'ProductAttribute', required: true })
   packagingUnit: Types.ObjectId;
@@ -32,7 +32,7 @@ export const ProductSchema = SchemaFactory.createForClass(Product);
 
 // Ensure indexes are created
 ProductSchema.index({ sku: 1 }, { unique: true });
-ProductSchema.index({ name: 1 });
+ProductSchema.index({ commodity: 1 });
 ProductSchema.index({ packagingUnit: 1 });
 ProductSchema.index({ category: 1 });
 ProductSchema.index({ qualityType: 1 });
