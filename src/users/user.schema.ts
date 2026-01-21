@@ -8,6 +8,9 @@ export class User {
   @Prop({ required: false, nullable: true })
   name: string;
 
+  @Prop({ required: false, nullable: true })
+  profilePicture: string;
+
   @Prop({ required: false })
   fullName: string;
 

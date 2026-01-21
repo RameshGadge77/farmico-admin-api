@@ -108,3 +108,25 @@ export class AdminGrantLicenseDto {
   @IsOptional()
   notes?: string;
 }
+
+export class UpgradeLicenseDto {
+  @IsEnum(LicenseType)
+  @IsNotEmpty()
+  type: LicenseType;
+
+  @IsNumber()
+  @Min(0)
+  price: number;
+
+  @IsNumber()
+  @Min(1)
+  durationInMonths: number;
+
+  @IsString()
+  @IsOptional()
+  documentUrl?: string;
+
+  @IsString()
+  @IsOptional()
+  notes?: string;
+}

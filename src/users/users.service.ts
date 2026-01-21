@@ -961,6 +961,19 @@ export class UsersService {
     };
   }
 
+  async updateProfilePicture(
+    userId: string,
+    profilePictureUrl: string,
+  ): Promise<User> {
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    user.profilePicture = profilePictureUrl;
+    return user.save();
+  }
+
   async resetPassword(data: ResetPasswordDto) {
     const user = await this.userModel.findOne({
       [data.type]: data.target.toLowerCase(),

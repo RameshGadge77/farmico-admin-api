@@ -17,6 +17,7 @@ import {
   LicenseFilterDto,
   RenewLicenseDto,
   AdminGrantLicenseDto,
+  UpgradeLicenseDto,
 } from './license.dto';
 import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
@@ -32,6 +33,12 @@ export class LicensesController {
   @UseGuards(JwtUserAuthGuard)
   create(@Body() createLicenseDto: CreateLicenseDto, @Request() req) {
     return this.licensesService.create(createLicenseDto, req.user._id);
+  }
+
+  @Post('upgrade')
+  @UseGuards(JwtUserAuthGuard)
+  upgrade(@Body() upgradeLicenseDto: UpgradeLicenseDto, @Request() req) {
+    return this.licensesService.upgrade(upgradeLicenseDto, req.user._id);
   }
 
   @Get()

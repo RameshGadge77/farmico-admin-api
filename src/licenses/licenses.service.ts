@@ -14,6 +14,7 @@ import {
   LicenseFilterDto,
   RenewLicenseDto,
   AdminGrantLicenseDto,
+  UpgradeLicenseDto,
 } from './license.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 
@@ -48,6 +49,42 @@ export class LicensesService {
     });
 
     const savedLicense = await license.save();
+
+    // Update user's activeLicense field
+    await this.updateUserActiveLicense(userId, savedLicense._id.toString());
+
+    return savedLicense;
+  }
+
+  async upgrade(
+    upgradeLicenseDto: UpgradeLicenseDto,
+    userId: string,
+  ): Promise<License> {
+    // Find the user's current active license
+    const existingActiveLicense = await this.licenseModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: LicenseStatus.ACTIVE,
+    });
+
+    if (!existingActiveLicense) {
+      throw new NotFoundException(
+        'No active license found to upgrade. Please create a license first.',
+      );
+    }
+
+    // Deactivate the existing license
+    existingActiveLicense.status = LicenseStatus.EXPIRED;
+    await existingActiveLicense.save();
+
+    // Create the upgraded license
+    const upgradedLicense = new this.licenseModel({
+      ...upgradeLicenseDto,
+      userId: new Types.ObjectId(userId),
+      issueDate: new Date(),
+      status: LicenseStatus.ACTIVE,
+    });
+
+    const savedLicense = await upgradedLicense.save();
 
     // Update user's activeLicense field
     await this.updateUserActiveLicense(userId, savedLicense._id.toString());

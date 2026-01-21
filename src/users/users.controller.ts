@@ -436,6 +436,40 @@ export class UsersController {
     return this.usersService.loginUser(loginDto);
   }
 
+  @Post('me/profile-picture')
+  @UseGuards(JwtUserAuthGuard)
+  @UseInterceptors(
+    FileInterceptor('profilePicture', {
+      fileFilter: (req, file, callback) => {
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+        if (!allowedTypes.includes(file.mimetype)) {
+          return callback(
+            new BadRequestException('Only JPEG, PNG or WEBP images are allowed'),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+      limits: { fileSize: 3 * 1024 * 1024 }, // 3MB limit
+    }),
+  )
+  async uploadProfilePicture(
+    @UploadedFile() file: Express.Multer.File,
+    @Request() req: any,
+  ) {
+    if (!file) {
+      throw new BadRequestException('profilePicture file is required');
+    }
+
+    const url = await this.s3Service.uploadFile(
+      file.buffer,
+      file.originalname,
+      file.mimetype,
+    );
+
+    return this.usersService.updateProfilePicture(req.user._id, url);
+  }
+
   @Post('reset-password')
   async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
     return this.usersService.resetPassword(resetPasswordDto);
