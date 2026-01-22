@@ -33,8 +33,15 @@ async function bootstrap() {
       'http://localhost:8081',
     ], // Local and production URLs
     // origin: '*',
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], // Include OPTIONS for preflight
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'], // Include OPTIONS for preflight
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Accept',
+      'Origin',
+      'X-Requested-With',
+    ],
+    exposedHeaders: ['Content-Disposition'],
     credentials: true, // If you're using cookies/tokens
   });
   // app.enableCors();

@@ -436,6 +436,16 @@ export class UsersController {
     return this.usersService.loginUser(loginDto);
   }
 
+  @Get('me/profile-picture')
+  @UseGuards(JwtUserAuthGuard)
+  async checkProfilePictureRoute(@Request() req: any) {
+    return {
+      message: 'Profile picture endpoint is working',
+      userId: req.user._id,
+      route: '/users/me/profile-picture',
+    };
+  }
+
   @Post('me/profile-picture')
   @UseGuards(JwtUserAuthGuard)
   @UseInterceptors(
@@ -444,7 +454,9 @@ export class UsersController {
         const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
         if (!allowedTypes.includes(file.mimetype)) {
           return callback(
-            new BadRequestException('Only JPEG, PNG or WEBP images are allowed'),
+            new BadRequestException(
+              'Only JPEG, PNG or WEBP images are allowed',
+            ),
             false,
           );
         }
@@ -457,15 +469,27 @@ export class UsersController {
     @UploadedFile() file: Express.Multer.File,
     @Request() req: any,
   ) {
+    console.log('[uploadProfilePicture] Endpoint hit');
+    console.log('[uploadProfilePicture] User ID:', req.user._id);
+    console.log('[uploadProfilePicture] File received:', !!file);
+    
     if (!file) {
       throw new BadRequestException('profilePicture file is required');
     }
+
+    console.log('[uploadProfilePicture] File details:', {
+      filename: file.originalname,
+      mimetype: file.mimetype,
+      size: file.size,
+    });
 
     const url = await this.s3Service.uploadFile(
       file.buffer,
       file.originalname,
       file.mimetype,
     );
+
+    console.log('[uploadProfilePicture] File uploaded to:', url);
 
     return this.usersService.updateProfilePicture(req.user._id, url);
   }
