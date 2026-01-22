@@ -19,6 +19,15 @@ export class Order extends Document {
   @Prop({ required: true })
   symbol: string;
 
+  @Prop({ nullable: true })
+  grn: string;
+
+  @Prop({ type: Boolean, required: true, default: false })
+  retained: boolean;
+
+  @Prop({ type: Boolean, required: true, default: false })
+  dispatched: boolean;
+
   @Prop({ enum: ['BUY', 'SELL'], required: true })
   side: 'BUY' | 'SELL';
 
