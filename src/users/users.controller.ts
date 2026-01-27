@@ -519,6 +519,12 @@ export class UsersController {
     return this.usersService.getUserInfo(req.user._id);
   }
 
+  @Get('me/license-type')
+  @UseGuards(JwtUserAuthGuard)
+  async getUserLicenseType(@Request() req: any) {
+    return this.usersService.getUserLicenseType(req.user._id);
+  }
+
   @Get('me/turnover-all')
   @UseGuards(JwtUserAuthGuard)
   async getMyTurnoverAll(@Request() req: any) {

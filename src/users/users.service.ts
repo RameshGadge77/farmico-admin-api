@@ -26,7 +26,7 @@ import * as nodemailer from 'nodemailer';
 import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { ObjectId } from 'mongodb';
-import { License, LicenseStatus } from 'src/licenses/license.schema';
+import { License, LicenseStatus, LicenseType } from 'src/licenses/license.schema';
 import { Aadhaar } from 'src/schemas/aadhar.schema';
 import { Pan } from 'src/schemas/pan.schema';
 import { Gst } from 'src/schemas/gst.schema';
@@ -1102,6 +1102,66 @@ export class UsersService {
         rejectionReason: user.rejectionReason,
         createdAt: user['createdAt'],
         updatedAt: user['updatedAt'],
+      },
+    };
+  }
+
+  async getUserLicenseType(userId: string): Promise<{
+    success: boolean;
+    licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'NO LICENSE';
+    license?: {
+      type: string;
+      status: string;
+      expiryDate?: Date;
+    };
+  }> {
+    // Check if user exists
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // Find active license (status: ACTIVE and not expired)
+    const activeLicense = await this.licenseModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: LicenseStatus.ACTIVE,
+      expiryDate: { $gt: new Date() },
+    });
+
+    if (!activeLicense) {
+      return {
+        success: true,
+        licenseType: 'NO LICENSE',
+      };
+    }
+
+    // Map license type to role
+    let licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'NO LICENSE';
+    switch (activeLicense.type) {
+      case LicenseType.BASIC:
+        licenseType = 'BUYER';
+        break;
+      case LicenseType.PREMIUM:
+        licenseType = 'SELLER';
+        break;
+      case LicenseType.ENTERPRISE:
+        licenseType = 'BUYERSELLER';
+        break;
+      default:
+        // This should never happen, but if it does, return NO LICENSE
+        return {
+          success: true,
+          licenseType: 'NO LICENSE',
+        };
+    }
+
+    return {
+      success: true,
+      licenseType,
+      license: {
+        type: activeLicense.type,
+        status: activeLicense.status,
+        expiryDate: activeLicense.expiryDate,
       },
     };
   }
