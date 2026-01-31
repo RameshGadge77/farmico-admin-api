@@ -472,7 +472,7 @@ export class UsersController {
     console.log('[uploadProfilePicture] Endpoint hit');
     console.log('[uploadProfilePicture] User ID:', req.user._id);
     console.log('[uploadProfilePicture] File received:', !!file);
-    
+
     if (!file) {
       throw new BadRequestException('profilePicture file is required');
     }

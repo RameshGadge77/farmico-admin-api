@@ -26,9 +26,7 @@ import { RolesGuard } from '../common/roles.guard';
 
 @Controller('commodities')
 export class CommodityController {
-  constructor(
-    private readonly commodityService: CommodityService,
-  ) {}
+  constructor(private readonly commodityService: CommodityService) {}
 
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -62,12 +60,7 @@ export class CommodityController {
     @UploadedFiles() images: Express.Multer.File[],
     @Req() req,
   ) {
-    return this.commodityService.update(
-      id,
-      updateDto,
-      req.user._id,
-      images,
-    );
+    return this.commodityService.update(id, updateDto, req.user._id, images);
   }
 
   @Delete(':id')

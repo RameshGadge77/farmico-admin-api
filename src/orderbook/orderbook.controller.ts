@@ -22,6 +22,7 @@ import { Trade } from './trade.schema';
 import { OrderBookManager } from './orderbook.manager';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Product } from '../products/schemas/product.schema';
+import { ProductListing } from '../products/schemas/product-listing.schema';
 import { OrderbookGateway } from './orderbook.gateway';
 import { PriceGateway } from './price.gateway';
 
@@ -33,6 +34,7 @@ export class OrderbookController {
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Product.name) private productModel: Model<Product>,
+    @InjectModel(ProductListing.name) private listingModel: Model<ProductListing>,
     private readonly orderbookGateway: OrderbookGateway,
     private readonly priceGateway: PriceGateway,
   ) {}
@@ -171,7 +173,7 @@ export class OrderbookController {
         .find(filter)
         .populate('buyOrderId', 'userId symbol')
         .populate('sellOrderId', 'userId symbol')
-        .populate('productId', 'name sku')
+        .populate('productId', 'name')
         .sort({ createdAt: -1 })
         .limit(validLimit)
         .exec();
@@ -295,7 +297,7 @@ export class OrderbookController {
         .find(filter)
         .populate('buyOrderId', 'userId symbol')
         .populate('sellOrderId', 'userId symbol')
-        .populate('productId', 'name sku')
+        .populate('productId', 'name')
         .sort({ createdAt: -1 });
 
       // Apply limit if provided
@@ -580,7 +582,7 @@ export class OrderbookController {
       // Get orders
       const orders = await this.orderModel
         .find(filter)
-        .populate('productId', 'name category sku')
+        .populate('productId', 'name category')
         .sort({ createdAt: -1 })
         .limit(validLimit)
         .exec();
@@ -633,7 +635,7 @@ export class OrderbookController {
       // Get orders with populated details
       const orders = await this.orderModel
         .find(filter)
-        .populate('productId', 'name category sku images')
+        .populate('productId', 'name category images')
         .sort({ createdAt: -1 })
         .limit(limitNum)
         .exec();
@@ -700,7 +702,7 @@ export class OrderbookController {
       const [orders, totalOrders] = await Promise.all([
         this.orderModel
           .find(filter)
-          .populate('productId', 'name category sku images')
+          .populate('productId', 'name category images')
           .sort({ createdAt: -1 })
           .skip(skip)
           .limit(limitNum)
@@ -758,7 +760,6 @@ export class OrderbookController {
       if (symbol) filter.symbol = symbol;
       if (status) filter.status = status;
       if (side) filter.side = side;
-
       // Get orders with pagination
       const [orders, totalOrders] = await Promise.all([
         this.orderModel
@@ -1858,25 +1859,21 @@ export class OrderbookController {
   @Get('last-trade-price/:skuId')
   async getLastTradePrice(@Param('skuId') skuId: string) {
     try {
-      // console.log('🔍 Fetching last trade price for SKU:', skuId);
-
-      // Find the product by SKU ID
-      const product = await this.productModel.findOne({ sku: skuId });
-      if (!product) {
-        console.log('❌ Product not found for SKU:', skuId);
-        throw new BadRequestException(`Product not found for SKU: ${skuId}`);
+      // Find the listing by SKU ID
+      const listing = await this.listingModel.findOne({ skuId: skuId });
+      if (!listing) {
+        console.log('❌ Listing not found for SKU:', skuId);
+        throw new BadRequestException(`Listing not found for SKU: ${skuId}`);
       }
-      // console.log('✅ Found product:', product._id);
 
-      // Find the last two trades for this product
+      // Find the last two trades for this product listing
       const lastTwoTrades = await this.tradeModel.find(
-        { productId: product._id },
+        { productId: listing.productId },
         { price: 1, quantity: 1, createdAt: 1 },
         { sort: { createdAt: -1 }, limit: 2 },
       );
 
       if (lastTwoTrades.length === 0) {
-        // console.log('ℹ️ No trades found for SKU:', skuId);
         return {
           skuId,
           lastTradePrice: null,
@@ -1953,13 +1950,13 @@ export class OrderbookController {
         throw new BadRequestException('quantity must be a positive number');
       }
 
-      // Get product to find symbol
-      const product = await this.productModel.findById(productId);
-      if (!product) {
-        throw new BadRequestException('Product not found');
+      // Get listing to find symbol (skuId)
+      const listing = await this.listingModel.findById(productId);
+      if (!listing) {
+        throw new BadRequestException('Listing not found');
       }
 
-      const symbol = product.sku;
+      const symbol = listing.skuId;
 
       // Get orderbook orders for the opposite side
       // For BUY orders, we need SELL orders (asks)

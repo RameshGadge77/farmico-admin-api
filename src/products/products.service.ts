@@ -32,104 +32,20 @@ export class ProductsService {
     private s3Service: S3Service,
   ) {}
 
-  private async generateSKU(
-    commodityId: string,
-    categoryId: string,
-    packagingUnitId: string,
-    qualityTypeId: string,
-  ): Promise<string> {
-    // Validate ObjectIds before querying
-    if (!Types.ObjectId.isValid(commodityId)) {
-      throw new BadRequestException(
-        `Invalid product category ID format: ${commodityId}`,
-      );
-    }
-    if (!Types.ObjectId.isValid(categoryId)) {
-      throw new BadRequestException(
-        `Invalid category ID format: ${categoryId}`,
-      );
-    }
-    if (!Types.ObjectId.isValid(packagingUnitId)) {
-      throw new BadRequestException(
-        `Invalid packaging unit ID format: ${packagingUnitId}`,
-      );
-    }
-    if (!Types.ObjectId.isValid(qualityTypeId)) {
-      throw new BadRequestException(
-        `Invalid quality type ID format: ${qualityTypeId}`,
-      );
-    }
-
-    const [commodity, category, packagingUnit, qualityType] =
-      await Promise.all([
-        this.commodityModel.findById(commodityId),
-        this.attributeModel.findById(categoryId),
-        this.attributeModel.findById(packagingUnitId),
-        this.attributeModel.findById(qualityTypeId),
-      ]);
-
-    if (!commodity) {
-      throw new BadRequestException('Invalid product category');
-    }
-    if (!category || !packagingUnit || !qualityType) {
-      throw new BadRequestException(
-        'Invalid category, packaging type, or quality type',
-      );
-    }
-
-    // Get product category prefix (2-3 chars from product category name like "clove")
-    const commodityPrefix = commodity.name
-      .substring(0, Math.min(3, commodity.name.length))
-      .toUpperCase();
-
-    // Get category attribute prefix (1-2 chars)
-    const categoryPrefix = category.name
-      .substring(0, Math.min(2, category.name.length))
-      .toUpperCase();
-
-    // Get packaging type prefix (1-2 chars)
-    const packagingPrefix = packagingUnit.name
-      .substring(0, Math.min(2, packagingUnit.name.length))
-      .toUpperCase();
-
-    // Get quality type prefix (1 char)
-    const qualityPrefix = qualityType.name.substring(0, 1).toUpperCase();
-
-    // Create base prefix with product category + attributes
-    // Format: PRODUCTCATEGORY-CATEGORY-PACKAGING-QUALITY-NUMBER
-    // Example: CLO-SP-KG-A-001 (Clove - Spice - Kilogram - A Grade)
-    const basePrefix = `${commodityPrefix}-${categoryPrefix}-${packagingPrefix}-${qualityPrefix}`;
-
-    // Find the last SKU with this prefix
-    const lastProduct = await this.productModel
-      .findOne({ sku: new RegExp(`^${basePrefix}-\\d+$`) })
-      .sort({ sku: -1 });
-
-    let number = 1;
-    if (lastProduct) {
-      // Extract the number and increment it
-      const lastNumber = parseInt(lastProduct.sku.split('-').pop(), 10);
-      number = lastNumber + 1;
-    }
-
-    // Format the number with leading zeros (minimum 3 digits)
-    const suffix = number.toString().padStart(3, '0');
-    return `${basePrefix}-${suffix}`;
-  }
-
   async create(
     productDto: ProductDto,
     adminId: string,
     files?: Express.Multer.File[],
   ) {
-    // Fetch all attributes to generate name and SKU
-    const [commodity, category, packagingUnit, qualityType] =
-      await Promise.all([
+    // Fetch all attributes to generate product name
+    const [commodity, category, packagingUnit, qualityType] = await Promise.all(
+      [
         this.commodityModel.findById(productDto.commodity),
         this.attributeModel.findById(productDto.category),
         this.attributeModel.findById(productDto.packagingUnit),
         this.attributeModel.findById(productDto.qualityType),
-      ]);
+      ],
+    );
 
     if (!commodity) {
       throw new BadRequestException('Invalid product category');
@@ -140,22 +56,18 @@ export class ProductsService {
       );
     }
 
-    // Generate SKU if not provided
-    if (!productDto.sku) {
-      productDto.sku = await this.generateSKU(
-        productDto.commodity,
-        productDto.category,
-        productDto.packagingUnit,
-        productDto.qualityType,
-      );
-    }
+    const description =
+      productDto.description ||
+      `${commodity.name} - ${category.name} - ${packagingUnit.name} - ${qualityType.name}`;
 
     const productData = {
-      ...productDto,
+      name: commodity.name, // Auto-populate name from commodity
+      description,
       commodity: new Types.ObjectId(productDto.commodity),
       packagingUnit: new Types.ObjectId(productDto.packagingUnit),
       category: new Types.ObjectId(productDto.category),
       qualityType: new Types.ObjectId(productDto.qualityType),
+      lowestTradeableUnit: productDto.lowestTradeableUnit,
       createdBy: new Types.ObjectId(adminId),
     };
 
@@ -201,7 +113,10 @@ export class ProductsService {
 
     const query: any = {};
     if (search) {
-      query.sku = new RegExp(search, 'i');
+      query.$or = [
+        { name: new RegExp(search, 'i') },
+        { description: new RegExp(search, 'i') },
+      ];
     }
 
     console.log('Filter params:', {
@@ -947,9 +862,7 @@ export class ProductsService {
       if (!Types.ObjectId.isValid(productDto.commodity)) {
         throw new BadRequestException('Invalid product category ID provided');
       }
-      updateData.commodity = new Types.ObjectId(
-        productDto.commodity,
-      );
+      updateData.commodity = new Types.ObjectId(productDto.commodity);
     }
 
     // Handle packagingUnit update if provided
@@ -1029,6 +942,109 @@ export class ProductsService {
     if (result.deletedCount === 0) {
       throw new NotFoundException('Product not found');
     }
+  }
+
+  async getProductMedia(id: string) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException(`Invalid product ID format: ${id}`);
+    }
+
+    const product = await this.productModel
+      .findById(id)
+      .select('sku name images videos documents');
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+
+    return {
+      productId: product._id,
+      name: product.name,
+      images: product.images || [],
+      videos: product.videos || [],
+      documents: product.documents || [],
+    };
+  }
+
+  async addProductMedia(
+    id: string,
+    mediaType: 'images' | 'videos' | 'documents',
+    files?: Express.Multer.File[],
+  ): Promise<Product> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException(`Invalid product ID format: ${id}`);
+    }
+
+    const product = await this.productModel.findById(id);
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+
+    if (!files || files.length === 0) {
+      throw new BadRequestException('No files provided');
+    }
+
+    try {
+      const mediaUrls = await Promise.all(
+        files.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+
+      // Get current media and append new URLs
+      const currentMedia = product[mediaType] || [];
+      const updatedMedia = [...currentMedia, ...mediaUrls];
+
+      const updatedProduct = await this.productModel
+        .findByIdAndUpdate(
+          id,
+          { $set: { [mediaType]: updatedMedia } },
+          { new: true },
+        )
+        .populate('packagingUnit')
+        .populate('category')
+        .populate('qualityType')
+        .populate('createdBy', 'name email');
+
+      return updatedProduct;
+    } catch (error) {
+      console.error(`Error uploading ${mediaType}:`, error);
+      throw new BadRequestException(`Failed to upload ${mediaType}`);
+    }
+  }
+
+  async deleteProductMedia(
+    id: string,
+    mediaType: 'images' | 'videos' | 'documents',
+    mediaUrl: string,
+  ): Promise<Product> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException(`Invalid product ID format: ${id}`);
+    }
+
+    const product = await this.productModel.findById(id);
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+
+    const currentMedia = product[mediaType] || [];
+    const updatedMedia = currentMedia.filter((url) => url !== mediaUrl);
+
+    const updatedProduct = await this.productModel
+      .findByIdAndUpdate(
+        id,
+        { $set: { [mediaType]: updatedMedia } },
+        { new: true },
+      )
+      .populate('packagingUnit')
+      .populate('category')
+      .populate('qualityType')
+      .populate('createdBy', 'name email');
+
+    return updatedProduct;
   }
 
   async getCounts() {

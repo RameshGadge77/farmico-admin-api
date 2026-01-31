@@ -22,11 +22,23 @@ export class CreateListingFromReceiptDto {
   @IsMongoId()
   @IsOptional()
   sellerId?: string;
+
+  @Transform(({ value }) => parseInt(value, 10))
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  quantity?: number; // Optional: specify quantity for this fragment listing
 }
 export class CreateListingFromReceiptDto2 {
   @IsString()
   @IsNotEmpty()
   receiptNumber: string;
+
+  @Transform(({ value }) => parseInt(value, 10))
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  quantity?: number; // Optional: specify quantity for this fragment listing
 }
 
 export class CreateProductListingDto {
@@ -34,9 +46,22 @@ export class CreateProductListingDto {
   @IsNotEmpty()
   productId: string;
 
+  @IsString()
+  @IsNotEmpty()
+  receiptId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  skuId: string;
+
   @IsMongoId()
   @IsNotEmpty()
   storageUnit: string;
+
+  @Transform(({ value }) => parseInt(value, 10))
+  @IsNumber()
+  @Min(0)
+  originalQuantity: number;
 
   @Transform(({ value }) => parseInt(value, 10))
   @IsNumber()
@@ -81,6 +106,11 @@ export class UpdateProductListingDto {
   @IsOptional()
   availableUnits?: number;
 
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  listedQuantity?: number;
+
   @IsString()
   @IsOptional()
   description?: string;
@@ -95,9 +125,13 @@ export class UpdateProductListingDto {
   @IsUrl({}, { each: true })
   videos?: string[];
 
-  @IsEnum(['active', 'inactive'])
+  @IsEnum(['active', 'inactive', 'fully_listed'])
   @IsOptional()
   status?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  fullyListed?: boolean;
 
   @IsBoolean()
   @IsOptional()
@@ -114,13 +148,45 @@ export class UpdateProductListingDto {
 }
 
 export class ProductListingFilterDto extends PaginationDto {
-  @IsMongoId()
+  @IsString()
   @IsOptional()
-  productId?: string;
+  search?: string;
 
   @IsMongoId()
   @IsOptional()
-  storageUnit?: string;
+  commodity?: string;
+
+  @IsMongoId()
+  @IsOptional()
+  category?: string;
+
+  @IsMongoId()
+  @IsOptional()
+  grade?: string;
+
+  @IsString()
+  @IsOptional()
+  location?: string;
+
+  @IsMongoId()
+  @IsOptional()
+  packagingType?: string;
+
+  @IsNumber()
+  @IsOptional()
+  @Transform(({ value }) => (value ? parseFloat(value) : undefined))
+  @Min(0)
+  minPrice?: number;
+
+  @IsNumber()
+  @IsOptional()
+  @Transform(({ value }) => (value ? parseFloat(value) : undefined))
+  @Min(0)
+  maxPrice?: number;
+
+  @IsMongoId()
+  @IsOptional()
+  productId?: string;
 
   @IsMongoId()
   @IsOptional()
@@ -133,13 +199,4 @@ export class ProductListingFilterDto extends PaginationDto {
   @IsBoolean()
   @IsOptional()
   qualityCheck?: boolean;
-
-  @IsDateString()
-  @IsOptional()
-  bestBefore?: string;
-
-  @IsArray()
-  @IsOptional()
-  @IsString({ each: true })
-  documents?: string[];
 }

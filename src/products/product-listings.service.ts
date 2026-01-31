@@ -133,6 +133,15 @@ export class ProductListingsService {
     }
   }
 
+  /**
+   * Generate SKU ID based on receipt ID and product details
+   * Format: RECEIPT_ID-PRODUCT_ID-SEQUENCE
+   */
+  private generateSkuId(receiptId: string, productId: string, sequence: number = 1): string {
+    const timestamp = Date.now().toString().slice(-6); // Last 6 digits of timestamp
+    return `SKU-${receiptId.slice(-6)}-${productId.slice(-6)}-${sequence.toString().padStart(3, '0')}-${timestamp}`;
+  }
+
   async create(
     createListingDto: CreateProductListingDto,
     sellerId: string,
@@ -247,12 +256,16 @@ export class ProductListingsService {
     const listing = new this.listingModel({
       ...createListingDto,
       productId: new Types.ObjectId(createListingDto.productId),
+      receiptId: new Types.ObjectId(createListingDto.receiptId),
+      skuId: createListingDto.skuId,
+      originalQuantity: createListingDto.originalQuantity,
       storageUnit: new Types.ObjectId(createListingDto.storageUnit),
       images: finalImages,
       videos: finalVideos,
       documents: finalDocuments,
       seller: sellerId,
       createdBy: sellerId,
+      listedQuantity: createListingDto.availableUnits,
     });
 
     const savedListing = await listing.save();
@@ -281,7 +294,7 @@ export class ProductListingsService {
   async createFromReceipt(
     dto: CreateListingFromReceiptDto,
     createdById?: string,
-  ): Promise<ProductListing[]> {
+  ): Promise<ProductListing> {
     // Find the receipt
     const receipt = await this.receiptModel
       .findOne({ receiptNumber: dto.receiptNumber })
@@ -321,48 +334,113 @@ export class ProductListingsService {
       }
     }
 
-    const createdListings: ProductListing[] = [];
-
-    // Create a listing for each item in the receipt
-    for (const item of receipt.items) {
-      const product = await this.productModel.findById(item.productId);
-      if (!product) {
-        throw new NotFoundException(
-          `Product ${item.productId} not found in receipt`,
-        );
-      }
-
-      // Validate available units against product's lowest tradeable unit
-      await this.validateAvailableUnits(item.productId, item.quantity);
-
-      const listing = new this.listingModel({
-        productId: item.productId,
-        storageUnit: item.storageUnitId,
-        availableUnits: item.quantity,
-        seller: sellerId,
-        createdBy: createdById || sellerId,
-        status: 'active',
-        stockApproved: false, // Needs admin approval
-      });
-
-      const savedListing = await listing.save();
-      createdListings.push(savedListing);
+    // Receipt should have at least one item
+    if (!receipt.items || receipt.items.length === 0) {
+      throw new BadRequestException('Receipt has no items');
     }
 
-    // Populate all listings
-    const populatedListings = await this.listingModel
-      .find({ _id: { $in: createdListings.map((l) => l._id) } })
+    // Determine quantity for this fragment listing
+    const listingQuantity = dto.quantity || receipt.totalQuantity;
+
+    // Validate quantity
+    if (listingQuantity <= 0) {
+      throw new BadRequestException('Quantity must be greater than 0');
+    }
+
+    if (listingQuantity > receipt.totalQuantity) {
+      throw new BadRequestException(
+        `Quantity ${listingQuantity} exceeds receipt total ${receipt.totalQuantity}`,
+      );
+    }
+
+    // Calculate remaining unlisted quantity
+    const currentlyListed = receipt.listedQuantity || 0;
+    const remainingQuantity = receipt.totalQuantity - currentlyListed;
+
+    if (listingQuantity > remainingQuantity) {
+      throw new BadRequestException(
+        `Cannot list ${listingQuantity} units. Only ${remainingQuantity} units remaining (${currentlyListed} already listed from total ${receipt.totalQuantity})`,
+      );
+    }
+
+    // Use the first item's product and storage unit for the listing
+    const firstItem = receipt.items[0];
+    const product = await this.productModel.findById(firstItem.productId);
+    if (!product) {
+      throw new NotFoundException(
+        `Product ${firstItem.productId} not found in receipt`,
+      );
+    }
+
+    // Validate listing quantity against product's lowest tradeable unit
+    await this.validateAvailableUnits(firstItem.productId, listingQuantity);
+
+    // Generate or retrieve SKU ID for this receipt (same SKU for all fragments)
+    const receiptObjectId = receipt._id.toString();
+    let skuId = receipt.generatedSkuId;
+    
+    if (!skuId) {
+      // First listing from this receipt - generate new SKU
+      skuId = this.generateSkuId(receiptObjectId, firstItem.productId.toString());
+      
+      // Update receipt with generated SKU
+      await this.receiptModel.findByIdAndUpdate(
+        receipt._id,
+        {
+          $set: {
+            generatedSkuId: skuId,
+          },
+        },
+        { new: true },
+      );
+    }
+
+    const listing = new this.listingModel({
+      productId: firstItem.productId,
+      receiptId: receipt._id,
+      skuId: skuId, // Same SKU for all fragments from this receipt
+      storageUnit: firstItem.storageUnitId,
+      availableUnits: listingQuantity,
+      originalQuantity: listingQuantity,
+      listedQuantity: 0, // Will be updated as items are sold
+      seller: sellerId,
+      createdBy: createdById || sellerId,
+      status: 'active',
+      stockApproved: false, // Needs admin approval
+    });
+
+    const savedListing = await listing.save();
+
+    // Update receipt's listed quantity and check if fully listed
+    const newListedQuantity = currentlyListed + listingQuantity;
+    const isFullyListed = newListedQuantity >= receipt.totalQuantity;
+
+    await this.receiptModel.findByIdAndUpdate(
+      receipt._id,
+      {
+        $set: {
+          listedQuantity: newListedQuantity,
+          isFullyListed: isFullyListed,
+          status: isFullyListed ? 'fully_listed' : receipt.status,
+        },
+      },
+      { new: true },
+    );
+
+    // Populate the listing
+    const populatedListing = await this.listingModel
+      .findById(savedListing._id)
       .populate('productId', 'name category qualityType packagingType')
       .populate('storageUnit', 'name location city')
       .exec();
 
-    return populatedListings;
+    return populatedListing;
   }
 
   async createFromReceipt2(
     dto: CreateListingFromReceiptDto2,
     createdById?: string,
-  ): Promise<ProductListing[]> {
+  ): Promise<ProductListing> {
     // Find the receipt
     const receipt = await this.receiptModel
       .findOne({ receiptNumber: dto.receiptNumber })
@@ -402,42 +480,107 @@ export class ProductListingsService {
       }
     }
 
-    const createdListings: ProductListing[] = [];
-
-    // Create a listing for each item in the receipt
-    for (const item of receipt.items) {
-      const product = await this.productModel.findById(item.productId);
-      if (!product) {
-        throw new NotFoundException(
-          `Product ${item.productId} not found in receipt`,
-        );
-      }
-
-      // Validate available units against product's lowest tradeable unit
-      await this.validateAvailableUnits(item.productId, item.quantity);
-
-      const listing = new this.listingModel({
-        productId: item.productId,
-        storageUnit: item.storageUnitId,
-        availableUnits: item.quantity,
-        seller: sellerId,
-        createdBy: createdById || sellerId,
-        status: 'active',
-        stockApproved: false, // Needs admin approval
-      });
-
-      const savedListing = await listing.save();
-      createdListings.push(savedListing);
+    // Receipt should have at least one item
+    if (!receipt.items || receipt.items.length === 0) {
+      throw new BadRequestException('Receipt has no items');
     }
 
-    // Populate all listings
-    const populatedListings = await this.listingModel
-      .find({ _id: { $in: createdListings.map((l) => l._id) } })
+    // Determine quantity for this fragment listing
+    const listingQuantity = dto.quantity || receipt.totalQuantity;
+
+    // Validate quantity
+    if (listingQuantity <= 0) {
+      throw new BadRequestException('Quantity must be greater than 0');
+    }
+
+    if (listingQuantity > receipt.totalQuantity) {
+      throw new BadRequestException(
+        `Quantity ${listingQuantity} exceeds receipt total ${receipt.totalQuantity}`,
+      );
+    }
+
+    // Calculate remaining unlisted quantity
+    const currentlyListed = receipt.listedQuantity || 0;
+    const remainingQuantity = receipt.totalQuantity - currentlyListed;
+
+    if (listingQuantity > remainingQuantity) {
+      throw new BadRequestException(
+        `Cannot list ${listingQuantity} units. Only ${remainingQuantity} units remaining (${currentlyListed} already listed from total ${receipt.totalQuantity})`,
+      );
+    }
+
+    // Use the first item's product and storage unit for the listing
+    const firstItem = receipt.items[0];
+    const product = await this.productModel.findById(firstItem.productId);
+    if (!product) {
+      throw new NotFoundException(
+        `Product ${firstItem.productId} not found in receipt`,
+      );
+    }
+
+    // Validate listing quantity against product's lowest tradeable unit
+    await this.validateAvailableUnits(firstItem.productId, listingQuantity);
+
+    // Generate or retrieve SKU ID for this receipt (same SKU for all fragments)
+    const receiptObjectId = receipt._id.toString();
+    let skuId = receipt.generatedSkuId;
+    
+    if (!skuId) {
+      // First listing from this receipt - generate new SKU
+      skuId = this.generateSkuId(receiptObjectId, firstItem.productId.toString());
+      
+      // Update receipt with generated SKU
+      await this.receiptModel.findByIdAndUpdate(
+        receipt._id,
+        {
+          $set: {
+            generatedSkuId: skuId,
+          },
+        },
+        { new: true },
+      );
+    }
+
+    const listing = new this.listingModel({
+      productId: firstItem.productId,
+      receiptId: receipt._id,
+      skuId: skuId, // Same SKU for all fragments from this receipt
+      storageUnit: firstItem.storageUnitId,
+      availableUnits: listingQuantity,
+      originalQuantity: listingQuantity,
+      listedQuantity: 0, // Will be updated as items are sold
+      seller: sellerId,
+      createdBy: createdById || sellerId,
+      status: 'active',
+      stockApproved: false, // Needs admin approval
+    });
+
+    const savedListing = await listing.save();
+
+    // Update receipt's listed quantity and check if fully listed
+    const newListedQuantity = currentlyListed + listingQuantity;
+    const isFullyListed = newListedQuantity >= receipt.totalQuantity;
+
+    await this.receiptModel.findByIdAndUpdate(
+      receipt._id,
+      {
+        $set: {
+          listedQuantity: newListedQuantity,
+          isFullyListed: isFullyListed,
+          status: isFullyListed ? 'fully_listed' : receipt.status,
+        },
+      },
+      { new: true },
+    );
+
+    // Populate the listing
+    const populatedListing = await this.listingModel
+      .findById(savedListing._id)
       .populate('productId', 'name category qualityType packagingType')
       .populate('storageUnit', 'name location city')
       .exec();
 
-    return populatedListings;
+    return populatedListing;
   }
 
   async findAll(
@@ -446,6 +589,14 @@ export class ProductListingsService {
     const {
       page = 1,
       limit = 10,
+      search,
+      commodity,
+      category,
+      grade,
+      location,
+      packagingType,
+      minPrice,
+      maxPrice,
       productId,
       seller,
       status = 'active',
@@ -453,17 +604,68 @@ export class ProductListingsService {
     const skip = (page - 1) * limit;
 
     const query: any = { status };
+
+    // Handle text search - loose match across multiple fields
+    if (search) {
+      const searchRegex = new RegExp(search, 'i'); // Case-insensitive
+      query.$or = [
+        { 'productId.sku': searchRegex },
+        { 'productId.name': searchRegex },
+      ];
+    }
+
+    // Filter by specific fields
     if (productId) query.productId = new Types.ObjectId(productId);
     if (seller) query.seller = new Types.ObjectId(seller);
+    if (commodity) query['productId.commodity'] = new Types.ObjectId(commodity);
+    if (category) query['productId.category'] = new Types.ObjectId(category);
+    if (grade) query['productId.qualityType'] = new Types.ObjectId(grade);
+    if (packagingType) query['productId.packagingType'] = new Types.ObjectId(packagingType);
+
+    // Price range filter
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      query.pricePerUnit = {};
+      if (minPrice !== undefined) query.pricePerUnit.$gte = minPrice;
+      if (maxPrice !== undefined) query.pricePerUnit.$lte = maxPrice;
+    }
+
+    // Warehouse location filter - search in storage unit location
+    if (location) {
+      const locationRegex = new RegExp(location, 'i');
+      if (query.$or) {
+        query.$or.push({ 'storageUnit.address.city': locationRegex });
+        query.$or.push({ 'storageUnit.address.state': locationRegex });
+      } else {
+        query.$or = [
+          { 'storageUnit.address.city': locationRegex },
+          { 'storageUnit.address.state': locationRegex },
+        ];
+      }
+    }
+
+    // Fetch listings with proper population
+    let listingsQuery = this.listingModel
+      .find(query)
+      .populate({
+        path: 'productId',
+        select: 'sku name category commodity qualityType packagingType',
+        populate: [
+          { path: 'commodity', select: 'name' },
+          { path: 'category', select: 'name value' },
+          { path: 'qualityType', select: 'name value' },
+          { path: 'packagingType', select: 'name value' },
+        ],
+      })
+      .populate({
+        path: 'storageUnit',
+        select: 'address city state country',
+      })
+      .skip(skip)
+      .limit(limit)
+      .sort({ createdAt: -1 });
 
     const [listings, total] = await Promise.all([
-      this.listingModel
-        .find(query)
-        .populate('productId', 'name category qualityType packagingType')
-        .skip(skip)
-        .limit(limit)
-        .sort({ createdAt: -1 })
-        .exec(),
+      listingsQuery.exec(),
       this.listingModel.countDocuments(query),
     ]);
 
@@ -560,6 +762,76 @@ export class ProductListingsService {
     await this.populateCreatedBy(listingObj);
 
     return listingObj;
+  }
+
+  /**
+   * Mark a listing as fully listed and update receipt accordingly
+   * When all quantity from a receipt is listed on marketplace, update SKU status
+   */
+  async markAsFullyListed(listingId: string): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    // Update listing status
+    listing.fullyListed = true;
+    listing.fullyListedAt = new Date();
+    listing.status = 'fully_listed';
+    const updatedListing = await listing.save();
+
+    // Update receipt tracking
+    if (listing.receiptId) {
+      const receipt = await this.receiptModel.findById(listing.receiptId);
+      if (receipt && receipt.generatedSkuId === listing.skuId) {
+        receipt.isFullyListed = true;
+        receipt.listedQuantity = listing.originalQuantity;
+        receipt.status = 'fully_listed';
+        await receipt.save();
+      }
+    }
+
+    return updatedListing;
+  }
+
+  /**
+   * Update listed quantity when items are sold from a listing
+   */
+  async updateListedQuantity(
+    listingId: string,
+    quantitySold: number,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    listing.listedQuantity = (listing.listedQuantity || 0) + quantitySold;
+    listing.availableUnits = Math.max(
+      0,
+      listing.availableUnits - quantitySold,
+    );
+
+    // Check if fully listed
+    if (
+      listing.availableUnits === 0 &&
+      listing.listedQuantity >= listing.originalQuantity
+    ) {
+      return this.markAsFullyListed(listingId);
+    }
+
+    const updatedListing = await listing.save();
+
+    // Update receipt tracking
+    if (listing.receiptId) {
+      const receipt = await this.receiptModel.findById(listing.receiptId);
+      if (receipt && receipt.generatedSkuId === listing.skuId) {
+        receipt.listedQuantity = listing.listedQuantity;
+        await receipt.save();
+      }
+    }
+
+    return updatedListing;
   }
 
   async update(

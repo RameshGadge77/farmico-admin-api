@@ -106,32 +106,44 @@ export class ProductMarketService {
   }
 
   /**
-   * Generate trading symbol for a product (uses SKU as symbol)
+   * Generate trading symbol for a listing (uses listing skuId as symbol)
    */
-  async generateProductSymbol(productId: string): Promise<string> {
-    const product = await this.productModel.findById(productId).exec();
+  async generateProductSymbol(listingId: string): Promise<string> {
+    const listing = await this.listingModel.findById(listingId).exec();
 
-    if (!product) {
-      throw new Error('Product not found');
+    if (!listing) {
+      throw new Error('Listing not found');
     }
 
-    // Use SKU as the trading symbol
-    return product.sku;
+    // Use listing skuId as the trading symbol
+    return listing.skuId;
   }
 
   /**
-   * Get product by symbol (SKU)
+   * Get listing by symbol (skuId)
    */
   async getProductBySymbol(symbol: string) {
-    // Symbol is the SKU, so find product by SKU
-    const product = await this.productModel
-      .findOne({ sku: symbol })
-      .populate('packagingUnit')
-      .populate('category')
-      .populate('qualityType')
+    // Symbol is now the skuId from listing, so find listing by skuId
+    const listing = await this.listingModel
+      .findOne({ skuId: symbol })
+      .populate('productId')
+      .populate('receiptId')
+      .populate('storageUnit')
       .exec();
 
-    return product;
+    // Return the product data from the listing
+    if (listing && listing.productId) {
+      const product = await this.productModel
+        .findById(listing.productId)
+        .populate('packagingUnit')
+        .populate('category')
+        .populate('qualityType')
+        .exec();
+      
+      return product;
+    }
+
+    return null;
   }
 
   /**

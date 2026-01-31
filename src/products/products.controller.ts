@@ -113,4 +113,54 @@ export class ProductsController {
   async unapproveStock(@Param('id') id: string, @Req() req) {
     return this.productsService.updateStockApproval(id, false, req.user._id);
   }
+
+  @Get(':id/media')
+  async getProductMedia(@Param('id') id: string) {
+    return this.productsService.getProductMedia(id);
+  }
+
+  @Post(':id/media/images')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(FilesInterceptor('images'))
+  async addProductImages(
+    @Param('id') id: string,
+    @UploadedFiles() images?: Express.Multer.File[],
+  ) {
+    return this.productsService.addProductMedia(id, 'images', images);
+  }
+
+  @Post(':id/media/videos')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(FilesInterceptor('videos'))
+  async addProductVideos(
+    @Param('id') id: string,
+    @UploadedFiles() videos?: Express.Multer.File[],
+  ) {
+    return this.productsService.addProductMedia(id, 'videos', videos);
+  }
+
+  @Post(':id/media/documents')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(FilesInterceptor('documents'))
+  async addProductDocuments(
+    @Param('id') id: string,
+    @UploadedFiles() documents?: Express.Multer.File[],
+  ) {
+    return this.productsService.addProductMedia(id, 'documents', documents);
+  }
+
+  @Delete(':id/media/:mediaType/:mediaUrl')
+  @UseGuards(JwtAuthGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async deleteProductMedia(
+    @Param('id') id: string,
+    @Param('mediaType') mediaType: 'images' | 'videos' | 'documents',
+    @Param('mediaUrl') mediaUrl: string,
+  ) {
+    const decodedUrl = decodeURIComponent(mediaUrl);
+    return this.productsService.deleteProductMedia(id, mediaType, decodedUrl);
+  }
 }

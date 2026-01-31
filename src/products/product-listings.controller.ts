@@ -62,39 +62,36 @@ export class ProductListingsController {
     return this.listingsService.create(createListingDto, req.user._id, files);
   }
 
-  @Post('from-receipt')
+  // @Post('from-receipt')
   // @UseGuards(JwtAuthGuard, RolesGuard)
   // @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async createFromReceipt(
     @Body() dto: CreateListingFromReceiptDto,
     @Request() req,
   ) {
-    const listings = await this.listingsService.createFromReceipt(
+    const listing = await this.listingsService.createFromReceipt(
       dto,
       req.user?._id,
     );
     return {
-      message: 'Product listings created successfully from receipt',
-      count: listings.length,
-      listings,
+      message: 'Product listing created successfully from receipt',
+      listing,
     };
   }
 
-  @Post('from-receipt-2')
+  @Post('from-receipt')
   @UseGuards(JwtAuthGuard)
-  // @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async createFromReceipt2(
     @Body() dto: CreateListingFromReceiptDto2,
     @Request() req,
   ) {
-    const listings = await this.listingsService.createFromReceipt2(
+    const listing = await this.listingsService.createFromReceipt2(
       dto,
       req.user?._id,
     );
     return {
-      message: 'Product listings created successfully from receipt',
-      count: listings.length,
-      listings,
+      message: 'Product listing created successfully from receipt',
+      listing,
     };
   }
 
@@ -243,6 +240,23 @@ export class ProductListingsController {
     @Request() req,
   ) {
     return this.listingsService.uploadMedia(id, req.user._id, files);
+  }
+
+  @Post(':id/mark-fully-listed')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async markAsFullyListed(@Param('id') id: string, @Request() req) {
+    return this.listingsService.markAsFullyListed(id);
+  }
+
+  @Patch(':id/update-listed-quantity')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async updateListedQuantity(
+    @Param('id') id: string,
+    @Body() body: { quantitySold: number },
+  ) {
+    return this.listingsService.updateListedQuantity(id, body.quantitySold);
   }
 
   @Delete(':id')
