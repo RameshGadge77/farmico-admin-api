@@ -161,3 +161,21 @@ export class UpdateProductDto {
   @IsUrl({}, { each: true })
   documents?: string[];
 }
+
+export class CreateSKUDto {
+  @IsString()
+  @IsNotEmpty()
+  receiptId: string; // Can be any string, doesn't need to exist in receipts table
+
+  @IsMongoId()
+  @IsNotEmpty()
+  productId: string;
+
+  @IsMongoId()
+  @IsNotEmpty()
+  storageUnit: string; // Storage location for this SKU
+
+  @IsString()
+  @IsOptional()
+  brandName?: string;
+}

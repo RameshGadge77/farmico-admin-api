@@ -109,8 +109,9 @@ export class ProductMarketService {
    * Generate trading symbol for a listing (uses listing skuId as symbol)
    */
   async generateProductSymbol(listingId: string): Promise<string> {
+    console.log(`🔍 GENERATE SYMBOL DEBUG: listingId=${listingId}`);
     const listing = await this.listingModel.findById(listingId).exec();
-
+    console.log(`🔍 GENERATE SYMBOL DEBUG: listing=${JSON.stringify(listing)}`);
     if (!listing) {
       throw new Error('Listing not found');
     }
@@ -139,7 +140,7 @@ export class ProductMarketService {
         .populate('category')
         .populate('qualityType')
         .exec();
-      
+
       return product;
     }
 
@@ -168,8 +169,14 @@ export class ProductMarketService {
     productListingId: string,
     quantity: number,
   ): Promise<boolean> {
+    console.log(
+      `🔍 VALIDATE SELL ORDER DEBUG: listingId=${productListingId}, quantity=${quantity}`,
+    );
     const listing = await this.listingModel.findById(productListingId);
 
+    console.log(
+      `🔍 VALIDATE SELL ORDER DEBUG: listing=${JSON.stringify(listing)}`,
+    );
     if (!listing) {
       throw new Error('Product listing not found');
     }
@@ -178,7 +185,7 @@ export class ProductMarketService {
       throw new Error('Product listing is not active');
     }
 
-    if (!listing.stockApproved) {
+    if (listing.approvalStatus !== 'approved') {
       throw new Error('Product listing stock is not approved');
     }
 

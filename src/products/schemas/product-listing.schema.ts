@@ -56,6 +56,68 @@ export class ProductListing extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
   stockApprovedBy: Types.ObjectId;
 
+  // Two-stage listing approval workflow
+  // Stage 1: Basic info approval (receiptId, skuId, quantity)
+  @Prop({
+    type: String,
+    enum: [
+      'pending_stage1',
+      'approved_stage1',
+      'rejected_stage1',
+      'pending_stage2',
+      'approved_stage2',
+      'rejected_stage2',
+    ],
+    default: 'pending_stage1',
+  })
+  approvalStage: string;
+
+  // Stage 1 approval fields
+  @Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
+  stage1ApprovedBy?: Types.ObjectId;
+
+  @Prop({ type: Date, required: false })
+  stage1ApprovedAt?: Date;
+
+  @Prop({ type: String, required: false })
+  stage1RejectionReason?: string;
+
+  @Prop({ type: Date, required: false })
+  stage1RejectedAt?: Date;
+
+  // Stage 2 approval fields (media approval)
+  @Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
+  stage2ApprovedBy?: Types.ObjectId;
+
+  @Prop({ type: Date, required: false })
+  stage2ApprovedAt?: Date;
+
+  @Prop({ type: String, required: false })
+  stage2RejectionReason?: string;
+
+  @Prop({ type: Date, required: false })
+  stage2RejectedAt?: Date;
+
+  // Legacy field for backward compatibility
+  @Prop({
+    type: String,
+    enum: ['pending', 'approved', 'rejected'],
+    default: 'pending',
+  })
+  approvalStatus: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
+  approvedBy?: Types.ObjectId;
+
+  @Prop({ type: Date, required: false })
+  approvedAt?: Date;
+
+  @Prop({ type: String, required: false })
+  rejectionReason?: string;
+
+  @Prop({ type: Date, required: false })
+  rejectedAt?: Date;
+
   @Prop({ type: Boolean, required: false, default: false })
   qualityCheck?: boolean;
 
@@ -85,3 +147,5 @@ ProductListingSchema.index({ productId: 1 });
 ProductListingSchema.index({ seller: 1 });
 ProductListingSchema.index({ status: 1 });
 ProductListingSchema.index({ fullyListed: 1 });
+ProductListingSchema.index({ approvalStatus: 1 }); // Filter by approval status (legacy)
+ProductListingSchema.index({ approvalStage: 1 }); // Filter by approval stage (two-stage)

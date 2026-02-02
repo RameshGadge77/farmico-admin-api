@@ -13,6 +13,7 @@ import { Product } from './schemas/product.schema';
 import { Admin } from '../auth/admin.schema';
 import { User } from '../users/user.schema';
 import { Receipt } from '../receipts/schemas/receipt.schema';
+import { SKU } from './schemas/sku.schema';
 import { SellerInventoryService } from './seller-inventory.service';
 import {
   CreateProductListingDto,
@@ -33,6 +34,7 @@ export class ProductListingsService {
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(Receipt.name) private receiptModel: Model<Receipt>,
+    @InjectModel(SKU.name) private skuModel: Model<SKU>,
     private s3Service: S3Service,
     @Inject(forwardRef(() => SellerInventoryService))
     private sellerInventoryService: SellerInventoryService,
@@ -137,7 +139,11 @@ export class ProductListingsService {
    * Generate SKU ID based on receipt ID and product details
    * Format: RECEIPT_ID-PRODUCT_ID-SEQUENCE
    */
-  private generateSkuId(receiptId: string, productId: string, sequence: number = 1): string {
+  private generateSkuId(
+    receiptId: string,
+    productId: string,
+    sequence: number = 1,
+  ): string {
     const timestamp = Date.now().toString().slice(-6); // Last 6 digits of timestamp
     return `SKU-${receiptId.slice(-6)}-${productId.slice(-6)}-${sequence.toString().padStart(3, '0')}-${timestamp}`;
   }
@@ -378,11 +384,14 @@ export class ProductListingsService {
     // Generate or retrieve SKU ID for this receipt (same SKU for all fragments)
     const receiptObjectId = receipt._id.toString();
     let skuId = receipt.generatedSkuId;
-    
+
     if (!skuId) {
       // First listing from this receipt - generate new SKU
-      skuId = this.generateSkuId(receiptObjectId, firstItem.productId.toString());
-      
+      skuId = this.generateSkuId(
+        receiptObjectId,
+        firstItem.productId.toString(),
+      );
+
       // Update receipt with generated SKU
       await this.receiptModel.findByIdAndUpdate(
         receipt._id,
@@ -524,11 +533,14 @@ export class ProductListingsService {
     // Generate or retrieve SKU ID for this receipt (same SKU for all fragments)
     const receiptObjectId = receipt._id.toString();
     let skuId = receipt.generatedSkuId;
-    
+
     if (!skuId) {
       // First listing from this receipt - generate new SKU
-      skuId = this.generateSkuId(receiptObjectId, firstItem.productId.toString());
-      
+      skuId = this.generateSkuId(
+        receiptObjectId,
+        firstItem.productId.toString(),
+      );
+
       // Update receipt with generated SKU
       await this.receiptModel.findByIdAndUpdate(
         receipt._id,
@@ -600,10 +612,16 @@ export class ProductListingsService {
       productId,
       seller,
       status = 'active',
+      approvalStatus,
     } = filters;
     const skip = (page - 1) * limit;
 
     const query: any = { status };
+
+    // Filter by approval status if provided
+    if (approvalStatus) {
+      query.approvalStatus = approvalStatus;
+    }
 
     // Handle text search - loose match across multiple fields
     if (search) {
@@ -620,7 +638,8 @@ export class ProductListingsService {
     if (commodity) query['productId.commodity'] = new Types.ObjectId(commodity);
     if (category) query['productId.category'] = new Types.ObjectId(category);
     if (grade) query['productId.qualityType'] = new Types.ObjectId(grade);
-    if (packagingType) query['productId.packagingType'] = new Types.ObjectId(packagingType);
+    if (packagingType)
+      query['productId.packagingType'] = new Types.ObjectId(packagingType);
 
     // Price range filter
     if (minPrice !== undefined || maxPrice !== undefined) {
@@ -719,9 +738,12 @@ export class ProductListingsService {
     return populatedListings;
   }
 
-  async findAllByUser(userId: string, filters?: ProductListingFilterDto): Promise<any[]> {
+  async findAllByUser(
+    userId: string,
+    filters?: ProductListingFilterDto,
+  ): Promise<any[]> {
     const query: any = { seller: new Types.ObjectId(userId) };
-    
+
     // Apply optional filters
     if (filters?.status) {
       query.status = filters.status;
@@ -807,10 +829,7 @@ export class ProductListingsService {
     }
 
     listing.listedQuantity = (listing.listedQuantity || 0) + quantitySold;
-    listing.availableUnits = Math.max(
-      0,
-      listing.availableUnits - quantitySold,
-    );
+    listing.availableUnits = Math.max(0, listing.availableUnits - quantitySold);
 
     // Check if fully listed
     if (
@@ -981,7 +1000,9 @@ export class ProductListingsService {
 
     // Check ownership - compare as strings to handle both ObjectId and string inputs
     if (listing.seller.toString() !== userId.toString()) {
-      throw new ForbiddenException('You can only upload media to your own listings');
+      throw new ForbiddenException(
+        'You can only upload media to your own listings',
+      );
     }
 
     const updateData: any = {};
@@ -1066,6 +1087,78 @@ export class ProductListingsService {
     await this.listingModel.deleteOne({ _id: id });
   }
 
+  /**
+   * Approve a listing request (admin only)
+   */
+  async approveListing(
+    listingId: string,
+    adminId: string,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.approvalStatus === 'approved') {
+      throw new BadRequestException('Listing is already approved');
+    }
+
+    if (listing.approvalStatus === 'rejected') {
+      throw new BadRequestException('Cannot approve a rejected listing');
+    }
+
+    listing.approvalStatus = 'approved';
+    listing.approvedBy = new Types.ObjectId(adminId);
+    listing.approvedAt = new Date();
+    listing.status = 'active'; // Set listing to active when approved
+
+    const updatedListing = await listing.save();
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingType')
+      .populate('storageUnit', 'name location city')
+      .populate('approvedBy', 'email name')
+      .exec();
+  }
+
+  /**
+   * Reject a listing request (admin only)
+   */
+  async rejectListing(
+    listingId: string,
+    adminId: string,
+    rejectionReason: string,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.approvalStatus === 'approved') {
+      throw new BadRequestException('Cannot reject an approved listing');
+    }
+
+    if (listing.approvalStatus === 'rejected') {
+      throw new BadRequestException('Listing is already rejected');
+    }
+
+    listing.approvalStatus = 'rejected';
+    listing.rejectionReason = rejectionReason;
+    listing.rejectedAt = new Date();
+    listing.status = 'inactive'; // Set listing to inactive when rejected
+
+    const updatedListing = await listing.save();
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingType')
+      .populate('storageUnit', 'name location city')
+      .exec();
+  }
+
   async getCounts() {
     const [total, lowStock, active] = await Promise.all([
       this.listingModel.countDocuments(),
@@ -1079,6 +1172,322 @@ export class ProductListingsService {
       active,
       inactive: total - active,
     };
+  }
+
+  /**
+   * TWO-STAGE APPROVAL WORKFLOW
+   */
+
+  /**
+   * Stage 1: Seller creates listing with basic info only (receiptId, skuId, quantity)
+   */
+  async createListingStage1(
+    receiptId: string,
+    skuId: string,
+    quantity: number,
+    sellerId: string,
+  ): Promise<ProductListing> {
+    // Check if user has active license (unless admin)
+    const userIsAdmin = await this.isAdmin(sellerId);
+    if (!userIsAdmin) {
+      const hasValidLicense = await this.hasActiveLicense(sellerId);
+      if (!hasValidLicense) {
+        throw new ForbiddenException(
+          'Valid active license required to create product listings',
+        );
+      }
+    }
+
+    // Validate SKU exists (admin must create SKU first)
+    const sku = await this.skuModel
+      .findOne({ skuId })
+      .populate('productId')
+      .populate('storageUnit');
+    if (!sku) {
+      throw new NotFoundException(
+        `SKU ${skuId} not found. Admin must create SKU first.`,
+      );
+    }
+
+    // Validate SKU is active
+    if (sku.status !== 'active') {
+      throw new BadRequestException(`SKU ${skuId} is not active`);
+    }
+
+    // Get productId and storageUnit from SKU
+    const productId = (sku.productId as any)._id.toString();
+    const storageUnitId = (sku.storageUnit as any)._id.toString();
+
+    // Create listing with Stage 1 approval status
+    const listing = new this.listingModel({
+      productId: new Types.ObjectId(productId),
+      receiptId,
+      skuId,
+      storageUnit: new Types.ObjectId(storageUnitId),
+      originalQuantity: quantity,
+      availableUnits: quantity,
+      listedQuantity: quantity,
+      seller: new Types.ObjectId(sellerId),
+      createdBy: new Types.ObjectId(sellerId),
+      approvalStage: 'pending_stage1',
+      status: 'inactive', // Inactive until both stages approved
+    });
+
+    const savedListing = await listing.save();
+
+    return this.listingModel
+      .findById(savedListing._id)
+      .populate('productId', 'name category qualityType packagingUnit')
+      .populate('storageUnit', 'name location address')
+      .populate('seller', 'name email')
+      .exec();
+  }
+
+  /**
+   * Stage 1 Approval: Admin approves basic listing info
+   */
+  async approveListingStage1(
+    listingId: string,
+    adminId: string,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.approvalStage !== 'pending_stage1') {
+      throw new BadRequestException(
+        `Cannot approve Stage 1. Current stage: ${listing.approvalStage}`,
+      );
+    }
+
+    // Approve Stage 1
+    listing.approvalStage = 'approved_stage1';
+    listing.stage1ApprovedBy = new Types.ObjectId(adminId);
+    listing.stage1ApprovedAt = new Date();
+
+    const updatedListing = await listing.save();
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingUnit')
+      .populate('storageUnit', 'name location city')
+      .populate('stage1ApprovedBy', 'email name')
+      .exec();
+  }
+
+  /**
+   * Stage 1 Rejection: Admin rejects basic listing info
+   */
+  async rejectListingStage1(
+    listingId: string,
+    adminId: string,
+    rejectionReason: string,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.approvalStage !== 'pending_stage1') {
+      throw new BadRequestException(
+        `Cannot reject Stage 1. Current stage: ${listing.approvalStage}`,
+      );
+    }
+
+    listing.approvalStage = 'rejected_stage1';
+    listing.stage1RejectionReason = rejectionReason;
+    listing.stage1RejectedAt = new Date();
+    listing.status = 'inactive';
+
+    const updatedListing = await listing.save();
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingUnit')
+      .populate('storageUnit', 'name location city')
+      .exec();
+  }
+
+  /**
+   * Stage 2: Seller uploads media after Stage 1 approval
+   */
+  async uploadListingMedia(
+    listingId: string,
+    sellerId: string,
+    files?: {
+      images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
+    additionalData?: {
+      description?: string;
+      qualityCheck?: boolean;
+      bestBefore?: string;
+    },
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    // if (listing.seller.toString() !== sellerId) {
+    //   throw new ForbiddenException(
+    //     'You can only upload media to your own listings',
+    //   );
+    // }
+
+    if (listing.approvalStage !== 'approved_stage1') {
+      throw new BadRequestException(
+        'Can only upload media after Stage 1 approval',
+      );
+    }
+
+    // Upload images to S3
+    let imageUrls: string[] = [];
+    if (files?.images && files.images.length > 0) {
+      imageUrls = await Promise.all(
+        files.images.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+    }
+
+    // Upload videos to S3
+    let videoUrls: string[] = [];
+    if (files?.videos && files.videos.length > 0) {
+      videoUrls = await Promise.all(
+        files.videos.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+    }
+
+    // Upload documents to S3
+    let documentUrls: string[] = [];
+    if (files?.documents && files.documents.length > 0) {
+      documentUrls = await Promise.all(
+        files.documents.map((file) =>
+          this.s3Service.uploadFile(
+            file.buffer,
+            file.originalname,
+            file.mimetype,
+          ),
+        ),
+      );
+    }
+
+    // Update listing with media and additional data
+    listing.images = imageUrls;
+    listing.videos = videoUrls;
+    listing.documents = documentUrls;
+    listing.approvalStage = 'pending_stage2'; // Move to Stage 2 pending
+
+    if (additionalData?.description) {
+      listing.description = additionalData.description;
+    }
+    if (additionalData?.qualityCheck !== undefined) {
+      listing.qualityCheck = additionalData.qualityCheck;
+    }
+    if (additionalData?.bestBefore) {
+      listing.bestBefore = new Date(additionalData.bestBefore);
+    }
+
+    const updatedListing = await listing.save();
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingUnit')
+      .populate('storageUnit', 'name location city')
+      .exec();
+  }
+
+  /**
+   * Stage 2 Approval: Admin approves media
+   */
+  async approveListingStage2(
+    listingId: string,
+    adminId: string,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.approvalStage !== 'pending_stage2') {
+      throw new BadRequestException(
+        `Cannot approve Stage 2. Current stage: ${listing.approvalStage}`,
+      );
+    }
+
+    // Approve Stage 2 - listing is now fully approved
+    listing.approvalStage = 'approved_stage2';
+    listing.stage2ApprovedBy = new Types.ObjectId(adminId);
+    listing.stage2ApprovedAt = new Date();
+    listing.status = 'active'; // Now active on marketplace
+    listing.approvalStatus = 'approved'; // Legacy field
+
+    const updatedListing = await listing.save();
+
+    // Update seller inventory
+    await this.sellerInventoryService.addInventory(
+      listing.seller.toString(),
+      listing.productId.toString(),
+      listing.availableUnits,
+    );
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingUnit')
+      .populate('storageUnit', 'name location city')
+      .populate('stage2ApprovedBy', 'email name')
+      .exec();
+  }
+
+  /**
+   * Stage 2 Rejection: Admin rejects media
+   */
+  async rejectListingStage2(
+    listingId: string,
+    adminId: string,
+    rejectionReason: string,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.approvalStage !== 'pending_stage2') {
+      throw new BadRequestException(
+        `Cannot reject Stage 2. Current stage: ${listing.approvalStage}`,
+      );
+    }
+
+    listing.approvalStage = 'rejected_stage2';
+    listing.stage2RejectionReason = rejectionReason;
+    listing.stage2RejectedAt = new Date();
+    listing.status = 'inactive';
+
+    const updatedListing = await listing.save();
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingUnit')
+      .populate('storageUnit', 'name location city')
+      .exec();
   }
 
   async getRecentListings(limit: number = 5) {

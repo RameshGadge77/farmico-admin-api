@@ -6,7 +6,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Product } from './schemas/product.schema';
-import { ProductDto, ProductFilterDto } from './dto/product.dto';
+import { ProductDto, ProductFilterDto, CreateSKUDto } from './dto/product.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
 import { ProductAttribute } from '../product-attributes/schemas/attribute.schema';
@@ -14,6 +14,7 @@ import { Commodity } from './schemas/commodity.schema';
 import { ProductListing } from './schemas/product-listing.schema';
 import { StorageUnit } from '../storage/schemas/storage-unit.schema';
 import { Trade } from '../orderbook/trade.schema';
+import { SKU } from './schemas/sku.schema';
 
 @Injectable()
 export class ProductsService {
@@ -29,6 +30,8 @@ export class ProductsService {
     private storageUnitModel: Model<StorageUnit>,
     @InjectModel(Trade.name)
     private tradeModel: Model<Trade>,
+    @InjectModel(SKU.name)
+    private skuModel: Model<SKU>,
     private s3Service: S3Service,
   ) {}
 
@@ -1091,5 +1094,88 @@ export class ProductsService {
       .populate('stockApprovedBy', 'name email');
 
     return updatedProduct;
+  }
+
+  /**
+   * Admin creates a SKU manually
+   */
+  async createSKU(dto: CreateSKUDto, adminId: string): Promise<SKU> {
+    // Validate product exists
+    const product = await this.productModel.findById(dto.productId);
+    if (!product) {
+      throw new NotFoundException(`Product with ID ${dto.productId} not found`);
+    }
+
+    // Validate storage unit exists
+    const storageUnit = await this.storageUnitModel.findById(dto.storageUnit);
+    if (!storageUnit) {
+      throw new NotFoundException(`Storage unit with ID ${dto.storageUnit} not found`);
+    }
+
+    // Generate SKU ID using the receipt ID and product ID
+    const timestamp = Date.now().toString().slice(-6);
+    const receiptIdLast6 = dto.receiptId.slice(-6).toUpperCase();
+    const productIdLast6 = dto.productId.slice(-6).toUpperCase();
+    const skuId = `SKU-${receiptIdLast6}-${productIdLast6}-${timestamp}`;
+
+    // Create SKU entry
+    const sku = new this.skuModel({
+      skuId,
+      receiptId: dto.receiptId,
+      productId: new Types.ObjectId(dto.productId),
+      storageUnit: new Types.ObjectId(dto.storageUnit),
+      brandName: dto.brandName,
+      createdBy: new Types.ObjectId(adminId),
+      status: 'active',
+    });
+
+    const savedSKU = await sku.save();
+
+    return this.skuModel
+      .findById(savedSKU._id)
+      .populate('productId', 'name commodity category packagingUnit qualityType')
+      .populate('storageUnit', 'name location address')
+      .populate('createdBy', 'name email')
+      .exec();
+  }
+
+  /**
+   * Get all SKUs
+   */
+  async getAllSKUs(page: number = 1, limit: number = 10): Promise<PaginatedResponse<SKU>> {
+    const skip = (page - 1) * limit;
+
+    const [skus, total] = await Promise.all([
+      this.skuModel
+        .find()
+        .populate('productId', 'name commodity category packagingUnit qualityType')
+        .populate('storageUnit', 'name location address')
+        .populate('createdBy', 'name email')
+        .skip(skip)
+        .limit(limit)
+        .sort({ createdAt: -1 })
+        .exec(),
+      this.skuModel.countDocuments(),
+    ]);
+
+    return new PaginatedResponse<SKU>(skus, total, page, limit);
+  }
+
+  /**
+   * Get SKU by ID
+   */
+  async getSKUById(skuId: string): Promise<SKU> {
+    const sku = await this.skuModel
+      .findOne({ skuId })
+      .populate('productId', 'name commodity category packagingUnit qualityType')
+      .populate('storageUnit', 'name location address')
+      .populate('createdBy', 'name email')
+      .exec();
+
+    if (!sku) {
+      throw new NotFoundException(`SKU ${skuId} not found`);
+    }
+
+    return sku;
   }
 }

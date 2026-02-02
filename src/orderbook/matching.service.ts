@@ -37,6 +37,7 @@ export class MatchingService {
       price: orderDto.price,
       quantity: orderDto.quantity,
       productId: orderDto.productId,
+      productListingId: orderDto.productListingId,
       userId: orderDto.userId,
     });
 
@@ -91,7 +92,7 @@ export class MatchingService {
     // Generate symbol if not provided
     if (!orderDto.symbol) {
       orderDto.symbol = await this.productMarketService.generateProductSymbol(
-        orderDto.productId,
+        orderDto.productListingId,
       );
     }
 
@@ -480,11 +481,11 @@ export class MatchingService {
           console.warn(
             '⚠️ No storage allocations found, attempting to find default storage...',
           );
-          
+
           const storageUnitId =
             actualSellOrder.productListingId?.toString() || 'default';
           let storageUnit;
-          
+
           try {
             storageUnit = await this.storageUnitService.findOne(storageUnitId);
           } catch (error) {

@@ -21,6 +21,7 @@ import {
   ProductDto,
   ProductFilterDto,
   UpdateProductDto,
+  CreateSKUDto,
 } from './dto/product.dto';
 import { StockApprovalDto } from './dto/stock-approval.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -162,5 +163,42 @@ export class ProductsController {
   ) {
     const decodedUrl = decodeURIComponent(mediaUrl);
     return this.productsService.deleteProductMedia(id, mediaType, decodedUrl);
+  }
+
+  /**
+   * Admin manually creates a SKU
+   */
+  @Post('admin/create-sku')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async createSKU(@Body() dto: CreateSKUDto, @Req() req) {
+    const sku = await this.productsService.createSKU(dto, req.user._id);
+    return {
+      message: 'SKU created successfully',
+      sku,
+    };
+  }
+
+  /**
+   * Get all SKUs
+   */
+  @Get('admin/skus')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getAllSKUs(
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 10,
+  ) {
+    return this.productsService.getAllSKUs(page, limit);
+  }
+
+  /**
+   * Get SKU by ID
+   */
+  @Get('admin/skus/:skuId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getSKUById(@Param('skuId') skuId: string) {
+    return this.productsService.getSKUById(skuId);
   }
 }

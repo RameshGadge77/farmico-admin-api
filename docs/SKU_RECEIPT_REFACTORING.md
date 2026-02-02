@@ -60,6 +60,22 @@ fullyListed: boolean; // Flag when all quantity from this fragment is listed
 @Prop({ type: Date, required: false })
 fullyListedAt?: Date; // Timestamp when fully listed
 
+// APPROVAL WORKFLOW:
+@Prop({ type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' })
+approvalStatus: string; // Listing approval status
+
+@Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
+approvedBy?: Types.ObjectId; // Admin who approved the listing
+
+@Prop({ type: Date, required: false })
+approvedAt?: Date; // Timestamp of approval
+
+@Prop({ type: String, required: false })
+rejectionReason?: string; // Reason for rejection
+
+@Prop({ type: Date, required: false })
+rejectedAt?: Date; // Timestamp of rejection
+
 // UPDATED STATUS:
 @Prop({ type: String, enum: ['active', 'inactive', 'fully_listed'], default: 'active' })
 status: string; // Added 'fully_listed' status
@@ -148,9 +164,47 @@ The system automatically:
 1. Validates the receipt exists and is confirmed
 2. Generates SKU on first listing (reuses same SKU for subsequent fragments)
 3. Validates quantity doesn't exceed remaining unlisted amount
-4. Creates ONE fragment listing with specified quantity
+4. Creates ONE fragment listing with specified quantity in 'pending' status
 5. Updates receipt's listedQuantity and isFullyListed status
 6. Uses first item's product for all fragment listings
+7. **Requires admin approval before listing becomes active**
+
+#### Approve Listing Request (Admin Only)
+```typescript
+POST /product-listings/:id/approve
+
+Response:
+{
+  message: string;
+  listing: ProductListing; // Listing with approvalStatus='approved', status='active'
+}
+
+Side Effects:
+- Sets approvalStatus to 'approved'
+- Sets status to 'active'
+- Records approvedBy admin ID and approvedAt timestamp
+```
+
+#### Reject Listing Request (Admin Only)
+```typescript
+POST /product-listings/:id/reject
+
+Request Body:
+{
+  rejectionReason: string; // Required reason for rejection
+}
+
+Response:
+{
+  message: string;
+  listing: ProductListing; // Listing with approvalStatus='rejected', status='inactive'
+}
+
+Side Effects:
+- Sets approvalStatus to 'rejected'
+- Sets status to 'inactive'
+- Records rejectionReason and rejectedAt timestamp
+```
 
 #### Mark Listing as Fully Listed
 ```typescript
@@ -195,6 +249,7 @@ ProductListingSchema.index({ productId: 1 });                  // Find by produc
 ProductListingSchema.index({ seller: 1 });                     // Seller's listings
 ProductListingSchema.index({ status: 1 });                     // Filter by status
 ProductListingSchema.index({ fullyListed: 1 });                // Track fully listed
+ProductListingSchema.index({ approvalStatus: 1 });             // Filter by approval status
 ```
 
 ### 6. **Trading Symbol**
@@ -274,13 +329,17 @@ async getProductBySymbol(symbol: string) {
 
 ### For New Workflows
 
-1. **Create Products**: No SKU needed at product level
-2. **Create Receipts**: Upload items to storage with quantities
-3. **Create Listings**: Convert receipt to market listing(s)
-   - Each receipt generates ONE unique SKU (on first listing)
-   - Seller can create multiple fragment listings sharing the same SKU
-   - Example: Receipt with 350 units → List 100, then 100, then 150 (all share same SKU)
-4. **Track Sales**: Update listed quantity as items sell
+1. **Admin Creates Products**: No SKU needed at product level
+2. **Seller Creates Receipts**: Upload items to storage with quantities
+3. **Seller Requests Listings**: Submit listing request from receipt
+   - Each receipt generates ONE unique SKU (on first listing request)
+   - Seller can create multiple fragment listing requests sharing the same SKU
+   - Example: Receipt with 350 units → Request 100, then 100, then 150 (all share same SKU)
+   - All listing requests start with approvalStatus='pending'
+4. **Admin Approves/Rejects**: Review and approve or reject listing requests
+   - Approved listings become active on marketplace
+   - Rejected listings become inactive with rejection reason
+5. **Track Sales**: Update listed quantity as items sell
    - When all quantity from receipt is listed across all fragments, receipt is marked fully_listed
    - New receipt needed to list more of the same product (generates new SKU)
 
@@ -293,24 +352,28 @@ Receipt Created (draft)
     ↓
 Receipt Confirmed (confirmed, totalQuantity: 350)
     ↓
-Create First Fragment Listing (quantity: 100)
+Seller Requests First Fragment Listing (quantity: 100)
     ↓
 ONE SKU Generated: SKU-abc123-def456-001-123456
-    ├─ Fragment 1: 100 units (skuId: SKU-abc123...)
+    ├─ Fragment 1: 100 units (skuId: SKU-abc123..., approvalStatus: pending)
     │  Receipt.listedQuantity: 100/350
     ↓
-Create Second Fragment Listing (quantity: 100)
-    ├─ Fragment 2: 100 units (skuId: SKU-abc123... - SAME SKU)
+Seller Requests Second Fragment Listing (quantity: 100)
+    ├─ Fragment 2: 100 units (skuId: SKU-abc123... - SAME SKU, approvalStatus: pending)
     │  Receipt.listedQuantity: 200/350
     ↓
-Create Third Fragment Listing (quantity: 150)
-    ├─ Fragment 3: 150 units (skuId: SKU-abc123... - SAME SKU)
+Seller Requests Third Fragment Listing (quantity: 150)
+    ├─ Fragment 3: 150 units (skuId: SKU-abc123... - SAME SKU, approvalStatus: pending)
     │  Receipt.listedQuantity: 350/350
+    │  Receipt.isFullyListed: true
     ↓
-All Fragments Listed
-    Receipt.isFullyListed = true
-    Receipt.status = 'fully_listed'
-    
+Admin Reviews Listing Requests
+    ├─ Admin approves Fragment 1 → approvalStatus: approved, status: active
+    ├─ Admin approves Fragment 2 → approvalStatus: approved, status: active
+    └─ Admin approves Fragment 3 → approvalStatus: approved, status: active
+    ↓
+All Fragments Active on Marketplace
+    ↓
 Items Sell from Individual Fragments
     Fragment 1: listedQuantity increases as sold
     Fragment 2: listedQuantity increases as sold  

@@ -22,6 +22,14 @@ import {
   ProductListingFilterDto,
   CreateListingFromReceiptDto,
   CreateListingFromReceiptDto2,
+  ApproveListingDto,
+  RejectListingDto,
+  CreateListingStage1Dto,
+  UpdateListingStage2Dto,
+  ApproveListingStage1Dto,
+  RejectListingStage1Dto,
+  ApproveListingStage2Dto,
+  RejectListingStage2Dto,
 } from './dto/product-listing.dto';
 import { ListingStockApprovalDto } from './dto/listing-stock-approval.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -90,7 +98,8 @@ export class ProductListingsController {
       req.user?._id,
     );
     return {
-      message: 'Product listing created successfully from receipt',
+      message:
+        'Listing request submitted successfully. Awaiting admin approval.',
       listing,
     };
   }
@@ -266,22 +275,187 @@ export class ProductListingsController {
     return this.listingsService.remove(id, req.user._id);
   }
 
-  @Post(':id/purchase')
+  /**
+   * Approve a listing request (Admin only)
+   */
+  @Post(':id/approve')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
-  async purchase(
-    @Param('id') id: string,
-    @Body() purchaseData: { quantity: number; notes?: string },
-    @Request() req,
-  ) {
-    return this.listingsService.purchase(
-      id,
-      req.user._id,
-      purchaseData.quantity,
-      purchaseData.notes,
-    );
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async approveListing(@Param('id') id: string, @Request() req) {
+    const listing = await this.listingsService.approveListing(id, req.user._id);
+    return {
+      message: 'Listing approved successfully',
+      listing,
+    };
   }
 
+  /**
+   * Reject a listing request (Admin only)
+   */
+  @Post(':id/reject')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async rejectListing(
+    @Param('id') id: string,
+    @Body() dto: RejectListingDto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.rejectListing(
+      id,
+      req.user._id,
+      dto.rejectionReason,
+    );
+    return {
+      message: 'Listing rejected successfully',
+      listing,
+    };
+  }
+
+  /**
+   * TWO-STAGE APPROVAL WORKFLOW ENDPOINTS
+   */
+
+  /**
+   * Stage 1: Create listing with basic info only (receiptId, skuId, quantity)
+   */
+  @Post('stage1')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async createListingStage1(
+    @Body() dto: CreateListingStage1Dto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.createListingStage1(
+      dto.receiptId,
+      dto.skuId,
+      dto.quantity,
+      req.user._id,
+    );
+    return {
+      message: 'Listing Stage 1 created successfully. Awaiting admin approval.',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 1 Approval: Admin approves basic listing info
+   */
+  @Post('stage1/:id/approve')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async approveListingStage1(@Param('id') id: string, @Request() req) {
+    const listing = await this.listingsService.approveListingStage1(
+      id,
+      req.user._id,
+    );
+    return {
+      message: 'Listing Stage 1 approved. Seller can now upload media.',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 1 Rejection: Admin rejects basic listing info
+   */
+  @Post('stage1/:id/reject')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async rejectListingStage1(
+    @Param('id') id: string,
+    @Body() dto: RejectListingStage1Dto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.rejectListingStage1(
+      id,
+      req.user._id,
+      dto.rejectionReason,
+    );
+    return {
+      message: 'Listing Stage 1 rejected',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 2: Seller uploads media after Stage 1 approval
+   */
+  @Post('stage2/:id/upload-media')
+  @UseGuards(JwtAuthGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  @UseInterceptors(
+    FileFieldsInterceptor([
+      { name: 'images', maxCount: 8 },
+      { name: 'videos', maxCount: 4 },
+      { name: 'documents', maxCount: 10 },
+    ]),
+  )
+  async uploadListingMedia(
+    @Param('id') id: string,
+    @UploadedFiles()
+    files: {
+      images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
+    @Body() dto: UpdateListingStage2Dto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.uploadListingMedia(
+      id,
+      req.user._id,
+      files,
+      {
+        description: dto.description,
+        qualityCheck: dto.qualityCheck,
+        bestBefore: dto.bestBefore,
+      },
+    );
+    return {
+      message: 'Media uploaded successfully. Awaiting admin approval.',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 2 Approval: Admin approves media
+   */
+  @Post('stage2-admin/:id/approve')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async approveListingStage2(@Param('id') id: string, @Request() req) {
+    const listing = await this.listingsService.approveListingStage2(
+      id,
+      req.user._id,
+    );
+    return {
+      message: 'Listing fully approved and now active on marketplace',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 2 Rejection: Admin rejects media
+   */
+  @Post('stage2-admin/:id/reject')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async rejectListingStage2(
+    @Param('id') id: string,
+    @Body() dto: RejectListingStage2Dto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.rejectListingStage2(
+      id,
+      req.user._id,
+      dto.rejectionReason,
+    );
+    return {
+      message: 'Listing Stage 2 rejected. Seller can re-upload media.',
+      listing,
+    };
+  }
+
+  @Post('sync-inventory')
   @Put(':id/stock-approval')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
