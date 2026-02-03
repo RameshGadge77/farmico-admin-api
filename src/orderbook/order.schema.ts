@@ -16,8 +16,17 @@ export class Order extends Document {
   @Prop({ type: Types.ObjectId, ref: 'ProductListing', required: false })
   productListingId?: Types.ObjectId;
 
-  @Prop({ required: true })
-  symbol: string;
+  // Link to the ActiveSku entry that represents this active listing/SKU for the seller
+  @Prop({ type: Types.ObjectId, ref: 'ActiveSku', required: false })
+  activeSkuId?: Types.ObjectId;
+
+  // Trading symbol for this order (currently the listing skuId)
+  @Prop({ type: String, required: false })
+  symbol?: string;
+
+  // Explicit SKU identifier for this order (same as symbol for listing-based trades)
+  @Prop({ type: String, required: false })
+  skuId?: string;
 
   @Prop({ enum: ['BUY', 'SELL'], required: true })
   side: 'BUY' | 'SELL';
@@ -51,3 +60,8 @@ export class Order extends Document {
 }
 
 export const OrderSchema = SchemaFactory.createForClass(Order);
+
+// Helpful indexes
+OrderSchema.index({ symbol: 1 });
+OrderSchema.index({ skuId: 1 });
+OrderSchema.index({ activeSkuId: 1 });

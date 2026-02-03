@@ -12,8 +12,16 @@ export class Trade extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
   productId: Types.ObjectId;
 
+  // For sell-side, which listing/SKU this trade consumed inventory from
+  @Prop({ type: Types.ObjectId, ref: 'ProductListing', required: false })
+  productListingId?: Types.ObjectId;
+
   @Prop({ required: true })
   symbol: string;
+
+  // Explicit SKU identifier (mirrors symbol for listing-based trades)
+  @Prop({ type: String, required: false })
+  skuId?: string;
 
   @Prop({ required: true })
   price: number;

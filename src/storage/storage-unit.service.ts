@@ -72,6 +72,10 @@ export class StorageUnitService {
     };
   }
 
+  async findAllNoPagination(): Promise<StorageUnit[]> {
+    return this.storageUnitModel.find().exec();
+  }
+
   async findAllV2() {
     const cities = await this.storageUnitModel.distinct('address.city').exec();
 

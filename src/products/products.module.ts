@@ -21,6 +21,7 @@ import {
   SellerInventorySchema,
 } from './schemas/seller-inventory.schema';
 import { SKU, SKUSchema } from './schemas/sku.schema';
+import { ActiveSku, ActiveSkuSchema } from './schemas/active-sku.schema';
 import { Admin, AdminSchema } from '../auth/admin.schema';
 import { User, UserSchema } from '../users/user.schema';
 import { Receipt, ReceiptSchema } from '../receipts/schemas/receipt.schema';
@@ -45,6 +46,7 @@ import { Trade, TradeSchema } from '../orderbook/trade.schema';
       { name: ProductListing.name, schema: ProductListingSchema },
       { name: SellerInventory.name, schema: SellerInventorySchema },
       { name: SKU.name, schema: SKUSchema },
+      { name: ActiveSku.name, schema: ActiveSkuSchema },
       { name: Admin.name, schema: AdminSchema },
       { name: User.name, schema: UserSchema },
       { name: Receipt.name, schema: ReceiptSchema },

@@ -81,6 +81,30 @@ export class StorageUnitController {
     }
   }
 
+  /**
+   * Get all storage units without pagination
+   * GET /storage-units/all
+   */
+  @Get('all')
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async findAllNoPagination() {
+    try {
+      const data =
+        await this.storageUnitService.findAllNoPagination();
+      return {
+        statusCode: HttpStatus.OK,
+        message: 'Storage units retrieved successfully',
+        data,
+      };
+    } catch (error) {
+      return {
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        data: null,
+      };
+    }
+  }
+
   @Get('locations')
   async findAllV2() {
     return this.storageUnitService.findAllV2();

@@ -14,6 +14,7 @@ import { Admin } from '../auth/admin.schema';
 import { User } from '../users/user.schema';
 import { Receipt } from '../receipts/schemas/receipt.schema';
 import { SKU } from './schemas/sku.schema';
+import { ActiveSku } from './schemas/active-sku.schema';
 import { SellerInventoryService } from './seller-inventory.service';
 import {
   CreateProductListingDto,
@@ -35,6 +36,7 @@ export class ProductListingsService {
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(Receipt.name) private receiptModel: Model<Receipt>,
     @InjectModel(SKU.name) private skuModel: Model<SKU>,
+    @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
     private s3Service: S3Service,
     @Inject(forwardRef(() => SellerInventoryService))
     private sellerInventoryService: SellerInventoryService,
@@ -1447,6 +1449,40 @@ export class ProductListingsService {
       listing.productId.toString(),
       listing.availableUnits,
     );
+
+    // Create Active SKU entry for this approved listing
+    try {
+      const skuDoc = await this.skuModel
+        .findOne({ skuId: listing.skuId })
+        .select('_id')
+        .exec();
+
+      if (!skuDoc) {
+        console.error(
+          'SKU document not found when creating ActiveSku entry',
+          listing.skuId,
+        );
+      }
+
+      await this.activeSkuModel.create({
+        skuId: listing.skuId,
+        sku: skuDoc?._id,
+        listingId: listing._id,
+        productId: listing.productId,
+        seller: listing.seller,
+        storageUnit: listing.storageUnit,
+        quantity: listing.availableUnits,
+        status: 'active',
+        activatedAt: new Date(),
+      });
+    } catch (error) {
+      // Do not block approval if ActiveSku creation fails
+      console.error(
+        'Failed to create ActiveSku entry for listing',
+        listingId,
+        error,
+      );
+    }
 
     return this.listingModel
       .findById(updatedListing._id)

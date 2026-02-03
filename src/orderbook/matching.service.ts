@@ -12,6 +12,7 @@ import { OrderbookGateway } from './orderbook.gateway';
 import { AtomicOrderService } from '../atomic-orders/atomic-order.service';
 import { OrderStatusService } from '../order-status/order-status.service';
 import { StorageUnitService } from '../storage/storage-unit.service';
+import { ActiveSku } from '../products/schemas/active-sku.schema';
 
 @Injectable()
 export class MatchingService {
@@ -20,6 +21,7 @@ export class MatchingService {
   constructor(
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
+    @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
     private productMarketService: ProductMarketService,
     private sellerInventoryService: SellerInventoryService,
     private fundsService: FundsService,
@@ -108,17 +110,61 @@ export class MatchingService {
       orderDto.price = marketPrice;
     }
 
-    // Create order object
-    const orderData = {
+    // Prepare base order object
+    const orderData: any = {
       ...orderDto,
       userId: new Types.ObjectId(orderDto.userId),
       productId: new Types.ObjectId(orderDto.productId),
       productListingId: orderDto.productListingId
         ? new Types.ObjectId(orderDto.productListingId)
         : undefined,
+      // Persist symbol and SKU on the order for traceability
+      symbol: orderDto.symbol,
+      skuId: orderDto.symbol, // symbol is currently the listing skuId
       filledQuantity: 0,
       remainingQuantity: orderDto.quantity,
     };
+
+    // For SELL orders tied to a specific listing, attach the ActiveSku reference
+    if (
+      orderDto.side === 'SELL' &&
+      orderDto.productListingId &&
+      orderDto.symbol
+    ) {
+      try {
+        const activeSku = await this.activeSkuModel
+          .findOne({
+            listingId: new Types.ObjectId(orderDto.productListingId),
+            skuId: orderDto.symbol,
+            seller: new Types.ObjectId(orderDto.userId),
+            status: 'active',
+          })
+          .select('_id')
+          .exec();
+
+        if (activeSku) {
+          orderData.activeSkuId = activeSku._id;
+        } else {
+          console.warn(
+            'ActiveSku not found for SELL order',
+            JSON.stringify(
+              {
+                listingId: orderDto.productListingId,
+                skuId: orderDto.symbol,
+                sellerId: orderDto.userId,
+              },
+              null,
+              2,
+            ),
+          );
+        }
+      } catch (error) {
+        console.warn(
+          'Failed to attach ActiveSku to order:',
+          error?.message || error,
+        );
+      }
+    }
 
     // Save to MongoDB
     const order = await this.orderModel.create(orderData);
@@ -336,9 +382,13 @@ export class MatchingService {
       const trade = await this.tradeModel.create({
         buyOrderId: new Types.ObjectId(actualBuyOrder._id),
         sellOrderId: new Types.ObjectId(actualSellOrder._id),
+        productListingId: actualSellOrder.productListingId
+          ? new Types.ObjectId(actualSellOrder.productListingId)
+          : undefined,
         price: price,
         quantity: quantity,
         symbol: buyOrder.symbol || sellOrder.symbol,
+        skuId: buyOrder.skuId || sellOrder.skuId || buyOrder.symbol || sellOrder.symbol,
         productId: new Types.ObjectId(
           buyOrder.productId || sellOrder.productId,
         ),
