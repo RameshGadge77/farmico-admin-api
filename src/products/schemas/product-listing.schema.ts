@@ -21,15 +21,12 @@ export class ProductListing extends Document {
   @Prop({ type: Number, required: true, min: 0, default: 0 })
   availableUnits: number;
 
-  // Total quantity when listing was created (from receipt)
   @Prop({ type: Number, required: true, min: 0 })
   originalQuantity: number;
 
-  // Quantity available to buy (increases when sell order is OPEN; decreases when order is filled/partially filled)
   @Prop({ type: Number, required: true, min: 0, default: 0 })
   listedQuantity: number;
 
-  // Quantity already sold (increases when order is filled or partially filled)
   @Prop({ type: Number, required: true, min: 0, default: 0 })
   soldQuantity: number;
 

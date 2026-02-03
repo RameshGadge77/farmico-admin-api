@@ -792,6 +792,11 @@ export class ProductListingsService {
     return listingObj;
   }
 
+  /** Get listing by id (minimal, for orderbook storage allocation). */
+  async getListingById(id: string): Promise<ProductListing | null> {
+    return this.listingModel.findById(id).select('storageUnit').exec();
+  }
+
   /**
    * Mark a listing as fully listed and update receipt accordingly
    * When all quantity from a receipt is listed on marketplace, update SKU status
@@ -824,7 +829,7 @@ export class ProductListingsService {
 
   /**
    * Increase listed quantity when a SELL order is placed (OPEN).
-   * listedQuantity = quantity available to buy.
+   * Keeps invariant: availableUnits + listedQuantity + soldQuantity = originalQuantity.
    */
   async addListedQuantity(
     listingId: string,
@@ -834,12 +839,19 @@ export class ProductListingsService {
     if (!listing) {
       throw new NotFoundException('Product listing not found');
     }
-    listing.listedQuantity = (listing.listedQuantity || 0) + quantity;
+    const listed = (listing.listedQuantity || 0) + quantity;
+    const sold = listing.soldQuantity ?? 0;
+    const available = Math.max(
+      0,
+      (listing.originalQuantity ?? 0) - listed - sold,
+    );
+    listing.listedQuantity = listed;
+    listing.availableUnits = available;
     return listing.save();
   }
 
   /**
-   * Decrease listed quantity when a SELL order is cancelled (release back).
+   * Decrease listed quantity when a SELL order is cancelled (quantity returns to availableUnits).
    */
   async releaseListedQuantity(
     listingId: string,
@@ -849,16 +861,20 @@ export class ProductListingsService {
     if (!listing) {
       throw new NotFoundException('Product listing not found');
     }
-    listing.listedQuantity = Math.max(
+    const listed = Math.max(0, (listing.listedQuantity || 0) - quantity);
+    const sold = listing.soldQuantity ?? 0;
+    const available = Math.max(
       0,
-      (listing.listedQuantity || 0) - quantity,
+      (listing.originalQuantity ?? 0) - listed - sold,
     );
+    listing.listedQuantity = listed;
+    listing.availableUnits = available;
     return listing.save();
   }
 
   /**
    * Update listing when an order is filled or partially filled: soldQuantity += qty,
-   * availableUnits -= qty, listedQuantity -= qty.
+   * listedQuantity -= qty; availableUnits = originalQuantity - listedQuantity - soldQuantity.
    */
   async onOrderFilled(
     listingId: string,
@@ -868,20 +884,18 @@ export class ProductListingsService {
     if (!listing) {
       throw new NotFoundException('Product listing not found');
     }
-    listing.soldQuantity = (listing.soldQuantity || 0) + quantityFilled;
-    listing.availableUnits = Math.max(
-      0,
-      (listing.availableUnits || 0) - quantityFilled,
-    );
-    listing.listedQuantity = Math.max(
-      0,
-      (listing.listedQuantity || 0) - quantityFilled,
-    );
+    const sold = (listing.soldQuantity || 0) + quantityFilled;
+    const listed = Math.max(0, (listing.listedQuantity || 0) - quantityFilled);
+    const original = listing.originalQuantity ?? 0;
+    listing.soldQuantity = sold;
+    listing.listedQuantity = listed;
+    listing.availableUnits = Math.max(0, original - listed - sold);
 
     // Check if fully listed (all sold)
     if (
       listing.availableUnits === 0 &&
-      (listing.soldQuantity || 0) >= listing.originalQuantity
+      listing.listedQuantity === 0 &&
+      sold >= original
     ) {
       return this.markAsFullyListed(listingId);
     }

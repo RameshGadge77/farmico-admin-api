@@ -4,7 +4,6 @@ import { Model, Types } from 'mongoose';
 import { Product } from '../products/schemas/product.schema';
 import { ProductListing } from '../products/schemas/product-listing.schema';
 import { ProductAttribute } from '../product-attributes/schemas/attribute.schema';
-import { SellerInventoryService } from '../products/seller-inventory.service';
 
 @Injectable()
 export class ProductMarketService {
@@ -14,7 +13,6 @@ export class ProductMarketService {
     private listingModel: Model<ProductListing>,
     @InjectModel(ProductAttribute.name)
     private attributeModel: Model<ProductAttribute>,
-    private sellerInventoryService: SellerInventoryService,
   ) {}
 
   /**
@@ -182,7 +180,7 @@ export class ProductMarketService {
       throw new Error('Product listing is not active');
     }
 
-    if (listing.approvalStatus !== 'approved') {
+    if (!listing.stockApproved) {
       throw new Error('Product listing stock is not approved');
     }
     console.log(
@@ -194,99 +192,4 @@ export class ProductMarketService {
     return true;
   }
 
-  /**
-   * Validate seller's inventory for a product (when no specific listing is provided)
-   */
-  // async validateSellerInventory(
-  //   sellerId: string,
-  //   productId: string,
-  //   quantity: number,
-  // ): Promise<boolean> {
-  //   // Check if seller has any active, approved listings for this product
-  //   const hasListings = await this.listingModel.findOne({
-  //     seller: new Types.ObjectId(sellerId),
-  //     productId: new Types.ObjectId(productId),
-  //     status: 'active',
-  //     stockApproved: true,
-  //   });
-
-  //   if (!hasListings) {
-  //     throw new Error('No approved listings found for this product');
-  //   }
-
-  //   // Check available inventory in seller inventory table
-  //   const availableQuantity =
-  //     await this.sellerInventoryService.getAvailableQuantity(
-  //       sellerId,
-  //       productId,
-  //     );
-
-  //   console.log(`quantity=${quantity}, availableQuantity=${availableQuantity}`);
-
-  //   if (availableQuantity < quantity) {
-  //     throw new Error('Insufficient available units in seller inventory');
-  //   }
-
-  //   return true;
-  // }
-
-  /**
-   * Reserve inventory when a sell order is placed
-   */
-  async reserveInventory(productListingId: string, quantity: number) {
-    const listing = await this.listingModel.findById(productListingId);
-
-    if (!listing) {
-      throw new Error('Product listing not found');
-    }
-
-    // Use SellerInventoryService to reserve inventory
-    const success = await this.sellerInventoryService.reserveInventory(
-      listing.seller.toString(),
-      listing.productId.toString(),
-      quantity,
-    );
-
-    if (!success) {
-      throw new Error('Cannot reserve inventory: insufficient units');
-    }
-  }
-
-  /**
-   * Reserve inventory directly from seller's inventory (when no specific listing is provided)
-   */
-  async reserveSellerInventory(
-    sellerId: string,
-    productId: string,
-    quantity: number,
-  ): Promise<void> {
-    // Use SellerInventoryService to reserve inventory directly
-    const success = await this.sellerInventoryService.reserveInventory(
-      sellerId,
-      productId,
-      quantity,
-    );
-
-    if (!success) {
-      throw new Error('Cannot reserve inventory: insufficient units');
-    }
-  }
-
-  /**
-   * Release reserved inventory when a sell order is cancelled
-   */
-  async releaseInventory(productListingId: string, quantity: number) {
-    const listing = await this.listingModel.findById(productListingId);
-
-    if (!listing) {
-      throw new Error('Product listing not found');
-    }
-
-    // Use SellerInventoryService to release inventory
-    await this.sellerInventoryService.releaseInventory(
-      listing.seller.toString(),
-      listing.productId.toString(),
-      quantity,
-    );
-  }
 }
