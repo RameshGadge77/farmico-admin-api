@@ -134,9 +134,7 @@ export class MatchingService {
       try {
         const activeSku = await this.activeSkuModel
           .findOne({
-            listingId: new Types.ObjectId(orderDto.productListingId),
             skuId: orderDto.symbol,
-            seller: new Types.ObjectId(orderDto.userId),
             status: 'active',
           })
           .select('_id')
@@ -149,9 +147,7 @@ export class MatchingService {
             'ActiveSku not found for SELL order',
             JSON.stringify(
               {
-                listingId: orderDto.productListingId,
                 skuId: orderDto.symbol,
-                sellerId: orderDto.userId,
               },
               null,
               2,
@@ -388,7 +384,11 @@ export class MatchingService {
         price: price,
         quantity: quantity,
         symbol: buyOrder.symbol || sellOrder.symbol,
-        skuId: buyOrder.skuId || sellOrder.skuId || buyOrder.symbol || sellOrder.symbol,
+        skuId:
+          buyOrder.skuId ||
+          sellOrder.skuId ||
+          buyOrder.symbol ||
+          sellOrder.symbol,
         productId: new Types.ObjectId(
           buyOrder.productId || sellOrder.productId,
         ),

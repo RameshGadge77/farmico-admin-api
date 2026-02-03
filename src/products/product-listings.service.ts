@@ -1450,7 +1450,7 @@ export class ProductListingsService {
       listing.availableUnits,
     );
 
-    // Create Active SKU entry for this approved listing
+    // Create Active SKU entry for this SKU (only one per SKU)
     try {
       const skuDoc = await this.skuModel
         .findOne({ skuId: listing.skuId })
@@ -1464,22 +1464,26 @@ export class ProductListingsService {
         );
       }
 
-      await this.activeSkuModel.create({
-        skuId: listing.skuId,
-        sku: skuDoc?._id,
-        listingId: listing._id,
-        productId: listing.productId,
-        seller: listing.seller,
-        storageUnit: listing.storageUnit,
-        quantity: listing.availableUnits,
-        status: 'active',
-        activatedAt: new Date(),
-      });
+      // Check if ActiveSku already exists for this SKU
+      const existingActiveSku = await this.activeSkuModel
+        .findOne({ skuId: listing.skuId })
+        .exec();
+
+      if (!existingActiveSku) {
+        // Create new ActiveSku entry only if it doesn't exist
+        await this.activeSkuModel.create({
+          skuId: listing.skuId,
+          sku: skuDoc?._id,
+          productId: listing.productId,
+          status: 'active',
+          activatedAt: new Date(),
+        });
+      }
     } catch (error) {
       // Do not block approval if ActiveSku creation fails
       console.error(
-        'Failed to create ActiveSku entry for listing',
-        listingId,
+        'Failed to create ActiveSku entry for SKU',
+        listing.skuId,
         error,
       );
     }
