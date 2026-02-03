@@ -389,6 +389,7 @@ export class ProductListingsController {
       { name: 'documents', maxCount: 10 },
     ]),
   )
+  
   async uploadListingMedia(
     @Param('id') id: string,
     @UploadedFiles()

@@ -33,7 +33,7 @@ export class ProductsService {
     @InjectModel(SKU.name)
     private skuModel: Model<SKU>,
     private s3Service: S3Service,
-  ) {}
+  ) { }
 
   async create(
     productDto: ProductDto,
@@ -88,12 +88,15 @@ export class ProductsService {
       );
     }
 
+    console.log({ productData })
     // Save to DB
     const product = new this.productModel({
       ...productData,
       images: imageUrls,
       createdBy: new Types.ObjectId(adminId),
     });
+
+    console.log({ product })
 
     return product.save();
   }
