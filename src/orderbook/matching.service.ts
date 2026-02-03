@@ -61,13 +61,6 @@ export class MatchingService {
           orderDto.productListingId,
           orderDto.quantity,
         );
-      } else {
-        // If no specific listing, check seller's overall inventory for the product
-        await this.productMarketService.validateSellerInventory(
-          orderDto.userId,
-          orderDto.productId,
-          orderDto.quantity,
-        );
       }
     }
     // For buy orders, validate and reserve funds

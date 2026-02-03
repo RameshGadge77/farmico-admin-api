@@ -174,9 +174,6 @@ export class ProductMarketService {
     );
     const listing = await this.listingModel.findById(productListingId);
 
-    console.log(
-      `🔍 VALIDATE SELL ORDER DEBUG: listing=${JSON.stringify(listing)}`,
-    );
     if (!listing) {
       throw new Error('Product listing not found');
     }
@@ -188,54 +185,50 @@ export class ProductMarketService {
     if (listing.approvalStatus !== 'approved') {
       throw new Error('Product listing stock is not approved');
     }
-
-    // Check available inventory in seller inventory table
-    const availableQuantity =
-      await this.sellerInventoryService.getAvailableQuantity(
-        listing.seller.toString(),
-        listing.productId.toString(),
-      );
-
-    if (availableQuantity < quantity) {
-      throw new Error('Insufficient available units in seller inventory');
+    console.log(
+      `🔍 VALIDATE SELL ORDER DEBUG: availableUnits=${listing.availableUnits}`,
+    );
+    if (listing.availableUnits < quantity) {
+      throw new Error('Insufficient available units in product listing');
     }
-
     return true;
   }
 
   /**
    * Validate seller's inventory for a product (when no specific listing is provided)
    */
-  async validateSellerInventory(
-    sellerId: string,
-    productId: string,
-    quantity: number,
-  ): Promise<boolean> {
-    // Check if seller has any active, approved listings for this product
-    const hasListings = await this.listingModel.findOne({
-      seller: new Types.ObjectId(sellerId),
-      productId: new Types.ObjectId(productId),
-      status: 'active',
-      stockApproved: true,
-    });
+  // async validateSellerInventory(
+  //   sellerId: string,
+  //   productId: string,
+  //   quantity: number,
+  // ): Promise<boolean> {
+  //   // Check if seller has any active, approved listings for this product
+  //   const hasListings = await this.listingModel.findOne({
+  //     seller: new Types.ObjectId(sellerId),
+  //     productId: new Types.ObjectId(productId),
+  //     status: 'active',
+  //     stockApproved: true,
+  //   });
 
-    if (!hasListings) {
-      throw new Error('No approved listings found for this product');
-    }
+  //   if (!hasListings) {
+  //     throw new Error('No approved listings found for this product');
+  //   }
 
-    // Check available inventory in seller inventory table
-    const availableQuantity =
-      await this.sellerInventoryService.getAvailableQuantity(
-        sellerId,
-        productId,
-      );
+  //   // Check available inventory in seller inventory table
+  //   const availableQuantity =
+  //     await this.sellerInventoryService.getAvailableQuantity(
+  //       sellerId,
+  //       productId,
+  //     );
 
-    if (availableQuantity < quantity) {
-      throw new Error('Insufficient available units in seller inventory');
-    }
+  //   console.log(`quantity=${quantity}, availableQuantity=${availableQuantity}`);
 
-    return true;
-  }
+  //   if (availableQuantity < quantity) {
+  //     throw new Error('Insufficient available units in seller inventory');
+  //   }
+
+  //   return true;
+  // }
 
   /**
    * Reserve inventory when a sell order is placed
