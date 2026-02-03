@@ -273,7 +273,9 @@ export class ProductListingsService {
       documents: finalDocuments,
       seller: sellerId,
       createdBy: sellerId,
-      listedQuantity: createListingDto.availableUnits,
+      availableUnits: createListingDto.availableUnits ?? createListingDto.originalQuantity,
+      listedQuantity: 0,
+      soldQuantity: 0,
     });
 
     const savedListing = await listing.save();
@@ -413,7 +415,8 @@ export class ProductListingsService {
       storageUnit: firstItem.storageUnitId,
       availableUnits: listingQuantity,
       originalQuantity: listingQuantity,
-      listedQuantity: 0, // Will be updated as items are sold
+      listedQuantity: 0,
+      soldQuantity: 0,
       seller: sellerId,
       createdBy: createdById || sellerId,
       status: 'active',
@@ -562,7 +565,8 @@ export class ProductListingsService {
       storageUnit: firstItem.storageUnitId,
       availableUnits: listingQuantity,
       originalQuantity: listingQuantity,
-      listedQuantity: 0, // Will be updated as items are sold
+      listedQuantity: 0,
+      soldQuantity: 0,
       seller: sellerId,
       createdBy: createdById || sellerId,
       status: 'active',
@@ -819,24 +823,65 @@ export class ProductListingsService {
   }
 
   /**
-   * Update listed quantity when items are sold from a listing
+   * Increase listed quantity when a SELL order is placed (OPEN).
+   * listedQuantity = quantity available to buy.
    */
-  async updateListedQuantity(
+  async addListedQuantity(
     listingId: string,
-    quantitySold: number,
+    quantity: number,
   ): Promise<ProductListing> {
     const listing = await this.listingModel.findById(listingId);
     if (!listing) {
       throw new NotFoundException('Product listing not found');
     }
+    listing.listedQuantity = (listing.listedQuantity || 0) + quantity;
+    return listing.save();
+  }
 
-    listing.listedQuantity = (listing.listedQuantity || 0) + quantitySold;
-    listing.availableUnits = Math.max(0, listing.availableUnits - quantitySold);
+  /**
+   * Decrease listed quantity when a SELL order is cancelled (release back).
+   */
+  async releaseListedQuantity(
+    listingId: string,
+    quantity: number,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+    listing.listedQuantity = Math.max(
+      0,
+      (listing.listedQuantity || 0) - quantity,
+    );
+    return listing.save();
+  }
 
-    // Check if fully listed
+  /**
+   * Update listing when an order is filled or partially filled: soldQuantity += qty,
+   * availableUnits -= qty, listedQuantity -= qty.
+   */
+  async onOrderFilled(
+    listingId: string,
+    quantityFilled: number,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+    listing.soldQuantity = (listing.soldQuantity || 0) + quantityFilled;
+    listing.availableUnits = Math.max(
+      0,
+      (listing.availableUnits || 0) - quantityFilled,
+    );
+    listing.listedQuantity = Math.max(
+      0,
+      (listing.listedQuantity || 0) - quantityFilled,
+    );
+
+    // Check if fully listed (all sold)
     if (
       listing.availableUnits === 0 &&
-      listing.listedQuantity >= listing.originalQuantity
+      (listing.soldQuantity || 0) >= listing.originalQuantity
     ) {
       return this.markAsFullyListed(listingId);
     }
@@ -847,12 +892,22 @@ export class ProductListingsService {
     if (listing.receiptId) {
       const receipt = await this.receiptModel.findById(listing.receiptId);
       if (receipt && receipt.generatedSkuId === listing.skuId) {
-        receipt.listedQuantity = listing.listedQuantity;
+        receipt.listedQuantity = listing.soldQuantity ?? listing.listedQuantity;
         await receipt.save();
       }
     }
 
     return updatedListing;
+  }
+
+  /**
+   * Update listing when items are sold (calls onOrderFilled for backward compatibility).
+   */
+  async updateListedQuantity(
+    listingId: string,
+    quantitySold: number,
+  ): Promise<ProductListing> {
+    return this.onOrderFilled(listingId, quantitySold);
   }
 
   async update(
@@ -896,8 +951,9 @@ export class ProductListingsService {
       );
     }
 
-    // Upload new files if provided
+    // Upload new files if provided (soldQuantity is system-managed, do not allow override)
     const updateData = { ...updateListingDto };
+    delete (updateData as any).soldQuantity;
 
     // Upload new images to S3 if files are provided
     if (files?.images && files.images.length > 0) {
@@ -1228,7 +1284,8 @@ export class ProductListingsService {
       storageUnit: new Types.ObjectId(storageUnitId),
       originalQuantity: quantity,
       availableUnits: quantity,
-      listedQuantity: quantity,
+      listedQuantity: 0,
+      soldQuantity: 0,
       seller: new Types.ObjectId(sellerId),
       createdBy: new Types.ObjectId(sellerId),
       approvalStage: 'pending_stage1',

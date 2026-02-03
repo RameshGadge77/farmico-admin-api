@@ -158,6 +158,11 @@ export class UpdateProductListingDto {
   @IsOptional()
   listedQuantity?: number;
 
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  soldQuantity?: number;
+
   @IsString()
   @IsOptional()
   description?: string;

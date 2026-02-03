@@ -7,6 +7,7 @@ import { OrderBookManager } from './orderbook.manager';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ProductMarketService } from './product-market.service';
 import { SellerInventoryService } from '../products/seller-inventory.service';
+import { ProductListingsService } from '../products/product-listings.service';
 import { FundsService } from '../funds/funds.service';
 import { OrderbookGateway } from './orderbook.gateway';
 import { AtomicOrderService } from '../atomic-orders/atomic-order.service';
@@ -24,6 +25,7 @@ export class MatchingService {
     @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
     private productMarketService: ProductMarketService,
     private sellerInventoryService: SellerInventoryService,
+    private productListingsService: ProductListingsService,
     private fundsService: FundsService,
     private atomicOrderService: AtomicOrderService,
     private orderStatusService: OrderStatusService,
@@ -158,7 +160,7 @@ export class MatchingService {
     // Save to MongoDB
     const order = await this.orderModel.create(orderData);
 
-    // For sell orders, reserve inventory
+    // For sell orders, reserve inventory and increase listing's listedQuantity (quantity available to buy)
     if (orderDto.side === 'SELL') {
       // Reserve from seller's inventory using centralized service
       await this.sellerInventoryService.reserveInventory(
@@ -166,6 +168,12 @@ export class MatchingService {
         orderDto.productId,
         orderDto.quantity,
       );
+      if (orderDto.productListingId) {
+        await this.productListingsService.addListedQuantity(
+          orderDto.productListingId,
+          orderDto.quantity,
+        );
+      }
     }
 
     // For buy orders, reserve funds
@@ -432,6 +440,14 @@ export class MatchingService {
           actualSellOrder.productId.toString(),
           quantity,
         );
+
+        // Update listing: soldQuantity += qty, availableUnits -= qty, listedQuantity -= qty
+        if (actualSellOrder.productListingId) {
+          await this.productListingsService.onOrderFilled(
+            actualSellOrder.productListingId.toString(),
+            quantity,
+          );
+        }
 
         console.log('✅ Inventory transfer completed:', {
           tradeId: trade._id.toString(),
@@ -797,7 +813,7 @@ export class MatchingService {
     // Remove from orderbook
     await OrderBookManager.removeOrder(order);
 
-    // If it's a sell order with remaining quantity, release inventory
+    // If it's a sell order with remaining quantity, release inventory and decrease listing's listedQuantity
     if (order.side === 'SELL' && order.remainingQuantity > 0) {
       try {
         await this.sellerInventoryService.releaseInventory(
@@ -805,6 +821,12 @@ export class MatchingService {
           order.productId.toString(),
           order.remainingQuantity,
         );
+        if (order.productListingId) {
+          await this.productListingsService.releaseListedQuantity(
+            order.productListingId.toString(),
+            order.remainingQuantity,
+          );
+        }
       } catch (error) {
         console.warn(
           'Failed to release inventory during cancellation:',
