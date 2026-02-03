@@ -742,7 +742,7 @@ export class UsersService {
     return String(
       Math.floor(
         10 ** (length - 1) +
-          Math.random() * (10 ** length - 10 ** (length - 1)),
+        Math.random() * (10 ** length - 10 ** (length - 1)),
       ),
     );
   }
@@ -1080,6 +1080,7 @@ export class UsersService {
     return {
       success: true,
       data: {
+        profilePicture: user.profilePicture,
         _id: user._id,
         name: user.name,
         fullName: user.fullName,
@@ -1103,6 +1104,87 @@ export class UsersService {
         createdAt: user['createdAt'],
         updatedAt: user['updatedAt'],
       },
+    };
+  }
+
+  /**
+   * Get profile completion progress percentage.
+   * Includes: details (fullName, email, dateOfBirth, designation, panNumber, gstNumber, companyName, address) and license.
+   * Excludes: aadhar.
+   */
+  async getProfileCompletionProgress(userId: string) {
+    const user = await this.userModel.findById(userId).select('-password');
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // Detail fields (excluding aadhar; fullName used, not name)
+    const detailFields = {
+      fullName: !!user.fullName?.trim(),
+      email: !!user.email?.trim(),
+      dateOfBirth: !!user.dateOfBirth,
+      designation: !!user.designation?.trim(),
+      panNumber: !!user.panNumber?.trim(),
+      gstNumber: !!user.gstNumber?.trim(),
+      companyName: !!user.companyName?.trim(),
+      address:
+        !!user.address &&
+        !!user.address.line1?.trim() &&
+        !!user.address.city?.trim() &&
+        !!user.address.country?.trim(),
+    };
+
+    const detailsCompleted = Object.values(detailFields).filter(Boolean).length;
+    const detailsTotal = Object.keys(detailFields).length;
+
+    // Profile details: fullName, email, dateOfBirth, designation, companyName, address
+    const profileDetailsComplete =
+      detailFields.fullName &&
+      detailFields.email &&
+      detailFields.dateOfBirth &&
+      detailFields.designation &&
+      detailFields.companyName &&
+      detailFields.address;
+
+    // Business details: pan and gst
+    const businessDetailsComplete =
+      detailFields.panNumber && detailFields.gstNumber;
+
+    // License: has active license (status ACTIVE and not expired)
+    const activeLicense = await this.licenseModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: LicenseStatus.ACTIVE,
+      expiryDate: { $gt: new Date() },
+    });
+    const hasActiveLicense = !!activeLicense;
+
+    // Sections that are not completed
+    const incompleteSections: ('profileDetails' | 'businessDetails' | 'license')[] = [];
+    if (!profileDetailsComplete) incompleteSections.push('profileDetails');
+    if (!businessDetailsComplete) incompleteSections.push('businessDetails');
+    if (!hasActiveLicense) incompleteSections.push('license');
+
+    // Total: 8 detail fields + 1 license = 9
+    const totalSlots = detailsTotal + 1;
+    const completedSlots = detailsCompleted + (hasActiveLicense ? 1 : 0);
+    const progressPercentage = Math.round(
+      (completedSlots / totalSlots) * 100,
+    );
+
+    return {
+      success: true,
+      profilePicture: user.profilePicture,
+      progressPercentage,
+      details: {
+        completed: detailsCompleted,
+        total: detailsTotal,
+        fields: detailFields,
+      },
+      license: {
+        completed: hasActiveLicense,
+        hasActiveLicense,
+      },
+      incompleteSections,
     };
   }
 

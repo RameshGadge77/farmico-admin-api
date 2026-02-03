@@ -16,6 +16,7 @@ import {
   RequestFundsDto,
   ProcessFundRequestDto,
 } from '../users/fund-management.dto';
+import { TransactionsService } from '../transactions/transactions.service';
 
 export interface FundTransaction {
   ownerId: string;
@@ -39,6 +40,7 @@ export class FundsService {
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Product.name) private productModel: Model<Product>,
+    private transactionsService: TransactionsService,
   ) {}
 
   // Helper method to validate ObjectId format
@@ -704,6 +706,20 @@ export class FundsService {
         'User',
       );
 
+      // Log fund approved transaction
+      try {
+        await this.transactionsService.logFundApproved({
+          userId: (fundRequest.userId as any)._id.toString(),
+          fundRequestId: fundRequest._id.toString(),
+          amount: fundRequest.requestedAmount,
+          approvedBy: adminId,
+          description: `Fund request approved: ${fundRequest.description || 'No description'}`,
+        });
+      } catch (error) {
+        console.error('Failed to log fund approved transaction:', error);
+        // Don't throw error - fund approval should succeed even if logging failed
+      }
+
       console.log(`✅ Fund request approved and funds added to user account`);
     }
 
@@ -811,5 +827,25 @@ export class FundsService {
     console.log(`   New available balance: $${fund.availableFunds}`);
 
     return fund;
+  }
+
+  async checkUserPendingFundRequest(
+    userId: string,
+  ): Promise<{
+    success: boolean;
+    data: boolean;
+    status: 'PENDING' | 'REJECTED' | 'APPROVED';
+  }> {
+    this.validateObjectId(userId, 'user ID');
+
+    const fundRequest = await this.fundRequestModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: { $in: ['PENDING'] },
+    });
+    return {
+      success: true,
+      status: fundRequest ? fundRequest.status : 'APPROVED',
+      data: fundRequest ? true : false,
+    };
   }
 }

@@ -23,6 +23,7 @@ import {
 } from './dto/product-listing.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
+import { TransactionsService } from '../transactions/transactions.service';
 
 @Injectable()
 export class ProductListingsService {
@@ -36,6 +37,7 @@ export class ProductListingsService {
     private s3Service: S3Service,
     @Inject(forwardRef(() => SellerInventoryService))
     private sellerInventoryService: SellerInventoryService,
+    private transactionsService: TransactionsService,
   ) {}
 
   // Helper method to check if user is an admin
@@ -264,6 +266,28 @@ export class ProductListingsService {
         createListingDto.productId,
         createListingDto.availableUnits,
       );
+    }
+
+    // Log commodity listing transaction
+    try {
+      // Determine user model (User or Admin)
+      const userIsAdmin = await this.isAdmin(sellerId);
+      const userModel = userIsAdmin ? 'Admin' : 'User';
+
+      // Calculate the estimated listing value (you could use a default price or leave it as 0)
+      // Since listings don't have prices, we'll use 0 as a placeholder
+      await this.transactionsService.logCommodityListing({
+        userId: sellerId,
+        userModel,
+        productId: createListingDto.productId,
+        productListingId: savedListing._id.toString(),
+        amount: 0, // Listings don't have a specific price
+        quantity: createListingDto.availableUnits,
+        description: `Listed ${createListingDto.availableUnits} units of product`,
+      });
+    } catch (error) {
+      console.error('Failed to log commodity listing transaction:', error);
+      // Don't throw error - listing was successful even if logging failed
     }
 
     const populatedListing = await this.listingModel

@@ -519,6 +519,12 @@ export class UsersController {
     return this.usersService.getUserInfo(req.user._id);
   }
 
+  @Get('me/profile-completion')
+  @UseGuards(JwtUserAuthGuard)
+  async getProfileCompletionProgress(@Request() req: any) {
+    return this.usersService.getProfileCompletionProgress(req.user._id);
+  }
+
   @Get('me/license-type')
   @UseGuards(JwtUserAuthGuard)
   async getUserLicenseType(@Request() req: any) {

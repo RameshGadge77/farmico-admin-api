@@ -12,6 +12,7 @@ import { OrderbookGateway } from './orderbook.gateway';
 import { AtomicOrderService } from '../atomic-orders/atomic-order.service';
 import { OrderStatusService } from '../order-status/order-status.service';
 import { StorageUnitService } from '../storage/storage-unit.service';
+import { TransactionsService } from '../transactions/transactions.service';
 
 @Injectable()
 export class MatchingService {
@@ -28,6 +29,7 @@ export class MatchingService {
     private storageUnitService: StorageUnitService,
     @Inject(forwardRef(() => OrderbookGateway))
     private orderbookGateway: OrderbookGateway,
+    private transactionsService: TransactionsService,
   ) {}
 
   async placeOrder(orderDto: CreateOrderDto) {
@@ -121,6 +123,27 @@ export class MatchingService {
 
     // Save to MongoDB
     const order = await this.orderModel.create(orderData);
+
+    // Log order placed transaction
+    try {
+      const totalAmount = (orderDto.price || 0) * orderDto.quantity;
+      const userModel: 'User' | 'Admin' = (orderDto.userModel as 'User' | 'Admin') || 'User';
+      await this.transactionsService.logOrderPlaced({
+        userId: orderDto.userId,
+        userModel: userModel,
+        orderId: order._id.toString(),
+        productId: orderDto.productId,
+        orderSide: orderDto.side,
+        orderType: orderDto.orderType,
+        orderPrice: orderDto.price || 0,
+        orderQuantity: orderDto.quantity,
+        amount: totalAmount,
+        description: `${orderDto.orderType} ${orderDto.side} order placed for ${orderDto.quantity} units`,
+      });
+    } catch (error) {
+      console.error('Failed to log order transaction:', error);
+      // Don't throw error - order placement should succeed even if logging failed
+    }
 
     // For sell orders, reserve inventory
     if (orderDto.side === 'SELL') {

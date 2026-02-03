@@ -446,7 +446,10 @@ export class FundsController {
     };
   }
 
-  // ========================================
-  // MIGRATION ENDPOINTS
-  // ========================================
+  @Get('user-pending-fund-request')
+  @UseGuards(JwtAuthGuard)
+  async checkUserPendingFundRequest(@Req() req: any) {
+    const userId = req.user.sub;
+    return this.fundsService.checkUserPendingFundRequest(userId);
+  }
 }
