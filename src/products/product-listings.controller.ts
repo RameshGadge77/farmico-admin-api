@@ -22,9 +22,17 @@ import {
   ProductListingFilterDto,
   CreateListingFromReceiptDto,
   CreateListingFromReceiptDto2,
+  ApproveListingDto,
+  RejectListingDto,
+  CreateListingStage1Dto,
+  UpdateListingStage2Dto,
+  ApproveListingStage1Dto,
+  RejectListingStage1Dto,
+  ApproveListingStage2Dto,
+  RejectListingStage2Dto,
 } from './dto/product-listing.dto';
 import { ListingStockApprovalDto } from './dto/listing-stock-approval.dto';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
@@ -62,39 +70,37 @@ export class ProductListingsController {
     return this.listingsService.create(createListingDto, req.user._id, files);
   }
 
-  @Post('from-receipt')
+  // @Post('from-receipt')
   // @UseGuards(JwtAuthGuard, RolesGuard)
   // @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async createFromReceipt(
     @Body() dto: CreateListingFromReceiptDto,
     @Request() req,
   ) {
-    const listings = await this.listingsService.createFromReceipt(
+    const listing = await this.listingsService.createFromReceipt(
       dto,
       req.user?._id,
     );
     return {
-      message: 'Product listings created successfully from receipt',
-      count: listings.length,
-      listings,
+      message: 'Product listing created successfully from receipt',
+      listing,
     };
   }
 
-  @Post('from-receipt-2')
+  @Post('from-receipt')
   @UseGuards(JwtAuthGuard)
-  // @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async createFromReceipt2(
     @Body() dto: CreateListingFromReceiptDto2,
     @Request() req,
   ) {
-    const listings = await this.listingsService.createFromReceipt2(
+    const listing = await this.listingsService.createFromReceipt2(
       dto,
       req.user?._id,
     );
     return {
-      message: 'Product listings created successfully from receipt',
-      count: listings.length,
-      listings,
+      message:
+        'Listing request submitted successfully. Awaiting admin approval.',
+      listing,
     };
   }
 
@@ -111,6 +117,60 @@ export class ProductListingsController {
   ) {
     // Returns all listings for the authenticated user (no pagination)
     return this.listingsService.findAllByUser(req.user._id, filters);
+  }
+
+ 
+  @Get('pending')
+  @UseGuards(JwtUserAuthGuard)
+  async getPendingListings(@Request() req) {
+    return this.listingsService.getPendingListings(req.user._id);
+  }
+
+  
+  @Get('rejected')
+  @UseGuards(JwtUserAuthGuard)
+  async getRejectedListings(@Request() req) {
+    return this.listingsService.getRejectedListings(req.user._id);
+  }
+
+  @Get('unlisted')
+  @UseGuards(JwtUserAuthGuard)
+  async getUnlistedListings(@Request() req) {
+    return this.listingsService.getUnlistedListings(req.user._id);
+  }
+
+  @Get('listed')
+  @UseGuards(JwtUserAuthGuard)
+  async getListedListings(@Request() req) {
+    return this.listingsService.getListedListings(req.user._id);
+  }
+
+  @Get('sold')
+  @UseGuards(JwtUserAuthGuard)
+  async getSoldListings(@Request() req) {
+    return this.listingsService.getSoldListings(req.user._id);
+  }
+
+  /**
+   * Seller dashboard: Listed/Unlisted inventory (units), Total Sale, Total Orders.
+   */
+  @Get('dashboard-stats')
+  @UseGuards(JwtUserAuthGuard)
+  async getSellerDashboardStats(@Request() req) {
+    return this.listingsService.getSellerDashboardStats(req.user._id);
+  }
+
+  /**
+   * Seller chart by period: 1W (7 days), 1M (4 weeks), 3M (3 months), 1Y (12 months).
+   * Query: period = 1W | 1M | 3M | 1Y.
+   */
+  @Get('chart')
+  @UseGuards(JwtUserAuthGuard)
+  async getSellerChart(
+    @Request() req,
+    @Query('period') period: '1W' | '1M' | '3M' | '1Y' = '1W',
+  ) {
+    return this.listingsService.getSellerChart(req.user._id, period);
   }
 
   @Get('product/:productId')
@@ -245,6 +305,23 @@ export class ProductListingsController {
     return this.listingsService.uploadMedia(id, req.user._id, files);
   }
 
+  @Post(':id/mark-fully-listed')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async markAsFullyListed(@Param('id') id: string, @Request() req) {
+    return this.listingsService.markAsFullyListed(id);
+  }
+
+  @Patch(':id/update-listed-quantity')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async updateListedQuantity(
+    @Param('id') id: string,
+    @Body() body: { quantitySold: number },
+  ) {
+    return this.listingsService.updateListedQuantity(id, body.quantitySold);
+  }
+
   @Delete(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
@@ -252,22 +329,188 @@ export class ProductListingsController {
     return this.listingsService.remove(id, req.user._id);
   }
 
-  @Post(':id/purchase')
+  /**
+   * Approve a listing request (Admin only)
+   */
+  @Post(':id/approve')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
-  async purchase(
-    @Param('id') id: string,
-    @Body() purchaseData: { quantity: number; notes?: string },
-    @Request() req,
-  ) {
-    return this.listingsService.purchase(
-      id,
-      req.user._id,
-      purchaseData.quantity,
-      purchaseData.notes,
-    );
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async approveListing(@Param('id') id: string, @Request() req) {
+    const listing = await this.listingsService.approveListing(id, req.user._id);
+    return {
+      message: 'Listing approved successfully',
+      listing,
+    };
   }
 
+  /**
+   * Reject a listing request (Admin only)
+   */
+  @Post(':id/reject')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async rejectListing(
+    @Param('id') id: string,
+    @Body() dto: RejectListingDto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.rejectListing(
+      id,
+      req.user._id,
+      dto.rejectionReason,
+    );
+    return {
+      message: 'Listing rejected successfully',
+      listing,
+    };
+  }
+
+  /**
+   * TWO-STAGE APPROVAL WORKFLOW ENDPOINTS
+   */
+
+  /**
+   * Stage 1: Create listing with basic info only (receiptId, skuId, quantity)
+   */
+  @Post('stage1')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async createListingStage1(
+    @Body() dto: CreateListingStage1Dto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.createListingStage1(
+      dto.receiptId,
+      dto.skuId,
+      dto.quantity,
+      req.user._id,
+    );
+    return {
+      message: 'Listing Stage 1 created successfully. Awaiting admin approval.',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 1 Approval: Admin approves basic listing info
+   */
+  @Post('stage1/:id/approve')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async approveListingStage1(@Param('id') id: string, @Request() req) {
+    const listing = await this.listingsService.approveListingStage1(
+      id,
+      req.user._id,
+    );
+    return {
+      message: 'Listing Stage 1 approved. Seller can now upload media.',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 1 Rejection: Admin rejects basic listing info
+   */
+  @Post('stage1/:id/reject')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async rejectListingStage1(
+    @Param('id') id: string,
+    @Body() dto: RejectListingStage1Dto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.rejectListingStage1(
+      id,
+      req.user._id,
+      dto.rejectionReason,
+    );
+    return {
+      message: 'Listing Stage 1 rejected',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 2: Seller uploads media after Stage 1 approval
+   */
+  @Post('stage2/:id/upload-media')
+  @UseGuards(JwtAuthGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  @UseInterceptors(
+    FileFieldsInterceptor([
+      { name: 'images', maxCount: 8 },
+      { name: 'videos', maxCount: 4 },
+      { name: 'documents', maxCount: 10 },
+    ]),
+  )
+  
+  async uploadListingMedia(
+    @Param('id') id: string,
+    @UploadedFiles()
+    files: {
+      images?: Express.Multer.File[];
+      videos?: Express.Multer.File[];
+      documents?: Express.Multer.File[];
+    },
+    @Body() dto: UpdateListingStage2Dto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.uploadListingMedia(
+      id,
+      req.user._id,
+      files,
+      {
+        description: dto.description,
+        qualityCheck: dto.qualityCheck,
+        bestBefore: dto.bestBefore,
+      },
+    );
+    return {
+      message: 'Media uploaded successfully. Awaiting admin approval.',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 2 Approval: Admin approves media
+   */
+  @Post('stage2-admin/:id/approve')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async approveListingStage2(@Param('id') id: string, @Request() req) {
+    const listing = await this.listingsService.approveListingStage2(
+      id,
+      req.user._id,
+    );
+    return {
+      message: 'Listing fully approved and now active on marketplace',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 2 Rejection: Admin rejects media
+   */
+  @Post('stage2-admin/:id/reject')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async rejectListingStage2(
+    @Param('id') id: string,
+    @Body() dto: RejectListingStage2Dto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.rejectListingStage2(
+      id,
+      req.user._id,
+      dto.rejectionReason,
+    );
+    return {
+      message: 'Listing Stage 2 rejected. Seller can re-upload media.',
+      listing,
+    };
+  }
+
+  @Post('sync-inventory')
   @Put(':id/stock-approval')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
@@ -297,10 +540,23 @@ export class ProductListingsController {
     return this.listingsService.syncInventoryFromApprovedListings();
   }
 
+  /**
+   * Sync skuDbId for approved_stage2 listings that don't have it.
+   * Finds or creates ActiveSku and sets skuDbId on each such listing.
+   */
+  @Post('sync-sku-db-id')
+  // @UseGuards(JwtAuthGuard, RolesGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async syncSkuDbIdForApprovedListings() {
+    return this.listingsService.syncSkuDbIdForApprovedListings();
+  }
+
   @Post(':id/sync-inventory')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async syncSingleListingInventory(@Param('id') id: string, @Request() req) {
     return this.listingsService.syncSingleListingInventory(id, req.user._id);
   }
+
+  
 }

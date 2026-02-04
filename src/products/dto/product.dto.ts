@@ -16,18 +16,13 @@ export class ProductDto {
   @IsString()
   @IsOptional()
   @Transform(({ value }) => {
-    // If value is empty string or null/undefined, return undefined
-    if (!value || value.trim() === '') {
+    if (value === undefined || value === null) {
       return undefined;
     }
-    return value;
+    const trimmed = `${value}`.trim();
+    return trimmed === '' ? undefined : trimmed;
   })
-  @Matches(/^[A-Z]{2,4}-\d{3,6}$/, {
-    message:
-      'SKU must be in format: XX-000 to XXXX-000000 (e.g., PR-001, RICE-100)',
-    each: false,
-  })
-  sku?: string;
+  description?: string;
 
   @IsNumber()
   @Min(1)
@@ -55,16 +50,22 @@ export class ProductDto {
   @IsOptional()
   @IsUrl({}, { each: true })
   images?: string[];
+
+  @IsArray()
+  @IsOptional()
+  @IsUrl({}, { each: true })
+  videos?: string[];
+
+  @IsArray()
+  @IsOptional()
+  @IsUrl({}, { each: true })
+  documents?: string[];
 }
 
 export class ProductFilterDto extends PaginationDto {
   @IsString()
   @IsOptional()
   search?: string;
-
-  @IsString()
-  @IsOptional()
-  sku?: string;
 
   @IsString()
   @IsOptional()
@@ -119,6 +120,17 @@ export class UpdateProductDto {
   lowestTradeableUnit?: number;
 
   @IsOptional()
+  @IsString()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) {
+      return undefined;
+    }
+    const trimmed = `${value}`.trim();
+    return trimmed === '' ? undefined : trimmed;
+  })
+  description?: string;
+
+  @IsOptional()
   @IsMongoId()
   commodity?: string;
 
@@ -138,4 +150,32 @@ export class UpdateProductDto {
   @IsArray()
   @IsUrl({}, { each: true })
   images?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsUrl({}, { each: true })
+  videos?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsUrl({}, { each: true })
+  documents?: string[];
+}
+
+export class CreateSKUDto {
+  @IsString()
+  @IsNotEmpty()
+  receiptId: string; // Can be any string, doesn't need to exist in receipts table
+
+  @IsMongoId()
+  @IsNotEmpty()
+  productId: string;
+
+  @IsMongoId()
+  @IsNotEmpty()
+  storageUnit: string; // Storage location for this SKU
+
+  @IsString()
+  @IsOptional()
+  brandName?: string;
 }

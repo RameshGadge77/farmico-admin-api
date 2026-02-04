@@ -26,8 +26,7 @@ import { OrderStatusModule } from '../order-status/order-status.module';
 import { ProductsModule } from '../products/products.module';
 import { StorageModule } from '../storage/storage.module';
 import { PriceGateway } from './price.gateway';
-import { DispatchModule } from '../dispatch/dispatch.module';
-import { TransactionsModule } from '../transactions/transactions.module';
+import { ActiveSku, ActiveSkuSchema } from '../products/schemas/active-sku.schema';
 
 @Module({
   imports: [
@@ -39,6 +38,7 @@ import { TransactionsModule } from '../transactions/transactions.module';
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
       { name: User.name, schema: UserSchema },
       { name: Admin.name, schema: AdminSchema },
+      { name: ActiveSku.name, schema: ActiveSkuSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
@@ -54,8 +54,6 @@ import { TransactionsModule } from '../transactions/transactions.module';
     OrderStatusModule, // Import OrderStatusModule to access OrderStatusService
     StorageModule, // Import StorageModule to access StorageUnitService
     ProductsModule, // Import ProductsModule to access SellerInventoryService and ProductListingsService
-    DispatchModule, // Import DispatchModule to access DispatchService
-    TransactionsModule, // Import TransactionsModule to log order transactions
   ],
   providers: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
   controllers: [OrderbookController],

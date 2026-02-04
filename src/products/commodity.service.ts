@@ -7,6 +7,8 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Commodity } from './schemas/commodity.schema';
+import { Product } from './schemas/product.schema';
+import { ProductListing } from './schemas/product-listing.schema';
 import {
   CreateCommodityDto,
   UpdateCommodityDto,
@@ -20,6 +22,10 @@ export class CommodityService {
   constructor(
     @InjectModel(Commodity.name)
     private commodityModel: Model<Commodity>,
+    @InjectModel(Product.name)
+    private productModel: Model<Product>,
+    @InjectModel(ProductListing.name)
+    private productListingModel: Model<ProductListing>,
     private s3Service: S3Service,
   ) {}
 
@@ -62,9 +68,7 @@ export class CommodityService {
     return commodity.save();
   }
 
-  async findAll(
-    filters: CommodityFilterDto,
-  ): Promise<PaginatedResponse<Commodity>> {
+  async findAll(filters: CommodityFilterDto): Promise<PaginatedResponse<any>> {
     const { page = 1, limit = 10, search, isActive } = filters;
     const skip = (page - 1) * limit;
 
@@ -86,14 +90,35 @@ export class CommodityService {
         .skip(skip)
         .limit(limit)
         .sort({ createdAt: -1 })
+        .lean()
         .exec(),
       this.commodityModel.countDocuments(query),
     ]);
 
-    return new PaginatedResponse(data, total, page, limit);
+    // For each commodity, fetch associated products
+    const commoditiesWithProducts = await Promise.all(
+      data.map(async (commodity) => {
+        // Find all products for this commodity with populated fields
+        const products = await this.productModel
+          .find({ commodity: commodity._id })
+          .populate('packagingUnit')
+          .populate('category')
+          .populate('qualityType')
+          .populate('createdBy', 'name email')
+          .lean()
+          .exec();
+
+        return {
+          ...commodity,
+          products,
+        };
+      }),
+    );
+
+    return new PaginatedResponse(commoditiesWithProducts, total, page, limit);
   }
 
-  async findOne(id: string): Promise<Commodity> {
+  async findOne(id: string): Promise<any> {
     if (!Types.ObjectId.isValid(id)) {
       throw new BadRequestException('Invalid commodity ID format');
     }
@@ -102,13 +127,27 @@ export class CommodityService {
       .findById(id)
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email')
+      .lean()
       .exec();
 
     if (!commodity) {
       throw new NotFoundException('Product category not found');
     }
 
-    return commodity;
+    // Find all products for this commodity with populated fields
+    const products = await this.productModel
+      .find({ commodity: commodity._id })
+      .populate('packagingUnit')
+      .populate('category')
+      .populate('qualityType')
+      .populate('createdBy', 'name email')
+      .lean()
+      .exec();
+
+    return {
+      ...commodity,
+      products,
+    };
   }
 
   async update(

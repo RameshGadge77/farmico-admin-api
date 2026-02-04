@@ -20,6 +20,8 @@ import {
   SellerInventory,
   SellerInventorySchema,
 } from './schemas/seller-inventory.schema';
+import { SKU, SKUSchema } from './schemas/sku.schema';
+import { ActiveSku, ActiveSkuSchema } from './schemas/active-sku.schema';
 import { Admin, AdminSchema } from '../auth/admin.schema';
 import { User, UserSchema } from '../users/user.schema';
 import { Receipt, ReceiptSchema } from '../receipts/schemas/receipt.schema';
@@ -36,6 +38,7 @@ import {
 } from '../storage/schemas/storage-unit.schema';
 import { Trade, TradeSchema } from '../orderbook/trade.schema';
 import { TransactionsModule } from '../transactions/transactions.module';
+import { Order, OrderSchema } from '../orderbook/order.schema';
 
 @Module({
   imports: [
@@ -44,12 +47,15 @@ import { TransactionsModule } from '../transactions/transactions.module';
       { name: Commodity.name, schema: CommoditySchema },
       { name: ProductListing.name, schema: ProductListingSchema },
       { name: SellerInventory.name, schema: SellerInventorySchema },
+      { name: SKU.name, schema: SKUSchema },
+      { name: ActiveSku.name, schema: ActiveSkuSchema },
       { name: Admin.name, schema: AdminSchema },
       { name: User.name, schema: UserSchema },
       { name: Receipt.name, schema: ReceiptSchema },
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
       { name: StorageUnit.name, schema: StorageUnitSchema },
       { name: Trade.name, schema: TradeSchema },
+      { name: Order.name, schema: OrderSchema },
     ]),
     S3Module,
     LicensesModule,

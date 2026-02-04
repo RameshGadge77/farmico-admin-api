@@ -21,6 +21,7 @@ import {
   ProductDto,
   ProductFilterDto,
   UpdateProductDto,
+  CreateSKUDto,
 } from './dto/product.dto';
 import { StockApprovalDto } from './dto/stock-approval.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -112,5 +113,92 @@ export class ProductsController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async unapproveStock(@Param('id') id: string, @Req() req) {
     return this.productsService.updateStockApproval(id, false, req.user._id);
+  }
+
+  @Get(':id/media')
+  async getProductMedia(@Param('id') id: string) {
+    return this.productsService.getProductMedia(id);
+  }
+
+  @Post(':id/media/images')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(FilesInterceptor('images'))
+  async addProductImages(
+    @Param('id') id: string,
+    @UploadedFiles() images?: Express.Multer.File[],
+  ) {
+    return this.productsService.addProductMedia(id, 'images', images);
+  }
+
+  @Post(':id/media/videos')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(FilesInterceptor('videos'))
+  async addProductVideos(
+    @Param('id') id: string,
+    @UploadedFiles() videos?: Express.Multer.File[],
+  ) {
+    return this.productsService.addProductMedia(id, 'videos', videos);
+  }
+
+  @Post(':id/media/documents')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(FilesInterceptor('documents'))
+  async addProductDocuments(
+    @Param('id') id: string,
+    @UploadedFiles() documents?: Express.Multer.File[],
+  ) {
+    return this.productsService.addProductMedia(id, 'documents', documents);
+  }
+
+  @Delete(':id/media/:mediaType/:mediaUrl')
+  @UseGuards(JwtAuthGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async deleteProductMedia(
+    @Param('id') id: string,
+    @Param('mediaType') mediaType: 'images' | 'videos' | 'documents',
+    @Param('mediaUrl') mediaUrl: string,
+  ) {
+    const decodedUrl = decodeURIComponent(mediaUrl);
+    return this.productsService.deleteProductMedia(id, mediaType, decodedUrl);
+  }
+
+  /**
+   * Admin manually creates a SKU
+   */
+  @Post('admin/create-sku')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async createSKU(@Body() dto: CreateSKUDto, @Req() req) {
+    const sku = await this.productsService.createSKU(dto, req.user._id);
+    return {
+      message: 'SKU created successfully',
+      sku,
+    };
+  }
+
+  /**
+   * Get all SKUs
+   */
+  @Get('admin/skus')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getAllSKUs(
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 10,
+  ) {
+    return this.productsService.getAllSKUs(page, limit);
+  }
+
+  /**
+   * Get SKU by ID
+   */
+  @Get('admin/skus/:skuId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getSKUById(@Param('skuId') skuId: string) {
+    return this.productsService.getSKUById(skuId);
   }
 }
