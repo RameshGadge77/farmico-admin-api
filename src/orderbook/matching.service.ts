@@ -120,7 +120,7 @@ export class MatchingService {
 
     // For SELL orders tied to a specific listing, attach the ActiveSku reference
     if (
-      orderDto.side === 'SELL' &&
+      // orderDto.side === 'SELL' &&
       orderDto.productListingId &&
       orderDto.symbol
     ) {

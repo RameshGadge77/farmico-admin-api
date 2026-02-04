@@ -180,7 +180,7 @@ export class ProductMarketService {
       throw new Error('Product listing is not active');
     }
 
-    if (!listing.stockApproved) {
+    if (listing.approvalStage !== 'approved_stage2') {
       throw new Error('Product listing stock is not approved');
     }
     console.log(

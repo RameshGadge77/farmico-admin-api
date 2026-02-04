@@ -32,7 +32,7 @@ import {
   RejectListingStage2Dto,
 } from './dto/product-listing.dto';
 import { ListingStockApprovalDto } from './dto/listing-stock-approval.dto';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
@@ -117,6 +117,60 @@ export class ProductListingsController {
   ) {
     // Returns all listings for the authenticated user (no pagination)
     return this.listingsService.findAllByUser(req.user._id, filters);
+  }
+
+ 
+  @Get('pending')
+  @UseGuards(JwtUserAuthGuard)
+  async getPendingListings(@Request() req) {
+    return this.listingsService.getPendingListings(req.user._id);
+  }
+
+  
+  @Get('rejected')
+  @UseGuards(JwtUserAuthGuard)
+  async getRejectedListings(@Request() req) {
+    return this.listingsService.getRejectedListings(req.user._id);
+  }
+
+  @Get('unlisted')
+  @UseGuards(JwtUserAuthGuard)
+  async getUnlistedListings(@Request() req) {
+    return this.listingsService.getUnlistedListings(req.user._id);
+  }
+
+  @Get('listed')
+  @UseGuards(JwtUserAuthGuard)
+  async getListedListings(@Request() req) {
+    return this.listingsService.getListedListings(req.user._id);
+  }
+
+  @Get('sold')
+  @UseGuards(JwtUserAuthGuard)
+  async getSoldListings(@Request() req) {
+    return this.listingsService.getSoldListings(req.user._id);
+  }
+
+  /**
+   * Seller dashboard: Listed/Unlisted inventory (units), Total Sale, Total Orders.
+   */
+  @Get('dashboard-stats')
+  @UseGuards(JwtUserAuthGuard)
+  async getSellerDashboardStats(@Request() req) {
+    return this.listingsService.getSellerDashboardStats(req.user._id);
+  }
+
+  /**
+   * Seller chart by period: 1W (7 days), 1M (4 weeks), 3M (3 months), 1Y (12 months).
+   * Query: period = 1W | 1M | 3M | 1Y.
+   */
+  @Get('chart')
+  @UseGuards(JwtUserAuthGuard)
+  async getSellerChart(
+    @Request() req,
+    @Query('period') period: '1W' | '1M' | '3M' | '1Y' = '1W',
+  ) {
+    return this.listingsService.getSellerChart(req.user._id, period);
   }
 
   @Get('product/:productId')
@@ -486,10 +540,23 @@ export class ProductListingsController {
     return this.listingsService.syncInventoryFromApprovedListings();
   }
 
+  /**
+   * Sync skuDbId for approved_stage2 listings that don't have it.
+   * Finds or creates ActiveSku and sets skuDbId on each such listing.
+   */
+  @Post('sync-sku-db-id')
+  // @UseGuards(JwtAuthGuard, RolesGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async syncSkuDbIdForApprovedListings() {
+    return this.listingsService.syncSkuDbIdForApprovedListings();
+  }
+
   @Post(':id/sync-inventory')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   async syncSingleListingInventory(@Param('id') id: string, @Request() req) {
     return this.listingsService.syncSingleListingInventory(id, req.user._id);
   }
+
+  
 }

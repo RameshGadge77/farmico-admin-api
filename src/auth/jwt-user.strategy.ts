@@ -15,6 +15,7 @@ export class JwtUserStrategy extends PassportStrategy(Strategy, 'jwt-user') {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
+      expiresIn: '10d',
       secretOrKey: configService.get<string>('JWT_SECRET'),
     });
     console.log('JwtUserStrategy initialized');
@@ -26,18 +27,18 @@ export class JwtUserStrategy extends PassportStrategy(Strategy, 'jwt-user') {
     console.log('🔍 Looking for user with ID:', payload.sub);
 
     const user = await this.userModel.findById(payload.sub);
-    console.log(
-      '👤 User found:',
-      user
-        ? {
-            id: user._id,
-            email: user.email,
-            name: user.name,
-            status: user.status,
-            role: user.role,
-          }
-        : 'NULL',
-    );
+    // console.log(
+    //   '👤 User found:',
+    //   user
+    //     ? {
+    //         id: user._id,
+    //         email: user.email,
+    //         name: user.name,
+    //         status: user.status,
+    //         role: user.role,
+    //       }
+    //     : 'NULL',
+    // );
 
     if (!user) {
       console.error('❌ User not found in database with ID:', payload.sub);

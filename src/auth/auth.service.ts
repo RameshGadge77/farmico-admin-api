@@ -26,7 +26,7 @@ export class AuthService {
 
   private async generateToken(payload: any): Promise<AuthResponse> {
     const accessToken = await this.jwtService.signAsync(payload, {
-      expiresIn: '1h',
+      expiresIn: '10d',
     });
     return { payload, accessToken };
   }
