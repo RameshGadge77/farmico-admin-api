@@ -6,6 +6,7 @@ import { Order, OrderSchema } from './order.schema';
 import { Trade, TradeSchema } from './trade.schema';
 import { MatchingService } from './matching.service';
 import { OrderbookController } from './orderbook.controller';
+import { MarketplaceController } from './marketplace.controller';
 import { OrderbookGateway } from './orderbook.gateway';
 import { ProductMarketService } from './product-market.service';
 import { Product, ProductSchema } from '../products/schemas/product.schema';
@@ -27,6 +28,7 @@ import { ProductsModule } from '../products/products.module';
 import { StorageModule } from '../storage/storage.module';
 import { PriceGateway } from './price.gateway';
 import { ActiveSku, ActiveSkuSchema } from '../products/schemas/active-sku.schema';
+import { UserAddressesModule } from '../user-addresses/user-addresses.module';
 
 @Module({
   imports: [
@@ -54,9 +56,10 @@ import { ActiveSku, ActiveSkuSchema } from '../products/schemas/active-sku.schem
     OrderStatusModule, // Import OrderStatusModule to access OrderStatusService
     StorageModule, // Import StorageModule to access StorageUnitService
     ProductsModule, // Import ProductsModule to access SellerInventoryService and ProductListingsService
+    UserAddressesModule, // Import UserAddressesModule to access UserAddressesService
   ],
   providers: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
-  controllers: [OrderbookController],
+  controllers: [OrderbookController, MarketplaceController],
   exports: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
 })
 export class OrderbookModule {}

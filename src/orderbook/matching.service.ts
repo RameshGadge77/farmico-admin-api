@@ -13,6 +13,7 @@ import { AtomicOrderService } from '../atomic-orders/atomic-order.service';
 import { OrderStatusService } from '../order-status/order-status.service';
 import { StorageUnitService } from '../storage/storage-unit.service';
 import { ActiveSku } from '../products/schemas/active-sku.schema';
+import { UserAddressesService } from '../user-addresses/user-addresses.service';
 
 @Injectable()
 export class MatchingService {
@@ -28,6 +29,7 @@ export class MatchingService {
     private atomicOrderService: AtomicOrderService,
     private orderStatusService: OrderStatusService,
     private storageUnitService: StorageUnitService,
+    private userAddressesService: UserAddressesService,
     @Inject(forwardRef(() => OrderbookGateway))
     private orderbookGateway: OrderbookGateway,
   ) {}
@@ -103,11 +105,21 @@ export class MatchingService {
       orderDto.price = marketPrice;
     }
 
+    if (orderDto.deliveryAddressId) {
+      await this.userAddressesService.getById(
+        orderDto.userId,
+        orderDto.deliveryAddressId,
+      );
+    }
+
     // Prepare base order object
     const orderData: any = {
       ...orderDto,
       userId: new Types.ObjectId(orderDto.userId),
       productId: new Types.ObjectId(orderDto.productId),
+      deliveryAddressId: orderDto.deliveryAddressId
+        ? new Types.ObjectId(orderDto.deliveryAddressId)
+        : undefined,
       productListingId: orderDto.productListingId
         ? new Types.ObjectId(orderDto.productListingId)
         : undefined,
@@ -811,7 +823,11 @@ export class MatchingService {
     await OrderBookManager.removeOrder(order);
 
     // If it's a sell order with remaining quantity, return quantity to listing (release listedQuantity → availableUnits)
-    if (order.side === 'SELL' && order.remainingQuantity > 0 && order.productListingId) {
+    if (
+      order.side === 'SELL' &&
+      order.remainingQuantity > 0 &&
+      order.productListingId
+    ) {
       try {
         await this.productListingsService.releaseListedQuantity(
           order.productListingId.toString(),
@@ -896,7 +912,11 @@ export class MatchingService {
     await this.removeOrderFromBook(order);
 
     // Release current quantity from listing (return to availableUnits) when updating sell order
-    if (order.side === 'SELL' && order.remainingQuantity > 0 && order.productListingId) {
+    if (
+      order.side === 'SELL' &&
+      order.remainingQuantity > 0 &&
+      order.productListingId
+    ) {
       try {
         await this.productListingsService.releaseListedQuantity(
           order.productListingId.toString(),
@@ -930,7 +950,11 @@ export class MatchingService {
     const updatedOrder = await this.orderModel.findById(orderId);
 
     // Deduct from listing again (addListedQuantity) for updated sell order quantity
-    if (updatedOrder.side === 'SELL' && updatedOrder.remainingQuantity > 0 && updatedOrder.productListingId) {
+    if (
+      updatedOrder.side === 'SELL' &&
+      updatedOrder.remainingQuantity > 0 &&
+      updatedOrder.productListingId
+    ) {
       try {
         await this.productListingsService.addListedQuantity(
           updatedOrder.productListingId.toString(),
@@ -954,13 +978,19 @@ export class MatchingService {
             updatedOrder.remainingQuantity,
           );
         }
-        if (order.side === 'SELL' && order.remainingQuantity > 0 && order.productListingId) {
+        if (
+          order.side === 'SELL' &&
+          order.remainingQuantity > 0 &&
+          order.productListingId
+        ) {
           await this.productListingsService.addListedQuantity(
             order.productListingId.toString(),
             order.remainingQuantity,
           );
         }
-        throw new Error(`Insufficient available units in listing: ${error.message}`);
+        throw new Error(
+          `Insufficient available units in listing: ${error.message}`,
+        );
       }
     }
 

@@ -45,41 +45,12 @@ export class OrderbookGateway
   ) {}
 
   async handleConnection(client: Socket) {
-    try {
-      // Extract token from handshake
-      const token =
-        client.handshake.auth?.token ||
-        client.handshake.headers?.authorization?.split(' ')[1];
+    this.connectedClients.set(client.id, client);
+    this.logger.log(`Client ${client.id} connected (unauthenticated)`);
 
-      if (!token) {
-        this.logger.warn(
-          `Client ${client.id} connected without authentication token`,
-        );
-        client.emit('error', { message: 'Authentication required' });
-        client.disconnect();
-        return;
-      }
-
-      // Verify JWT token
-      const payload = await this.jwtService.verifyAsync(token);
-      client.data.user = payload;
-
-      this.connectedClients.set(client.id, client);
-      this.logger.log(`Client ${client.id} connected as ${payload.email}`);
-
-      client.emit('connected', {
-        message: 'Connected to orderbook WebSocket',
-        userId: payload.sub,
-        email: payload.email,
-      });
-    } catch (error) {
-      this.logger.error(
-        `Authentication failed for client ${client.id}:`,
-        error.message,
-      );
-      client.emit('error', { message: 'Invalid authentication token' });
-      client.disconnect();
-    }
+    client.emit('connected', {
+      message: 'Connected to orderbook WebSocket',
+    });
   }
 
   handleDisconnect(client: Socket) {

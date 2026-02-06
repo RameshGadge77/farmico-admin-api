@@ -262,7 +262,7 @@ export class OrderbookController {
 
       // Add time filter if provided
       if (time) {
-        const validTimeRanges = ['1w', '1m', '3m', '1y', 'all'];
+        const validTimeRanges = ['1d', '1w', '1m', '3m', 'all'];
         if (!validTimeRanges.includes(time)) {
           throw new BadRequestException(
             `Invalid time range. Must be one of: ${validTimeRanges.join(', ')}`,
@@ -274,6 +274,9 @@ export class OrderbookController {
           let startDate: Date;
 
           switch (time) {
+            case '1d':
+              startDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+              break;
             case '1w':
               startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
               break;
@@ -282,9 +285,6 @@ export class OrderbookController {
               break;
             case '3m':
               startDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
-              break;
-            case '1y':
-              startDate = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
               break;
           }
 
@@ -1951,9 +1951,32 @@ export class OrderbookController {
       }
 
       // Get listing to find symbol (skuId)
-      const listing = await this.listingModel.findById(productId);
+      // Accept listingId (preferred), productId, or skuId for backwards compatibility.
+      let listing = await this.listingModel.findById(productId);
+
       if (!listing) {
-        throw new BadRequestException('Listing not found');
+        if (Types.ObjectId.isValid(productId)) {
+          listing = await this.listingModel
+            .findOne({
+              productId: new Types.ObjectId(productId),
+              status: 'active',
+            })
+            .sort({ createdAt: -1 })
+            .exec();
+        }
+
+        if (!listing) {
+          listing = await this.listingModel
+            .findOne({ skuId: productId, status: 'active' })
+            .sort({ createdAt: -1 })
+            .exec();
+        }
+      }
+
+      if (!listing) {
+        throw new BadRequestException(
+          'Listing not found. Provide a valid listingId, productId, or skuId.',
+        );
       }
 
       const symbol = listing.skuId;

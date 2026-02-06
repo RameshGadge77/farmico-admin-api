@@ -1,13 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { Order } from './order.schema';
 import { Product } from '../products/schemas/product.schema';
 import { ProductListing } from '../products/schemas/product-listing.schema';
 import { ProductAttribute } from '../product-attributes/schemas/attribute.schema';
+import { ProductListingFilterDto } from '../products/dto/product-listing.dto';
 
 @Injectable()
 export class ProductMarketService {
   constructor(
+    @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Product.name) private productModel: Model<Product>,
     @InjectModel(ProductListing.name)
     private listingModel: Model<ProductListing>,
@@ -19,7 +22,7 @@ export class ProductMarketService {
    * Get all products that can be traded (have active listings)
    */
   async getAllTradableProducts() {
-    // Get products that have at least one active, stock-approved listing
+    // Get products that have at least one active listing
     const products = await this.productModel.aggregate([
       {
         $lookup: {
@@ -32,7 +35,6 @@ export class ProductMarketService {
       {
         $match: {
           'listings.status': 'active',
-          'listings.stockApproved': true,
           'listings.availableUnits': { $gt: 0 },
         },
       },
@@ -72,7 +74,6 @@ export class ProductMarketService {
                     cond: {
                       $and: [
                         { $eq: ['$$this.status', 'active'] },
-                        { $eq: ['$$this.stockApproved', true] },
                         { $gt: ['$$this.availableUnits', 0] },
                       ],
                     },
@@ -153,7 +154,6 @@ export class ProductMarketService {
       .find({
         productId: new Types.ObjectId(productId),
         status: 'active',
-        stockApproved: true,
         availableUnits: { $gt: 0 },
       })
       .populate('seller', 'name email')
@@ -180,9 +180,6 @@ export class ProductMarketService {
       throw new Error('Product listing is not active');
     }
 
-    if (!listing.stockApproved) {
-      throw new Error('Product listing stock is not approved');
-    }
     console.log(
       `🔍 VALIDATE SELL ORDER DEBUG: availableUnits=${listing.availableUnits}`,
     );
@@ -192,4 +189,515 @@ export class ProductMarketService {
     return true;
   }
 
+  async getMarketplaceOrders(filters: ProductListingFilterDto): Promise<any[]> {
+    const {
+      search,
+      commodity,
+      category,
+      grade,
+      location,
+      packagingType,
+      minPrice,
+      maxPrice,
+      productId,
+      seller,
+      status,
+      approvalStatus,
+    } = filters;
+
+    const baseMatch: any = {
+      side: 'SELL',
+      status: { $nin: ['CANCELLED', 'FILLED'] },
+    };
+
+    if (seller) {
+      baseMatch.userId = new Types.ObjectId(seller);
+    }
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      baseMatch.price = {};
+      if (minPrice !== undefined) baseMatch.price.$gte = minPrice;
+      if (maxPrice !== undefined) baseMatch.price.$lte = maxPrice;
+    }
+
+    const andMatch: any[] = [];
+
+    if (search) {
+      const searchRegex = new RegExp(search, 'i');
+      andMatch.push({
+        $or: [
+          { 'product.name': searchRegex },
+          { 'product.sku': searchRegex },
+          { 'listing.skuId': searchRegex },
+          { symbol: searchRegex },
+        ],
+      });
+    }
+
+    if (commodity) {
+      andMatch.push({
+        'product.commodity': new Types.ObjectId(commodity),
+      });
+    }
+    if (category) {
+      andMatch.push({
+        'product.category': new Types.ObjectId(category),
+      });
+    }
+    if (grade) {
+      andMatch.push({
+        'product.qualityType': new Types.ObjectId(grade),
+      });
+    }
+    if (productId) {
+      andMatch.push({
+        'product._id': new Types.ObjectId(productId),
+      });
+    }
+    if (packagingType) {
+      const packagingObjectId = new Types.ObjectId(packagingType);
+      andMatch.push({
+        $or: [
+          { 'product.packagingType': packagingObjectId },
+          { 'product.packagingUnit': packagingObjectId },
+        ],
+      });
+    }
+
+    if (status) {
+      andMatch.push({ 'listing.status': status });
+    }
+    if (approvalStatus) {
+      andMatch.push({ 'listing.approvalStatus': approvalStatus });
+    }
+
+    if (location) {
+      const locationRegex = new RegExp(location, 'i');
+      andMatch.push({
+        $or: [
+          { 'storageUnit.address.city': locationRegex },
+          { 'storageUnit.address.state': locationRegex },
+        ],
+      });
+    }
+
+    const postLookupMatch = andMatch.length > 0 ? { $and: andMatch } : null;
+
+    const lookupPipeline: any[] = [
+      {
+        $lookup: {
+          from: 'productlistings',
+          localField: 'productListingId',
+          foreignField: '_id',
+          as: 'listing',
+        },
+      },
+      { $unwind: { path: '$listing', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'products',
+          localField: 'listing.productId',
+          foreignField: '_id',
+          as: 'product',
+        },
+      },
+      { $unwind: { path: '$product', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'commodities',
+          localField: 'product.commodity',
+          foreignField: '_id',
+          as: 'commodity',
+        },
+      },
+      { $unwind: { path: '$commodity', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'productattributes',
+          localField: 'product.category',
+          foreignField: '_id',
+          as: 'category',
+        },
+      },
+      { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'productattributes',
+          localField: 'product.qualityType',
+          foreignField: '_id',
+          as: 'qualityType',
+        },
+      },
+      { $unwind: { path: '$qualityType', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'productattributes',
+          localField: 'product.packagingUnit',
+          foreignField: '_id',
+          as: 'packagingUnit',
+        },
+      },
+      { $unwind: { path: '$packagingUnit', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'storageunits',
+          localField: 'listing.storageUnit',
+          foreignField: '_id',
+          as: 'storageUnit',
+        },
+      },
+      { $unwind: { path: '$storageUnit', preserveNullAndEmptyArrays: true } },
+    ];
+
+    const pipeline: any[] = [{ $match: baseMatch }, ...lookupPipeline];
+
+    if (postLookupMatch) {
+      pipeline.push({ $match: postLookupMatch });
+    }
+
+    pipeline.push(
+      {
+        $addFields: {
+          remainingQuantity: {
+            $ifNull: [
+              '$remainingQuantity',
+              { $subtract: ['$quantity', { $ifNull: ['$filledQuantity', 0] }] },
+            ],
+          },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            userId: '$userId',
+            userModel: '$userModel',
+            productId: '$productId',
+            activeSkuId: '$activeSkuId',
+            symbol: '$symbol',
+            skuId: '$skuId',
+            side: '$side',
+            orderType: '$orderType',
+            price: '$price',
+          },
+          quantity: { $sum: '$quantity' },
+          filledQuantity: { $sum: { $ifNull: ['$filledQuantity', 0] } },
+          createdAt: { $max: '$createdAt' },
+          updatedAt: { $max: '$updatedAt' },
+          productListingId: { $first: '$productListingId' },
+          listing: { $first: '$listing' },
+          product: { $first: '$product' },
+          commodity: { $first: '$commodity' },
+          category: { $first: '$category' },
+          qualityType: { $first: '$qualityType' },
+          packagingUnit: { $first: '$packagingUnit' },
+          storageUnit: { $first: '$storageUnit' },
+        },
+      },
+      {
+        $addFields: {
+          remainingQuantity: {
+            $subtract: ['$quantity', { $ifNull: ['$filledQuantity', 0] }],
+          },
+          status: {
+            $switch: {
+              branches: [
+                {
+                  case: { $gte: ['$filledQuantity', '$quantity'] },
+                  then: 'FILLED',
+                },
+                { case: { $gt: ['$filledQuantity', 0] }, then: 'PARTIALLY_FILLED' },
+              ],
+              default: 'OPEN',
+            },
+          },
+        },
+      },
+      { $match: { remainingQuantity: { $gt: 0 } } },
+      { $sort: { createdAt: -1 } },
+      {
+        $project: {
+          _id: 0,
+          userId: '$_id.userId',
+          userModel: '$_id.userModel',
+          productId: '$_id.productId',
+          productListingId: 1,
+          activeSkuId: '$_id.activeSkuId',
+          symbol: '$_id.symbol',
+          skuId: '$_id.skuId',
+          side: '$_id.side',
+          orderType: '$_id.orderType',
+          price: '$_id.price',
+          status: 1,
+          quantity: 1,
+          filledQuantity: 1,
+          remainingQuantity: 1,
+          createdAt: 1,
+          updatedAt: 1,
+          listing: 1,
+          product: 1,
+          commodity: 1,
+          category: 1,
+          qualityType: 1,
+          packagingUnit: 1,
+          storageUnit: 1,
+        },
+      },
+    );
+    return this.orderModel.aggregate(pipeline);
+  }
+
+  async getMarketplaceFacets(filters: ProductListingFilterDto): Promise<any> {
+    const {
+      search,
+      commodity,
+      category,
+      grade,
+      location,
+      packagingType,
+      minPrice,
+      maxPrice,
+      productId,
+      seller,
+      status,
+      approvalStatus,
+    } = filters;
+
+    const baseMatch: any = {
+      side: 'SELL',
+      status: { $nin: ['CANCELLED', 'FILLED'] },
+    };
+
+    if (seller) {
+      baseMatch.userId = new Types.ObjectId(seller);
+    }
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      baseMatch.price = {};
+      if (minPrice !== undefined) baseMatch.price.$gte = minPrice;
+      if (maxPrice !== undefined) baseMatch.price.$lte = maxPrice;
+    }
+
+    const andMatch: any[] = [];
+
+    if (search) {
+      const searchRegex = new RegExp(search, 'i');
+      andMatch.push({
+        $or: [
+          { 'product.name': searchRegex },
+          { 'product.sku': searchRegex },
+          { 'listing.skuId': searchRegex },
+          { symbol: searchRegex },
+        ],
+      });
+    }
+
+    if (commodity) {
+      andMatch.push({
+        'product.commodity': new Types.ObjectId(commodity),
+      });
+    }
+    if (category) {
+      andMatch.push({
+        'product.category': new Types.ObjectId(category),
+      });
+    }
+    if (grade) {
+      andMatch.push({
+        'product.qualityType': new Types.ObjectId(grade),
+      });
+    }
+    if (productId) {
+      andMatch.push({
+        'product._id': new Types.ObjectId(productId),
+      });
+    }
+    if (packagingType) {
+      const packagingObjectId = new Types.ObjectId(packagingType);
+      andMatch.push({
+        $or: [
+          { 'product.packagingType': packagingObjectId },
+          { 'product.packagingUnit': packagingObjectId },
+        ],
+      });
+    }
+
+    if (status) {
+      andMatch.push({ 'listing.status': status });
+    }
+    if (approvalStatus) {
+      andMatch.push({ 'listing.approvalStatus': approvalStatus });
+    }
+
+    if (location) {
+      const locationRegex = new RegExp(location, 'i');
+      andMatch.push({
+        $or: [
+          { 'storageUnit.address.city': locationRegex },
+          { 'storageUnit.address.state': locationRegex },
+        ],
+      });
+    }
+
+    const postLookupMatch = andMatch.length > 0 ? { $and: andMatch } : null;
+
+    const lookupPipeline: any[] = [
+      {
+        $lookup: {
+          from: 'productlistings',
+          localField: 'productListingId',
+          foreignField: '_id',
+          as: 'listing',
+        },
+      },
+      { $unwind: { path: '$listing', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'products',
+          localField: 'listing.productId',
+          foreignField: '_id',
+          as: 'product',
+        },
+      },
+      { $unwind: { path: '$product', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'commodities',
+          localField: 'product.commodity',
+          foreignField: '_id',
+          as: 'commodity',
+        },
+      },
+      { $unwind: { path: '$commodity', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'productattributes',
+          localField: 'product.category',
+          foreignField: '_id',
+          as: 'category',
+        },
+      },
+      { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'productattributes',
+          localField: 'product.qualityType',
+          foreignField: '_id',
+          as: 'qualityType',
+        },
+      },
+      { $unwind: { path: '$qualityType', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'productattributes',
+          localField: 'product.packagingUnit',
+          foreignField: '_id',
+          as: 'packagingUnit',
+        },
+      },
+      { $unwind: { path: '$packagingUnit', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'storageunits',
+          localField: 'listing.storageUnit',
+          foreignField: '_id',
+          as: 'storageUnit',
+        },
+      },
+      { $unwind: { path: '$storageUnit', preserveNullAndEmptyArrays: true } },
+    ];
+
+    const pipeline: any[] = [{ $match: baseMatch }, ...lookupPipeline];
+
+    if (postLookupMatch) {
+      pipeline.push({ $match: postLookupMatch });
+    }
+
+    pipeline.push({
+      $facet: {
+        commodities: [
+          { $match: { commodity: { $ne: null } } },
+          {
+            $group: {
+              _id: '$commodity._id',
+              name: { $first: '$commodity.name' },
+              value: { $first: '$commodity.value' },
+              type: { $first: '$commodity.type' },
+            },
+          },
+          { $sort: { name: 1 } },
+        ],
+        categories: [
+          { $match: { category: { $ne: null } } },
+          {
+            $group: {
+              _id: '$category._id',
+              name: { $first: '$category.name' },
+              value: { $first: '$category.value' },
+              type: { $first: '$category.type' },
+            },
+          },
+          { $sort: { name: 1 } },
+        ],
+        grades: [
+          { $match: { qualityType: { $ne: null } } },
+          {
+            $group: {
+              _id: '$qualityType._id',
+              name: { $first: '$qualityType.name' },
+              value: { $first: '$qualityType.value' },
+              type: { $first: '$qualityType.type' },
+            },
+          },
+          { $sort: { name: 1 } },
+        ],
+        packagingTypes: [
+          { $match: { packagingUnit: { $ne: null } } },
+          {
+            $group: {
+              _id: '$packagingUnit._id',
+              name: { $first: '$packagingUnit.name' },
+              value: { $first: '$packagingUnit.value' },
+              type: { $first: '$packagingUnit.type' },
+              defaultQuantity: { $first: '$packagingUnit.defaultQuantity' },
+            },
+          },
+          { $sort: { name: 1 } },
+        ],
+        locations: [
+          {
+            $group: {
+              _id: {
+                city: '$storageUnit.address.city',
+                state: '$storageUnit.address.state',
+                country: '$storageUnit.address.country',
+              },
+              city: { $first: '$storageUnit.address.city' },
+              state: { $first: '$storageUnit.address.state' },
+              country: { $first: '$storageUnit.address.country' },
+              count: { $sum: 1 },
+            },
+          },
+          { $sort: { city: 1, state: 1, country: 1 } },
+        ],
+        prices: [
+          {
+            $group: {
+              _id: null,
+              minPrice: { $min: '$price' },
+              maxPrice: { $max: '$price' },
+            },
+          },
+        ],
+      },
+    });
+
+    const [facets] = await this.orderModel.aggregate(pipeline);
+
+    return {
+      commodities: facets?.commodities || [],
+      categories: facets?.categories || [],
+      grades: facets?.grades || [],
+      packagingTypes: facets?.packagingTypes || [],
+      locations: facets?.locations || [],
+      priceRange: facets?.prices?.[0] || { minPrice: null, maxPrice: null },
+    };
+  }
 }

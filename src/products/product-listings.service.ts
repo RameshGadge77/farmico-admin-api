@@ -273,7 +273,8 @@ export class ProductListingsService {
       documents: finalDocuments,
       seller: sellerId,
       createdBy: sellerId,
-      availableUnits: createListingDto.availableUnits ?? createListingDto.originalQuantity,
+      availableUnits:
+        createListingDto.availableUnits ?? createListingDto.originalQuantity,
       listedQuantity: 0,
       soldQuantity: 0,
     });
@@ -777,9 +778,33 @@ export class ProductListingsService {
   }
 
   async findOne(id: string): Promise<ProductListing> {
-    const listing = await this.listingModel
-      .findById(id)
-      .populate('productId', 'name category qualityType packagingType');
+    const listing = await this.listingModel.findById(id).populate({
+      path: 'productId',
+      select:
+        'name description lowestTradeableUnit commodity packagingUnit category qualityType',
+      populate: [
+        {
+          path: 'commodity',
+          select: 'name description',
+          model: 'Commodity',
+        },
+        {
+          path: 'packagingUnit',
+          select: 'name value type defaultQuantity',
+          model: 'ProductAttribute',
+        },
+        {
+          path: 'category',
+          select: 'name value type',
+          model: 'ProductAttribute',
+        },
+        {
+          path: 'qualityType',
+          select: 'name value type',
+          model: 'ProductAttribute',
+        },
+      ],
+    });
 
     if (!listing) {
       throw new NotFoundException('Product listing not found');

@@ -58,19 +58,6 @@ export class User {
   @Prop({ type: [String], default: [] })
   documents: string[];
 
-  @Prop({
-    type: {
-      line1: { type: String, required: false },
-      line2: { type: String },
-      city: { type: String, required: false },
-      state: { type: String },
-      country: { type: String, required: false },
-      postalCode: { type: String },
-    },
-    required: false,
-  })
-  address: Record<string, any>;
-
   @Prop({ type: Date })
   approvedAt: Date;
 
@@ -102,6 +89,22 @@ UserSchema.virtual('fundDetails', {
   localField: '_id',
   foreignField: 'ownerId',
   match: { ownerModel: 'User' },
+  justOne: true,
+});
+
+// Virtual field to populate user's addresses
+UserSchema.virtual('addresses', {
+  ref: 'UserAddress',
+  localField: '_id',
+  foreignField: 'userId',
+});
+
+// Virtual field for user's default address
+UserSchema.virtual('defaultAddress', {
+  ref: 'UserAddress',
+  localField: '_id',
+  foreignField: 'userId',
+  match: { isDefault: true },
   justOne: true,
 });
 

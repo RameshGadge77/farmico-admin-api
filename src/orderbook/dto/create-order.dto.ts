@@ -5,6 +5,7 @@ import {
   IsString,
   IsOptional,
   Min,
+  IsMongoId,
 } from 'class-validator';
 
 export class CreateOrderDto {
@@ -28,6 +29,10 @@ export class CreateOrderDto {
   @IsOptional()
   @IsString()
   symbol?: string; // Will be auto-generated if not provided
+
+  @IsOptional()
+  @IsMongoId()
+  deliveryAddressId?: string;
 
   @IsEnum(['BUY', 'SELL'])
   side: 'BUY' | 'SELL';

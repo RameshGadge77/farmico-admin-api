@@ -28,6 +28,9 @@ export class Order extends Document {
   @Prop({ type: String, required: false })
   skuId?: string;
 
+  @Prop({ type: Types.ObjectId, ref: 'UserAddress', required: false })
+  deliveryAddressId?: Types.ObjectId;
+
   @Prop({ enum: ['BUY', 'SELL'], required: true })
   side: 'BUY' | 'SELL';
 

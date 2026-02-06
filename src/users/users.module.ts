@@ -12,6 +12,7 @@ import { Pan, PanSchema } from 'src/schemas/pan.schema';
 import { Gst, GstSchema } from 'src/schemas/gst.schema';
 import { Trade, TradeSchema } from '../orderbook/trade.schema';
 import { Order, OrderSchema } from '../orderbook/order.schema';
+import { UserAddressesModule } from '../user-addresses/user-addresses.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { Order, OrderSchema } from '../orderbook/order.schema';
       }),
       inject: [ConfigService],
     }),
+    UserAddressesModule,
   ],
   controllers: [UsersController],
   providers: [UsersService, S3Service],

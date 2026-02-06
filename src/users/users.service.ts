@@ -33,6 +33,7 @@ import { Gst } from 'src/schemas/gst.schema';
 import { VerificationStatus } from 'src/verification/enum/verification-status.enum';
 import { Trade } from '../orderbook/trade.schema';
 import { Order } from '../orderbook/order.schema';
+import { UserAddressesService } from '../user-addresses/user-addresses.service';
 
 @Injectable()
 export class UsersService {
@@ -47,6 +48,7 @@ export class UsersService {
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     private jwtService: JwtService,
+    private userAddressesService: UserAddressesService,
   ) {
     this.transporter = nodemailer.createTransport({
       host: 'smtp.gmail.com',
@@ -78,12 +80,14 @@ export class UsersService {
     // Hash password
     const hashedPassword = await bcrypt.hash(registerUserDto.password, 10);
 
+    const { address, ...userData } = registerUserDto;
+
     if (existingUser) {
       // Update existing user with new information
       const updateData = {
-        ...registerUserDto,
+        ...userData,
         password: hashedPassword,
-        documents: registerUserDto.documents || existingUser.documents || [],
+        documents: userData.documents || existingUser.documents || [],
         // Preserve original creation data
         status: existingUser.status,
         role: existingUser.role,
@@ -97,19 +101,35 @@ export class UsersService {
         { new: true },
       );
 
+      if (address) {
+        await this.userAddressesService.upsertDefaultAddress(
+          updatedUser._id.toString(),
+          { ...address, personal: true },
+        );
+      }
+
       return updatedUser;
     }
 
     // Create new user with pending status
     const user = new this.userModel({
-      ...registerUserDto,
+      ...userData,
       password: hashedPassword,
       status: 'pending',
       role: 'user',
-      documents: registerUserDto.documents || [],
+      documents: userData.documents || [],
     });
 
-    return user.save();
+    const savedUser = await user.save();
+
+    if (address) {
+      await this.userAddressesService.upsertDefaultAddress(
+        savedUser._id.toString(),
+        { ...address, personal: true },
+      );
+    }
+
+    return savedUser;
   }
 
   async updateInfo(
@@ -180,8 +200,9 @@ export class UsersService {
       );
 
       // Prepare update data (excluding password)
+      const { address, ...updateInfoData } = updateInfoDto;
       const updateData = {
-        ...updateInfoDto,
+        ...updateInfoData,
         documents: updateInfoDto.documents || existingUser.documents || [],
         profileCompleted: true, // Mark profile as completed when user updates info
       };
@@ -201,6 +222,26 @@ export class UsersService {
         { $set: updateData },
         { new: true },
       );
+
+      if (address) {
+        // update-info is used during profile creation; for existing users with
+        // addresses, we should not retroactively mark an older default address as personal.
+        const existingAddresses = await this.userAddressesService.listByUser(
+          userId,
+        );
+
+        if (!existingAddresses || existingAddresses.length === 0) {
+          // First address becomes default and is considered the "personal" profile address.
+          await this.userAddressesService.create(userId, {
+            ...address,
+            personal: true,
+            isDefault: true,
+          });
+        } else {
+          // If addresses already exist, just upsert default address fields without forcing personal=true.
+          await this.userAddressesService.upsertDefaultAddress(userId, address);
+        }
+      }
 
       console.log('✅ User updated successfully:', {
         id: updatedUser._id,
@@ -245,16 +286,26 @@ export class UsersService {
     const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
 
     // Create user with approved status (admin created)
+    const { address, ...createUserData } = createUserDto;
     const user = new this.userModel({
-      ...createUserDto,
+      ...createUserData,
       password: hashedPassword,
       status: 'approved',
       approvedBy: new Types.ObjectId(adminId),
       approvedAt: new Date(),
-      documents: createUserDto.documents || [],
+      documents: createUserData.documents || [],
     });
 
-    return user.save();
+    const savedUser = await user.save();
+
+    if (address) {
+      await this.userAddressesService.upsertDefaultAddress(
+        savedUser._id.toString(),
+        { ...address, personal: true },
+      );
+    }
+
+    return savedUser;
   }
 
   // async approveUser(
@@ -479,7 +530,8 @@ export class UsersService {
         .populate('approvedBy', 'name email')
         .populate('licenses')
         .populate('activeLicense')
-        .populate('fundDetails'),
+        .populate('fundDetails')
+        .populate('defaultAddress'),
       this.userModel.countDocuments(query),
     ]);
 
@@ -492,7 +544,9 @@ export class UsersService {
       .populate('approvedBy', 'name email')
       .populate('licenses')
       .populate('activeLicense')
-      .populate('fundDetails');
+      .populate('fundDetails')
+      .populate('addresses')
+      .populate('defaultAddress');
     if (!user) {
       throw new NotFoundException('User not found');
     }
@@ -504,6 +558,7 @@ export class UsersService {
       .findById(id)
       .populate('activeLicense')
       .populate('fundDetails')
+      .populate('defaultAddress')
       .exec();
     if (!user) {
       throw new NotFoundException('User not found');
@@ -512,14 +567,23 @@ export class UsersService {
   }
 
   async update(id: string, updateUserDto: UpdateUserDto): Promise<User> {
+    const { address, ...updateUserData } = updateUserDto;
     const user = await this.userModel
-      .findByIdAndUpdate(id, { $set: updateUserDto }, { new: true })
+      .findByIdAndUpdate(id, { $set: updateUserData }, { new: true })
       .populate('approvedBy', 'name email')
       .populate('licenses');
 
     if (!user) {
       throw new NotFoundException('User not found');
     }
+
+    if (address) {
+      await this.userAddressesService.upsertDefaultAddress(
+        user._id.toString(),
+        { ...address, personal: true },
+      );
+    }
+
     return user;
   }
 
@@ -544,17 +608,18 @@ export class UsersService {
         .find({ status: 'pending' })
         .sort({ createdAt: -1 })
         .select(
-          'name email designation companyName dateOfBirth address createdAt updatedAt',
+          'name email designation companyName dateOfBirth createdAt updatedAt',
         )
         .lean();
 
       // For each user, get their verification details
       const usersWithVerification = await Promise.all(
         pendingUsers.map(async (user) => {
-          const [aadhaar, pan, gst] = await Promise.all([
+          const [aadhaar, pan, gst, addresses] = await Promise.all([
             this.aadhaarModel.findOne({ user: user._id }).lean(),
             this.panModel.findOne({ user: user._id }).lean(),
             this.gstModel.findOne({ user: user._id }).lean(),
+            this.userAddressesService.listByUser(user._id.toString()),
           ]);
 
           return {
@@ -562,6 +627,8 @@ export class UsersService {
             aadhaar: aadhaar,
             pan: pan,
             gst: gst,
+            addresses,
+            defaultAddress: addresses.find((addr) => addr.isDefault) || null,
           };
         }),
       );
@@ -1077,6 +1144,10 @@ export class UsersService {
       throw new Error('User not found');
     }
 
+    const addresses = await this.userAddressesService.listByUser(
+      userId.toString(),
+    );
+
     return {
       success: true,
       data: {
@@ -1093,7 +1164,8 @@ export class UsersService {
         role: user.role,
         status: user.status,
         profileCompleted: user.profileCompleted,
-        address: user.address,
+        addresses,
+        defaultAddress: addresses.find((addr) => addr.isDefault) || null,
         documents: user.documents,
         activeLicense: user.activeLicense,
         activeFund: user.activeFund,
