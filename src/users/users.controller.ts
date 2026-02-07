@@ -472,7 +472,7 @@ export class UsersController {
     console.log('[uploadProfilePicture] Endpoint hit');
     console.log('[uploadProfilePicture] User ID:', req.user._id);
     console.log('[uploadProfilePicture] File received:', !!file);
-    
+
     if (!file) {
       throw new BadRequestException('profilePicture file is required');
     }
@@ -511,6 +511,12 @@ export class UsersController {
   @UseGuards(JwtUserAuthGuard)
   async getRedirectionDetails(@Request() req: any) {
     return this.usersService.getUserRedirectionDetails(req.user._id);
+  }
+
+  @Get('me/onboarding-screen')
+  @UseGuards(JwtUserAuthGuard)
+  async getOnboardingScreen(@Request() req: any) {
+    return this.usersService.getOnboardingScreen(req.user._id);
   }
 
   @Get('me/info')

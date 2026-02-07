@@ -16,7 +16,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      ignoreExpiration: false,
       secretOrKey: configService.get<string>('JWT_SECRET'),
     });
   }
@@ -38,7 +37,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     // Then check user table
     const user = await this.userModel.findById(payload.sub);
-    if (user && user.status === 'approved') {
+    if (user) {
       // if (user) {
       return {
         _id: user._id,

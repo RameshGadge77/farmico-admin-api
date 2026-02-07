@@ -7,12 +7,14 @@ import { OrderBookManager } from './orderbook.manager';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ProductMarketService } from './product-market.service';
 import { SellerInventoryService } from '../products/seller-inventory.service';
+import { ProductListingsService } from '../products/product-listings.service';
 import { FundsService } from '../funds/funds.service';
 import { OrderbookGateway } from './orderbook.gateway';
 import { AtomicOrderService } from '../atomic-orders/atomic-order.service';
 import { OrderStatusService } from '../order-status/order-status.service';
 import { StorageUnitService } from '../storage/storage-unit.service';
 import { TransactionsService } from '../transactions/transactions.service';
+import { ActiveSku } from '../products/schemas/active-sku.schema';
 
 @Injectable()
 export class MatchingService {
@@ -21,8 +23,10 @@ export class MatchingService {
   constructor(
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
+    @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
     private productMarketService: ProductMarketService,
     private sellerInventoryService: SellerInventoryService,
+    private productListingsService: ProductListingsService,
     private fundsService: FundsService,
     private atomicOrderService: AtomicOrderService,
     private orderStatusService: OrderStatusService,
@@ -39,6 +43,7 @@ export class MatchingService {
       price: orderDto.price,
       quantity: orderDto.quantity,
       productId: orderDto.productId,
+      productListingId: orderDto.productListingId,
       userId: orderDto.userId,
     });
 
@@ -55,13 +60,11 @@ export class MatchingService {
     // For sell orders, validate inventory availability
     if (orderDto.side === 'SELL') {
       if (orderDto.productListingId) {
-        // If specific listing is provided, validate it
         await this.productMarketService.validateSellOrder(
           orderDto.productListingId,
           orderDto.quantity,
         );
       } else {
-        // If no specific listing, check seller's overall inventory for the product
         await this.productMarketService.validateSellerInventory(
           orderDto.userId,
           orderDto.productId,
@@ -71,10 +74,7 @@ export class MatchingService {
     }
     // For buy orders, validate and reserve funds
     if (orderDto.side === 'BUY' && orderDto.price) {
-      console.log('54 ke neeche', orderDto.price);
       const totalCost = orderDto.price * orderDto.quantity;
-      console.log('55 ke neeche', totalCost);
-      // Check if user has sufficient funds
       const hasFunds = await this.fundsService.checkFunds(
         orderDto.userId,
         totalCost,
@@ -92,9 +92,13 @@ export class MatchingService {
 
     // Generate symbol if not provided
     if (!orderDto.symbol) {
-      orderDto.symbol = await this.productMarketService.generateProductSymbol(
-        orderDto.productId,
-      );
+      orderDto.symbol = orderDto.productListingId
+        ? await this.productMarketService.generateProductSymbol(
+            orderDto.productListingId,
+          )
+        : await this.productMarketService.generateProductSymbolFromProductId(
+            orderDto.productId,
+          );
     }
 
     // For market orders, determine the execution price
@@ -109,50 +113,52 @@ export class MatchingService {
       orderDto.price = marketPrice;
     }
 
-    // Create order object
-    const orderData = {
+    // Prepare order object (listing-based: symbol, skuId, activeSkuId; transaction logging; both inventory flows)
+    const orderData: any = {
       ...orderDto,
       userId: new Types.ObjectId(orderDto.userId),
       productId: new Types.ObjectId(orderDto.productId),
       productListingId: orderDto.productListingId
         ? new Types.ObjectId(orderDto.productListingId)
         : undefined,
+      symbol: orderDto.symbol,
+      skuId: orderDto.symbol,
       filledQuantity: 0,
       remainingQuantity: orderDto.quantity,
     };
 
+    // Attach ActiveSku when we have a listing/symbol
+    if (orderDto.productListingId && orderDto.symbol) {
+      try {
+        const activeSku = await this.activeSkuModel
+          .findOne({ skuId: orderDto.symbol, status: 'active' })
+          .select('_id')
+          .exec();
+        if (activeSku) orderData.activeSkuId = activeSku._id;
+      } catch (e) {
+        console.warn('Failed to attach ActiveSku to order:', e?.message);
+      }
+    }
+
     // Save to MongoDB
     const order = await this.orderModel.create(orderData);
 
-    // Log order placed transaction
-    try {
-      const totalAmount = (orderDto.price || 0) * orderDto.quantity;
-      const userModel: 'User' | 'Admin' = (orderDto.userModel as 'User' | 'Admin') || 'User';
-      await this.transactionsService.logOrderPlaced({
-        userId: orderDto.userId,
-        userModel: userModel,
-        orderId: order._id.toString(),
-        productId: orderDto.productId,
-        orderSide: orderDto.side,
-        orderType: orderDto.orderType,
-        orderPrice: orderDto.price || 0,
-        orderQuantity: orderDto.quantity,
-        amount: totalAmount,
-        description: `${orderDto.orderType} ${orderDto.side} order placed for ${orderDto.quantity} units`,
-      });
-    } catch (error) {
-      console.error('Failed to log order transaction:', error);
-      // Don't throw error - order placement should succeed even if logging failed
-    }
+    // Transaction record is created when order is FILLED/PARTIALLY_FILLED (in executeTrade via logOrderFilled)
 
-    // For sell orders, reserve inventory
+    // For sell orders: listing-based (addListedQuantity) or legacy (reserveInventory)
     if (orderDto.side === 'SELL') {
-      // Reserve from seller's inventory using centralized service
-      await this.sellerInventoryService.reserveInventory(
-        orderDto.userId,
-        orderDto.productId,
-        orderDto.quantity,
-      );
+      if (orderDto.productListingId) {
+        await this.productListingsService.addListedQuantity(
+          orderDto.productListingId,
+          orderDto.quantity,
+        );
+      } else {
+        await this.sellerInventoryService.reserveInventory(
+          orderDto.userId,
+          orderDto.productId,
+          orderDto.quantity,
+        );
+      }
     }
 
     // For buy orders, reserve funds
@@ -358,9 +364,17 @@ export class MatchingService {
       const trade = await this.tradeModel.create({
         buyOrderId: new Types.ObjectId(actualBuyOrder._id),
         sellOrderId: new Types.ObjectId(actualSellOrder._id),
+        productListingId: actualSellOrder.productListingId
+          ? new Types.ObjectId(actualSellOrder.productListingId)
+          : undefined,
         price: price,
         quantity: quantity,
         symbol: buyOrder.symbol || sellOrder.symbol,
+        skuId:
+          buyOrder.skuId ||
+          sellOrder.skuId ||
+          buyOrder.symbol ||
+          sellOrder.symbol,
         productId: new Types.ObjectId(
           buyOrder.productId || sellOrder.productId,
         ),
@@ -395,7 +409,31 @@ export class MatchingService {
         });
       }
 
-      // Confirm the sale - convert reserved inventory to sold
+      // Log to transactions table when order is FILLED/PARTIALLY_FILLED (one record per trade with tradeId)
+      try {
+        const tradeCost = price * quantity;
+        await this.transactionsService.logOrderFilled({
+          tradeId: trade._id.toString(),
+          sellerId: actualSellOrder.userId.toString(),
+          sellerModel: (actualSellOrder.userModel as 'User' | 'Admin') || 'User',
+          buyerId: actualBuyOrder.userId.toString(),
+          buyerModel: (actualBuyOrder.userModel as 'User' | 'Admin') || 'User',
+          sellOrderId: actualSellOrder._id.toString(),
+          buyOrderId: actualBuyOrder._id.toString(),
+          productId: (actualSellOrder.productId || actualBuyOrder.productId).toString(),
+          productListingId: actualSellOrder.productListingId?.toString(),
+          orderSide: 'SELL',
+          orderType: actualSellOrder.orderType,
+          orderPrice: price,
+          orderQuantity: quantity,
+          amount: tradeCost,
+          description: `Order filled: ${quantity} units @ $${price}`,
+        });
+      } catch (error) {
+        console.error('Failed to log order filled transaction:', error);
+      }
+
+      // Confirm the sale: listing-based (onOrderFilled) or legacy (confirmSale)
       let storageAllocations: any[] = [];
       try {
         console.log('📦 Processing inventory transfer:', {
@@ -406,11 +444,31 @@ export class MatchingService {
           timestamp: new Date().toISOString(),
         });
 
-        storageAllocations = await this.sellerInventoryService.confirmSale(
-          actualSellOrder.userId.toString(),
-          actualSellOrder.productId.toString(),
-          quantity,
-        );
+        if (actualSellOrder.productListingId) {
+          await this.productListingsService.onOrderFilled(
+            actualSellOrder.productListingId.toString(),
+            quantity,
+          );
+          const listing =
+            await this.productListingsService.getListingById(
+              actualSellOrder.productListingId.toString(),
+            );
+          if (listing?.storageUnit) {
+            storageAllocations = [
+              {
+                storageUnitId: listing.storageUnit.toString(),
+                listingId: listing._id.toString(),
+                quantity,
+              },
+            ];
+          }
+        } else {
+          storageAllocations = await this.sellerInventoryService.confirmSale(
+            actualSellOrder.userId.toString(),
+            actualSellOrder.productId.toString(),
+            quantity,
+          );
+        }
 
         console.log('✅ Inventory transfer completed:', {
           tradeId: trade._id.toString(),
@@ -776,17 +834,24 @@ export class MatchingService {
     // Remove from orderbook
     await OrderBookManager.removeOrder(order);
 
-    // If it's a sell order with remaining quantity, release inventory
+    // If it's a sell order with remaining quantity, release listing or inventory
     if (order.side === 'SELL' && order.remainingQuantity > 0) {
       try {
-        await this.sellerInventoryService.releaseInventory(
-          order.userId.toString(),
-          order.productId.toString(),
-          order.remainingQuantity,
-        );
+        if (order.productListingId) {
+          await this.productListingsService.releaseListedQuantity(
+            order.productListingId.toString(),
+            order.remainingQuantity,
+          );
+        } else {
+          await this.sellerInventoryService.releaseInventory(
+            order.userId.toString(),
+            order.productId.toString(),
+            order.remainingQuantity,
+          );
+        }
       } catch (error) {
         console.warn(
-          'Failed to release inventory during cancellation:',
+          'Failed to release listing/inventory during cancellation:',
           error.message,
         );
       }
@@ -862,17 +927,24 @@ export class MatchingService {
     // Remove current order from Redis order book
     await this.removeOrderFromBook(order);
 
-    // Release current reserved inventory if it's a sell order
+    // Release current quantity: listing (releaseListedQuantity) or legacy (releaseInventory)
     if (order.side === 'SELL' && order.remainingQuantity > 0) {
       try {
-        await this.sellerInventoryService.releaseInventory(
-          order.userId.toString(),
-          order.productId.toString(),
-          order.remainingQuantity,
-        );
+        if (order.productListingId) {
+          await this.productListingsService.releaseListedQuantity(
+            order.productListingId.toString(),
+            order.remainingQuantity,
+          );
+        } else {
+          await this.sellerInventoryService.releaseInventory(
+            order.userId.toString(),
+            order.productId.toString(),
+            order.remainingQuantity,
+          );
+        }
       } catch (error) {
         console.warn(
-          'Failed to release inventory during update:',
+          'Failed to release listing/inventory during update:',
           error.message,
         );
       }
@@ -897,16 +969,23 @@ export class MatchingService {
     // Get updated order
     const updatedOrder = await this.orderModel.findById(orderId);
 
-    // Reserve new inventory if it's a sell order
+    // Reserve new quantity: listing (addListedQuantity) or legacy (reserveInventory)
     if (updatedOrder.side === 'SELL' && updatedOrder.remainingQuantity > 0) {
       try {
-        await this.sellerInventoryService.reserveInventory(
-          updatedOrder.userId.toString(),
-          updatedOrder.productId.toString(),
-          updatedOrder.remainingQuantity,
-        );
+        if (updatedOrder.productListingId) {
+          await this.productListingsService.addListedQuantity(
+            updatedOrder.productListingId.toString(),
+            updatedOrder.remainingQuantity,
+          );
+        } else {
+          await this.sellerInventoryService.reserveInventory(
+            updatedOrder.userId.toString(),
+            updatedOrder.productId.toString(),
+            updatedOrder.remainingQuantity,
+          );
+        }
       } catch (error) {
-        // If inventory reservation fails, revert the update
+        // Revert the update
         await this.orderModel.updateOne(
           { _id: orderId },
           {
@@ -917,17 +996,29 @@ export class MatchingService {
             },
           },
         );
-
-        // Re-reserve original inventory
-        if (order.side === 'SELL' && order.remainingQuantity > 0) {
-          await this.sellerInventoryService.reserveInventory(
-            order.userId.toString(),
-            order.productId.toString(),
-            order.remainingQuantity,
+        if (updatedOrder.productListingId) {
+          await this.productListingsService.releaseListedQuantity(
+            updatedOrder.productListingId.toString(),
+            updatedOrder.remainingQuantity,
           );
         }
-
-        throw new Error(`Insufficient inventory: ${error.message}`);
+        if (order.side === 'SELL' && order.remainingQuantity > 0) {
+          if (order.productListingId) {
+            await this.productListingsService.addListedQuantity(
+              order.productListingId.toString(),
+              order.remainingQuantity,
+            );
+          } else {
+            await this.sellerInventoryService.reserveInventory(
+              order.userId.toString(),
+              order.productId.toString(),
+              order.remainingQuantity,
+            );
+          }
+        }
+        throw new Error(
+          `Insufficient available units / inventory: ${error.message}`,
+        );
       }
     }
 

@@ -16,9 +16,9 @@ export class Transaction extends Document {
   @Prop({
     type: String,
     required: true,
-    enum: ['COMMODITY_LISTING', 'ORDER_PLACED', 'FUND_APPROVED'],
+    enum: ['COMMODITY_LISTING', 'ORDER_PLACED', 'ORDER_FILLED', 'FUND_APPROVED'],
   })
-  transactionType: 'COMMODITY_LISTING' | 'ORDER_PLACED' | 'FUND_APPROVED';
+  transactionType: 'COMMODITY_LISTING' | 'ORDER_PLACED' | 'ORDER_FILLED' | 'FUND_APPROVED';
 
   // User role in this transaction
   @Prop({ type: String, required: true, enum: ['SELLER', 'BUYER'] })
@@ -38,6 +38,10 @@ export class Transaction extends Document {
   // Order details for order-related transactions
   @Prop({ type: Types.ObjectId, ref: 'Order', required: false })
   orderId?: Types.ObjectId;
+
+  // Trade reference when order is FILLED / PARTIALLY_FILLED
+  @Prop({ type: Types.ObjectId, ref: 'Trade', required: false })
+  tradeId?: Types.ObjectId;
 
   @Prop({ type: String, required: false, enum: ['BUY', 'SELL'] })
   orderSide?: 'BUY' | 'SELL';
@@ -84,4 +88,5 @@ TransactionSchema.index({ userRole: 1, createdAt: -1 });
 TransactionSchema.index({ status: 1 });
 TransactionSchema.index({ productId: 1 });
 TransactionSchema.index({ orderId: 1 });
+TransactionSchema.index({ tradeId: 1 });
 TransactionSchema.index({ fundRequestId: 1 });

@@ -1044,6 +1044,8 @@ export class UsersService {
     const user = await this.userModel.findById(userId);
     console.log({ user });
     if (user) {
+      const businessInfo = !!(user.panNumber?.trim() && user.gstNumber?.trim());
+
       if (!user.profileCompleted) {
         return {
           success: true,
@@ -1051,6 +1053,7 @@ export class UsersService {
           adminApproved: false,
           appprovalStatus: user.status,
           LicenseStatus: !!user.activeLicense,
+          businessInfo,
           message: 'Profile Not Completed',
         };
       } else if (user.profileCompleted && user.status === 'pending') {
@@ -1060,22 +1063,73 @@ export class UsersService {
           adminApproved: false,
           appprovalStatus: user.status,
           LicenseStatus: !!user.activeLicense,
+          businessInfo,
           message: 'Profile Completed',
         };
       }
     }
   }
 
+  /**
+   * Returns which screen the user should see based on onboarding state:
+   * - BUSINESS_DATA: panNumber or gstNumber not filled
+   * - LICENSE_PURCHASE: business data complete but no active license
+   * - APPROVAL_SCREEN: license purchased but admin has not approved
+   * - OK: all complete and approved
+   */
+  async getOnboardingScreen(userId: string): Promise<{
+    screen: 'BUSINESS_DATA' | 'LICENSE_PURCHASE' | 'APPROVAL_SCREEN' | 'OK';
+  }> {
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const hasBusinessData = !!(
+      user.panNumber?.trim() &&
+      user.gstNumber?.trim()
+    );
+    if (!hasBusinessData) {
+      return { screen: 'BUSINESS_DATA' };
+    }
+
+    const activeLicense = await this.licenseModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: LicenseStatus.ACTIVE,
+      expiryDate: { $gt: new Date() },
+    });
+    if (!activeLicense) {
+      return { screen: 'LICENSE_PURCHASE' };
+    }
+
+    const adminApproved = user.status === 'approved';
+    if (!adminApproved) {
+      return { screen: 'APPROVAL_SCREEN' };
+    }
+
+    return { screen: 'OK' };
+  }
+
   async getUserInfo(userId: string) {
     const user = await this.userModel
       .findById(userId)
-      .populate('activeLicense')
       .populate('activeFund')
       .select('-password');
 
     if (!user) {
       throw new Error('User not found');
     }
+
+    // Find active license from License table where this userId is attached (active, not expired)
+    const activeLicense = await this.licenseModel
+      .findOne({
+        userId: new Types.ObjectId(userId),
+        status: LicenseStatus.ACTIVE,
+        expiryDate: { $gt: new Date() },
+      })
+      .sort({ expiryDate: -1 })
+      .lean()
+      .exec();
 
     return {
       success: true,
@@ -1096,7 +1150,7 @@ export class UsersService {
         profileCompleted: user.profileCompleted,
         address: user.address,
         documents: user.documents,
-        activeLicense: user.activeLicense,
+        activeLicense: activeLicense ?? null,
         activeFund: user.activeFund,
         approvedBy: user.approvedBy,
         approvedAt: user.approvedAt,
@@ -1185,6 +1239,7 @@ export class UsersService {
         hasActiveLicense,
       },
       incompleteSections,
+      adminApproved: user.status === 'approved',
     };
   }
 

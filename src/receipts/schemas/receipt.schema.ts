@@ -35,9 +35,19 @@ export class Receipt extends Document {
   @Prop({ type: Number, default: 0, min: 0 })
   totalQuantity: number;
 
+  // Track the SKU generated from this receipt (ONE SKU per receipt)
+  @Prop({ type: String, required: false })
+  generatedSkuId?: string;
+
+  @Prop({ type: Number, default: 0, min: 0 })
+  listedQuantity: number;
+
+  @Prop({ type: Boolean, default: false })
+  isFullyListed: boolean;
+
   @Prop({
     type: String,
-    enum: ['draft', 'confirmed', 'cancelled'],
+    enum: ['draft', 'confirmed', 'cancelled', 'fully_listed'],
     default: 'draft',
   })
   status: string;
@@ -55,3 +65,4 @@ export const ReceiptSchema = SchemaFactory.createForClass(Receipt);
 ReceiptSchema.index({ userId: 1 });
 ReceiptSchema.index({ status: 1 });
 ReceiptSchema.index({ receiptDate: -1 });
+ReceiptSchema.index({ generatedSkuId: 1 });

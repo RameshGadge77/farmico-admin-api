@@ -7,8 +7,8 @@ export class CreateTransactionDto {
   @IsEnum(['User', 'Admin'])
   userModel: 'User' | 'Admin';
 
-  @IsEnum(['COMMODITY_LISTING', 'ORDER_PLACED', 'FUND_APPROVED'])
-  transactionType: 'COMMODITY_LISTING' | 'ORDER_PLACED' | 'FUND_APPROVED';
+  @IsEnum(['COMMODITY_LISTING', 'ORDER_PLACED', 'ORDER_FILLED', 'FUND_APPROVED'])
+  transactionType: 'COMMODITY_LISTING' | 'ORDER_PLACED' | 'ORDER_FILLED' | 'FUND_APPROVED';
 
   @IsEnum(['SELLER', 'BUYER'])
   userRole: 'SELLER' | 'BUYER';
@@ -28,6 +28,10 @@ export class CreateTransactionDto {
   @IsOptional()
   @IsString()
   orderId?: string;
+
+  @IsOptional()
+  @IsString()
+  tradeId?: string;
 
   @IsOptional()
   @IsEnum(['BUY', 'SELL'])
@@ -73,8 +77,8 @@ export class TransactionFilterDto {
   userId?: string;
 
   @IsOptional()
-  @IsEnum(['COMMODITY_LISTING', 'ORDER_PLACED', 'FUND_APPROVED'])
-  transactionType?: 'COMMODITY_LISTING' | 'ORDER_PLACED' | 'FUND_APPROVED';
+  @IsEnum(['COMMODITY_LISTING', 'ORDER_PLACED', 'ORDER_FILLED', 'FUND_APPROVED'])
+  transactionType?: 'COMMODITY_LISTING' | 'ORDER_PLACED' | 'ORDER_FILLED' | 'FUND_APPROVED';
 
   @IsOptional()
   @IsEnum(['SELLER', 'BUYER'])

@@ -77,7 +77,7 @@ export class TransactionsService {
     private userModel: Model<UserDocument>,
     @InjectModel(Order.name)
     private orderModel: Model<Order>,
-  ) {}
+  ) { }
 
   // Create a new transaction
   async createTransaction(
@@ -94,6 +94,9 @@ export class TransactionsService {
         : undefined,
       orderId: createTransactionDto.orderId
         ? new Types.ObjectId(createTransactionDto.orderId)
+        : undefined,
+      tradeId: createTransactionDto.tradeId
+        ? new Types.ObjectId(createTransactionDto.tradeId)
         : undefined,
       fundRequestId: createTransactionDto.fundRequestId
         ? new Types.ObjectId(createTransactionDto.fundRequestId)
@@ -139,7 +142,7 @@ export class TransactionsService {
     });
   }
 
-  // Log order placed transaction
+  // Log order placed transaction (deprecated for new flow: use logOrderFilled when order is FILLED)
   async logOrderPlaced(data: {
     userId: string;
     userModel: 'User' | 'Admin';
@@ -171,6 +174,78 @@ export class TransactionsService {
         timestamp: new Date(),
       },
     });
+  }
+
+  /**
+   * Log order filled transaction when a trade is executed (order FILLED or PARTIALLY_FILLED).
+   * Creates two transaction records per trade: one for seller, one for buyer (same tradeId).
+   */
+  async logOrderFilled(data: {
+    tradeId: string;
+    sellerId: string;
+    sellerModel: 'User' | 'Admin';
+    buyerId: string;
+    buyerModel: 'User' | 'Admin';
+    sellOrderId: string;
+    buyOrderId: string;
+    productId: string;
+    productListingId?: string;
+    orderSide: 'BUY' | 'SELL';
+    orderType?: 'MARKET' | 'LIMIT';
+    orderPrice: number;
+    orderQuantity: number;
+    amount: number;
+    description?: string;
+  }): Promise<{ sellerTransaction: Transaction; buyerTransaction: Transaction }> {
+    const description =
+      data.description ||
+      `Order filled: ${data.orderQuantity} units @ $${data.orderPrice}`;
+
+    const sellerTransaction = await this.createTransaction({
+      userId: data.sellerId,
+      userModel: data.sellerModel,
+      transactionType: 'ORDER_FILLED',
+      userRole: 'SELLER',
+      amount: data.amount,
+      tradeId: data.tradeId,
+      productId: data.productId,
+      productListingId: data.productListingId,
+      orderId: data.sellOrderId,
+      orderSide: 'SELL',
+      orderType: data.orderType,
+      orderPrice: data.orderPrice,
+      orderQuantity: data.orderQuantity,
+      description,
+      metadata: {
+        buyerId: data.buyerId,
+        buyOrderId: data.buyOrderId,
+        timestamp: new Date(),
+      },
+    });
+
+    const buyerTransaction = await this.createTransaction({
+      userId: data.buyerId,
+      userModel: data.buyerModel,
+      transactionType: 'ORDER_FILLED',
+      userRole: 'BUYER',
+      amount: data.amount,
+      tradeId: data.tradeId,
+      productId: data.productId,
+      productListingId: data.productListingId,
+      orderId: data.buyOrderId,
+      orderSide: 'BUY',
+      orderType: data.orderType,
+      orderPrice: data.orderPrice,
+      orderQuantity: data.orderQuantity,
+      description,
+      metadata: {
+        sellerId: data.sellerId,
+        sellOrderId: data.sellOrderId,
+        timestamp: new Date(),
+      },
+    });
+
+    return { sellerTransaction, buyerTransaction };
   }
 
   // Log fund approved transaction
@@ -391,7 +466,7 @@ export class TransactionsService {
 
     const query: any = {
       userId: new Types.ObjectId(userId),
-      transactionType: 'ORDER_PLACED',
+      transactionType: 'ORDER_FILLED',
       userRole: 'SELLER',
     };
 
@@ -400,11 +475,6 @@ export class TransactionsService {
       const dateRange = getDateRangeIST(filter, startDate, endDate);
       query.createdAt = { $gte: dateRange.start, $lte: dateRange.end };
     }
-
-    const filledOrderIds = await this.orderModel.distinct('_id', {
-      status: { $in: ['FILLED', 'PARTIALLY_FILLED'] },
-    });
-    query.orderId = { $in: filledOrderIds };
 
     const [transactions, totalTransactions] = await Promise.all([
       this.transactionModel
@@ -488,19 +558,14 @@ export class TransactionsService {
       throw new NotFoundException('Invalid user ID');
     }
 
-    const skip = (page - 1) * limit;
+    console.log({ userId })
 
-    const filledOrderIds = await this.orderModel.distinct('_id', {
-      status: { $in: ['FILLED', 'PARTIALLY_FILLED'] },
-    });
+    const skip = (page - 1) * limit;
 
     const query: any = {
       userId: new Types.ObjectId(userId),
       userRole: 'BUYER',
-      $or: [
-        { transactionType: 'FUND_APPROVED' },
-        { transactionType: 'ORDER_PLACED', orderId: { $in: filledOrderIds } },
-      ],
+      transactionType: { $in: ['FUND_APPROVED', 'ORDER_FILLED'] },
     };
 
     // Apply date filter if provided
@@ -515,7 +580,7 @@ export class TransactionsService {
         .populate('userId', 'name email phone')
         .populate({
           path: 'productId',
-          select: 'name sku category qualityType packagingType images',
+          select: 'name category qualityType packagingType images',
           populate: {
             path: 'qualityType',
             // select: 'name',
@@ -729,7 +794,7 @@ export class TransactionsService {
       {
         $match: {
           userId: userObjectId,
-          transactionType: 'ORDER_PLACED',
+          transactionType: 'ORDER_FILLED',
           userRole: 'SELLER',
           createdAt: { $gte: start, $lte: end },
         },
@@ -758,12 +823,12 @@ export class TransactionsService {
       { $sort: { _id: 1 } },
     ]);
 
-    // Get previous period for comparison
+    // Get previous period for comparison (same as current: ORDER_FILLED = sales)
     const previousPeriodData = await this.transactionModel.aggregate([
       {
         $match: {
           userId: userObjectId,
-          transactionType: 'COMMODITY_LISTING',
+          transactionType: 'ORDER_FILLED',
           userRole: 'SELLER',
           createdAt: { $gte: previousStart, $lt: previousEnd },
         },
@@ -776,12 +841,14 @@ export class TransactionsService {
         },
       },
     ]);
+    console.log({ currentPeriodData })
 
     // Calculate totals
     const currentTotal = currentPeriodData.reduce(
       (sum, item) => sum + item.totalAmount,
       0,
     );
+
     const currentTransactionCount = currentPeriodData.reduce(
       (sum, item) => sum + item.totalTransactions,
       0,
@@ -811,12 +878,12 @@ export class TransactionsService {
     });
     finalChartData.push(...chartData);
 
-    // Get top performing products
+    // Get top performing products (by sales = ORDER_FILLED amount from transactions)
     const topProducts = await this.transactionModel.aggregate([
       {
         $match: {
           userId: userObjectId,
-          transactionType: 'COMMODITY_LISTING',
+          transactionType: 'ORDER_FILLED',
           userRole: 'SELLER',
           createdAt: { $gte: start, $lte: end },
         },
@@ -825,7 +892,7 @@ export class TransactionsService {
         $group: {
           _id: '$productId',
           totalAmount: { $sum: '$amount' },
-          totalListings: { $sum: 1 },
+          totalTransactions: { $sum: 1 },
         },
       },
       { $sort: { totalAmount: -1 } },
@@ -841,270 +908,25 @@ export class TransactionsService {
       { $unwind: { path: '$product', preserveNullAndEmptyArrays: true } },
     ]);
 
-    // return {
-    //   summary: {
-    //     totalSales: currentTotal,
-    //     totalTransactions: currentTransactionCount,
-    //     percentageChange: Math.round(percentageChange * 100) / 100,
-    //     comparisonPeriod: filter,
-    //     previousPeriodSales: previousTotal,
-    //   },
-    //   chartData : finalChartData,
-    //   topProducts: topProducts.map((item) => ({
-    //     productId: item._id,
-    //     productName: item.product?.name || 'Unknown Product',
-    //     totalAmount: item.totalAmount,
-    //     totalListings: item.totalListings,
-    //   })),
-    //   period: {
-    //     start: convertToIST(start),
-    //     end: convertToIST(end),
-    //     filter,
-    //     timezone: 'IST (UTC+05:30)',
-    //   },
-    // };
-
     return {
       summary: {
-        totalSales: 200,
-        totalTransactions: 2,
-        percentageChange: 100,
-        comparisonPeriod: 'custom',
-        previousPeriodSales: 0,
+        totalSales: currentTotal,
+        totalTransactions: currentTransactionCount,
+        percentageChange: Math.round(percentageChange * 100) / 100,
+        comparisonPeriod: filter,
+        previousPeriodSales: previousTotal,
       },
-      chartData: [
-        {
-          timestamp: createdAtIST,
-          amount: 0,
-          transactionCount: 0,
-        },
-        { timestamp: '2026-01-01', amount: 80, transactionCount: 1 },
-        { timestamp: '2026-01-02', amount: 120, transactionCount: 2 },
-        { timestamp: '2026-01-03', amount: 60, transactionCount: 1 },
-        { timestamp: '2026-01-04', amount: 150, transactionCount: 3 },
-        { timestamp: '2026-01-05', amount: 90, transactionCount: 1 },
-        { timestamp: '2026-01-06', amount: 200, transactionCount: 4 },
-        { timestamp: '2026-01-07', amount: 170, transactionCount: 3 },
-        { timestamp: '2026-01-08', amount: 110, transactionCount: 2 },
-        { timestamp: '2026-01-09', amount: 95, transactionCount: 1 },
-        { timestamp: '2026-01-10', amount: 140, transactionCount: 2 },
-        { timestamp: '2026-01-11', amount: 180, transactionCount: 3 },
-
-        { timestamp: '2026-01-12', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-13', amount: 130, transactionCount: 2 },
-        { timestamp: '2026-01-14', amount: 160, transactionCount: 3 },
-        { timestamp: '2026-01-15', amount: 90, transactionCount: 1 },
-        { timestamp: '2026-01-16', amount: 220, transactionCount: 4 },
-        { timestamp: '2026-01-17', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-18', amount: 140, transactionCount: 2 },
-
-        { timestamp: '2026-01-19', amount: 300, transactionCount: 2 },
-        { timestamp: '2026-01-20', amount: 260, transactionCount: 3 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-12', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-13', amount: 130, transactionCount: 2 },
-        { timestamp: '2026-01-14', amount: 160, transactionCount: 3 },
-        { timestamp: '2026-01-15', amount: 90, transactionCount: 1 },
-        { timestamp: '2026-01-16', amount: 220, transactionCount: 4 },
-        { timestamp: '2026-01-17', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-18', amount: 140, transactionCount: 2 },
-
-        { timestamp: '2026-01-19', amount: 300, transactionCount: 2 },
-        { timestamp: '2026-01-20', amount: 260, transactionCount: 3 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-12', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-13', amount: 130, transactionCount: 2 },
-        { timestamp: '2026-01-14', amount: 160, transactionCount: 3 },
-        { timestamp: '2026-01-15', amount: 90, transactionCount: 1 },
-        { timestamp: '2026-01-16', amount: 220, transactionCount: 4 },
-        { timestamp: '2026-01-17', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-18', amount: 140, transactionCount: 2 },
-
-        { timestamp: '2026-01-19', amount: 300, transactionCount: 2 },
-        { timestamp: '2026-01-20', amount: 260, transactionCount: 3 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-12', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-13', amount: 130, transactionCount: 2 },
-        { timestamp: '2026-01-14', amount: 160, transactionCount: 3 },
-        { timestamp: '2026-01-15', amount: 90, transactionCount: 1 },
-        { timestamp: '2026-01-16', amount: 220, transactionCount: 4 },
-        { timestamp: '2026-01-17', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-18', amount: 140, transactionCount: 2 },
-
-        { timestamp: '2026-01-19', amount: 300, transactionCount: 2 },
-        { timestamp: '2026-01-20', amount: 260, transactionCount: 3 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-12', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-13', amount: 130, transactionCount: 2 },
-        { timestamp: '2026-01-14', amount: 160, transactionCount: 3 },
-        { timestamp: '2026-01-15', amount: 90, transactionCount: 1 },
-        { timestamp: '2026-01-16', amount: 220, transactionCount: 4 },
-        { timestamp: '2026-01-17', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-18', amount: 140, transactionCount: 2 },
-
-        { timestamp: '2026-01-19', amount: 300, transactionCount: 2 },
-        { timestamp: '2026-01-20', amount: 260, transactionCount: 3 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-12', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-13', amount: 130, transactionCount: 2 },
-        { timestamp: '2026-01-14', amount: 160, transactionCount: 3 },
-        { timestamp: '2026-01-15', amount: 90, transactionCount: 1 },
-        { timestamp: '2026-01-16', amount: 220, transactionCount: 4 },
-        { timestamp: '2026-01-17', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-18', amount: 140, transactionCount: 2 },
-
-        { timestamp: '2026-01-19', amount: 300, transactionCount: 2 },
-        { timestamp: '2026-01-20', amount: 260, transactionCount: 3 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-        { timestamp: '2026-01-12', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-13', amount: 130, transactionCount: 2 },
-        { timestamp: '2026-01-14', amount: 160, transactionCount: 3 },
-        { timestamp: '2026-01-15', amount: 90, transactionCount: 1 },
-        { timestamp: '2026-01-16', amount: 220, transactionCount: 4 },
-        { timestamp: '2026-01-17', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-18', amount: 140, transactionCount: 2 },
-
-        { timestamp: '2026-01-19', amount: 300, transactionCount: 2 },
-        { timestamp: '2026-01-20', amount: 260, transactionCount: 3 },
-        { timestamp: '2026-01-21', amount: 210, transactionCount: 2 },
-        { timestamp: '2026-01-22', amount: 180, transactionCount: 2 },
-        { timestamp: '2026-01-23', amount: 240, transactionCount: 3 },
-        { timestamp: '2026-01-24', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-25', amount: 170, transactionCount: 1 },
-
-        { timestamp: '2026-01-26', amount: 200, transactionCount: 2 },
-        { timestamp: '2026-01-27', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-28', amount: 100, transactionCount: 1 },
-        { timestamp: '2026-01-29', amount: 160, transactionCount: 2 },
-        { timestamp: '2026-01-30', amount: 190, transactionCount: 3 },
-        { timestamp: '2026-01-31', amount: 230, transactionCount: 4 },
-      ],
-      topProducts: [
-        {
-          productId: '68b6fc2f64748e5f7971d840',
-          productName: 'Turmeric',
-          totalAmount: 0,
-          totalListings: 8,
-        },
-      ],
+      chartData: finalChartData,
+      topProducts: topProducts.map((item) => ({
+        productId: item._id,
+        productName: item.product?.name || 'Unknown Product',
+        totalAmount: item.totalAmount,
+        totalTransactions: item.totalTransactions,
+      })),
       period: {
-        start: '2025-01-01T00:00:00.000+05:30',
-        end: '2026-01-31T00:00:00.000+05:30',
-        filter: 'custom',
+        start: convertToIST(start),
+        end: convertToIST(end),
+        filter,
         timezone: 'IST (UTC+05:30)',
       },
     };

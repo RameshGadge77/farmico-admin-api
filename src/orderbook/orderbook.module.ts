@@ -28,6 +28,7 @@ import { StorageModule } from '../storage/storage.module';
 import { PriceGateway } from './price.gateway';
 import { DispatchModule } from '../dispatch/dispatch.module';
 import { TransactionsModule } from '../transactions/transactions.module';
+import { ActiveSku, ActiveSkuSchema } from '../products/schemas/active-sku.schema';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { TransactionsModule } from '../transactions/transactions.module';
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
       { name: User.name, schema: UserSchema },
       { name: Admin.name, schema: AdminSchema },
+      { name: ActiveSku.name, schema: ActiveSkuSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

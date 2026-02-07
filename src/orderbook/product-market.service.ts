@@ -4,7 +4,6 @@ import { Model, Types } from 'mongoose';
 import { Product } from '../products/schemas/product.schema';
 import { ProductListing } from '../products/schemas/product-listing.schema';
 import { ProductAttribute } from '../product-attributes/schemas/attribute.schema';
-import { SellerInventoryService } from '../products/seller-inventory.service';
 
 @Injectable()
 export class ProductMarketService {
@@ -14,7 +13,6 @@ export class ProductMarketService {
     private listingModel: Model<ProductListing>,
     @InjectModel(ProductAttribute.name)
     private attributeModel: Model<ProductAttribute>,
-    private sellerInventoryService: SellerInventoryService,
   ) {}
 
   /**
@@ -106,32 +104,93 @@ export class ProductMarketService {
   }
 
   /**
-   * Generate trading symbol for a product (uses SKU as symbol)
+   * Generate trading symbol for a listing (uses listing skuId as symbol)
    */
-  async generateProductSymbol(productId: string): Promise<string> {
-    const product = await this.productModel.findById(productId).exec();
-
-    if (!product) {
-      throw new Error('Product not found');
+  async generateProductSymbol(listingId: string): Promise<string> {
+    console.log(`🔍 GENERATE SYMBOL DEBUG: listingId=${listingId}`);
+    const listing = await this.listingModel.findById(listingId).exec();
+    console.log(`🔍 GENERATE SYMBOL DEBUG: listing=${JSON.stringify(listing)}`);
+    if (!listing) {
+      throw new Error('Listing not found');
     }
 
-    // Use SKU as the trading symbol
-    return product.sku;
+    // Use listing skuId as the trading symbol
+    return listing.skuId;
   }
 
   /**
-   * Get product by symbol (SKU)
+   * Generate symbol from productId (e.g. for buy orders) - uses first active listing's skuId
+   */
+  async generateProductSymbolFromProductId(productId: string): Promise<string> {
+    const listing = await this.listingModel
+      .findOne({
+        productId: new Types.ObjectId(productId),
+        status: 'active',
+        stockApproved: true,
+        availableUnits: { $gt: 0 },
+      })
+      .select('skuId')
+      .exec();
+    if (!listing) {
+      throw new Error('No active listing found for product');
+    }
+    return listing.skuId;
+  }
+
+  /**
+   * Validate seller's overall inventory for a product (when no specific listing)
+   */
+  async validateSellerInventory(
+    userId: string,
+    productId: string,
+    quantity: number,
+  ): Promise<boolean> {
+    const total = await this.listingModel
+      .aggregate([
+        {
+          $match: {
+            seller: new Types.ObjectId(userId),
+            productId: new Types.ObjectId(productId),
+            status: 'active',
+            stockApproved: true,
+          },
+        },
+        { $group: { _id: null, total: { $sum: '$availableUnits' } } },
+      ])
+      .then((r) => (r[0]?.total ?? 0));
+    if (total < quantity) {
+      throw new Error(
+        `Insufficient seller inventory. Required: ${quantity}, Available: ${total}`,
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Get listing by symbol (skuId)
    */
   async getProductBySymbol(symbol: string) {
-    // Symbol is the SKU, so find product by SKU
-    const product = await this.productModel
-      .findOne({ sku: symbol })
-      .populate('packagingUnit')
-      .populate('category')
-      .populate('qualityType')
+    // Symbol is now the skuId from listing, so find listing by skuId
+    const listing = await this.listingModel
+      .findOne({ skuId: symbol })
+      .populate('productId')
+      .populate('receiptId')
+      .populate('storageUnit')
       .exec();
 
-    return product;
+    // Return the product data from the listing
+    if (listing && listing.productId) {
+      const product = await this.productModel
+        .findById(listing.productId)
+        .populate('packagingUnit')
+        .populate('category')
+        .populate('qualityType')
+        .exec();
+
+      return product;
+    }
+
+    return null;
   }
 
   /**
@@ -156,6 +215,9 @@ export class ProductMarketService {
     productListingId: string,
     quantity: number,
   ): Promise<boolean> {
+    console.log(
+      `🔍 VALIDATE SELL ORDER DEBUG: listingId=${productListingId}, quantity=${quantity}`,
+    );
     const listing = await this.listingModel.findById(productListingId);
 
     if (!listing) {
@@ -166,115 +228,16 @@ export class ProductMarketService {
       throw new Error('Product listing is not active');
     }
 
-    if (!listing.stockApproved) {
+    if (listing.approvalStage !== 'approved_stage2') {
       throw new Error('Product listing stock is not approved');
     }
-
-    // Check available inventory in seller inventory table
-    const availableQuantity =
-      await this.sellerInventoryService.getAvailableQuantity(
-        listing.seller.toString(),
-        listing.productId.toString(),
-      );
-
-    if (availableQuantity < quantity) {
-      throw new Error('Insufficient available units in seller inventory');
+    console.log(
+      `🔍 VALIDATE SELL ORDER DEBUG: availableUnits=${listing.availableUnits}`,
+    );
+    if (listing.availableUnits < quantity) {
+      throw new Error('Insufficient available units in product listing');
     }
-
     return true;
   }
 
-  /**
-   * Validate seller's inventory for a product (when no specific listing is provided)
-   */
-  async validateSellerInventory(
-    sellerId: string,
-    productId: string,
-    quantity: number,
-  ): Promise<boolean> {
-    // Check if seller has any active, approved listings for this product
-    const hasListings = await this.listingModel.findOne({
-      seller: new Types.ObjectId(sellerId),
-      productId: new Types.ObjectId(productId),
-      status: 'active',
-      stockApproved: true,
-    });
-
-    if (!hasListings) {
-      throw new Error('No approved listings found for this product');
-    }
-
-    // Check available inventory in seller inventory table
-    const availableQuantity =
-      await this.sellerInventoryService.getAvailableQuantity(
-        sellerId,
-        productId,
-      );
-
-    if (availableQuantity < quantity) {
-      throw new Error('Insufficient available units in seller inventory');
-    }
-
-    return true;
-  }
-
-  /**
-   * Reserve inventory when a sell order is placed
-   */
-  async reserveInventory(productListingId: string, quantity: number) {
-    const listing = await this.listingModel.findById(productListingId);
-
-    if (!listing) {
-      throw new Error('Product listing not found');
-    }
-
-    // Use SellerInventoryService to reserve inventory
-    const success = await this.sellerInventoryService.reserveInventory(
-      listing.seller.toString(),
-      listing.productId.toString(),
-      quantity,
-    );
-
-    if (!success) {
-      throw new Error('Cannot reserve inventory: insufficient units');
-    }
-  }
-
-  /**
-   * Reserve inventory directly from seller's inventory (when no specific listing is provided)
-   */
-  async reserveSellerInventory(
-    sellerId: string,
-    productId: string,
-    quantity: number,
-  ): Promise<void> {
-    // Use SellerInventoryService to reserve inventory directly
-    const success = await this.sellerInventoryService.reserveInventory(
-      sellerId,
-      productId,
-      quantity,
-    );
-
-    if (!success) {
-      throw new Error('Cannot reserve inventory: insufficient units');
-    }
-  }
-
-  /**
-   * Release reserved inventory when a sell order is cancelled
-   */
-  async releaseInventory(productListingId: string, quantity: number) {
-    const listing = await this.listingModel.findById(productListingId);
-
-    if (!listing) {
-      throw new Error('Product listing not found');
-    }
-
-    // Use SellerInventoryService to release inventory
-    await this.sellerInventoryService.releaseInventory(
-      listing.seller.toString(),
-      listing.productId.toString(),
-      quantity,
-    );
-  }
 }

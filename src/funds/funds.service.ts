@@ -272,7 +272,6 @@ export class FundsService {
       date: Date;
       productName?: string;
       grade?: string;
-      sku?: string;
     }>
   > {
     this.validateObjectId(ownerId, 'owner ID');
@@ -312,7 +311,7 @@ export class FundsService {
       })
       .populate({
         path: 'productId',
-        select: 'name sku qualityType',
+        select: 'name qualityType',
         populate: {
           path: 'qualityType',
           select: 'name',
@@ -344,7 +343,6 @@ export class FundsService {
         date: trade.createdAt,
         productName: product?.name,
         grade: product?.qualityType?.name,
-        sku: product?.sku,
       };
     });
 
