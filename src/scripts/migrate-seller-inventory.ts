@@ -20,11 +20,10 @@ export class SellerInventoryMigration {
   async migrate() {
     console.log('Starting SellerInventory migration...');
 
-    // Get all active, stock-approved listings
+    // Get all active listings
     const listings = await this.listingModel
       .find({
         status: 'active',
-        stockApproved: true,
         availableUnits: { $gt: 0 },
       })
       .exec();

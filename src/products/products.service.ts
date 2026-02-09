@@ -33,7 +33,7 @@ export class ProductsService {
     @InjectModel(SKU.name)
     private skuModel: Model<SKU>,
     private s3Service: S3Service,
-  ) { }
+  ) {}
 
   async create(
     productDto: ProductDto,
@@ -88,7 +88,7 @@ export class ProductsService {
       );
     }
 
-    console.log({ productData })
+    console.log({ productData });
     // Save to DB
     const product = new this.productModel({
       ...productData,
@@ -96,7 +96,7 @@ export class ProductsService {
       createdBy: new Types.ObjectId(adminId),
     });
 
-    console.log({ product })
+    console.log({ product });
 
     return product.save();
   }
@@ -1073,32 +1073,6 @@ export class ProductsService {
       .select('name category packagingUnit qualityType createdBy createdAt');
   }
 
-  async updateStockApproval(
-    id: string,
-    stockApproved: boolean,
-    adminId: string,
-  ): Promise<Product> {
-    const product = await this.productModel.findById(id);
-    if (!product) {
-      throw new NotFoundException('Product not found');
-    }
-
-    const updateData: any = {
-      stockApproved,
-      stockApprovedBy: stockApproved ? new Types.ObjectId(adminId) : null,
-    };
-
-    const updatedProduct = await this.productModel
-      .findByIdAndUpdate(id, { $set: updateData }, { new: true })
-      .populate('packagingUnit')
-      .populate('category')
-      .populate('qualityType')
-      .populate('createdBy', 'name email')
-      .populate('stockApprovedBy', 'name email');
-
-    return updatedProduct;
-  }
-
   /**
    * Admin creates a SKU manually
    */
@@ -1112,7 +1086,9 @@ export class ProductsService {
     // Validate storage unit exists
     const storageUnit = await this.storageUnitModel.findById(dto.storageUnit);
     if (!storageUnit) {
-      throw new NotFoundException(`Storage unit with ID ${dto.storageUnit} not found`);
+      throw new NotFoundException(
+        `Storage unit with ID ${dto.storageUnit} not found`,
+      );
     }
 
     // Generate SKU ID using the receipt ID and product ID
@@ -1136,7 +1112,10 @@ export class ProductsService {
 
     return this.skuModel
       .findById(savedSKU._id)
-      .populate('productId', 'name commodity category packagingUnit qualityType')
+      .populate(
+        'productId',
+        'name commodity category packagingUnit qualityType',
+      )
       .populate('storageUnit', 'name location address')
       .populate('createdBy', 'name email')
       .exec();
@@ -1145,23 +1124,46 @@ export class ProductsService {
   /**
    * Get all SKUs
    */
-  async getAllSKUs(page: number = 1, limit: number = 10): Promise<PaginatedResponse<SKU>> {
-    const skip = (page - 1) * limit;
+  async getAllSKUs(
+    page?: number,
+    limit?: number,
+  ): Promise<PaginatedResponse<SKU> | SKU[]> {
+    const shouldReturnAll = page === undefined && limit === undefined;
+
+    if (shouldReturnAll) {
+      return this.skuModel
+        .find()
+        .populate(
+          'productId',
+          'name commodity category packagingUnit qualityType',
+        )
+        .populate('storageUnit', 'name location address')
+        .populate('createdBy', 'name email')
+        .sort({ createdAt: -1 })
+        .exec();
+    }
+
+    const safePage = page && page > 0 ? page : 1;
+    const safeLimit = limit && limit > 0 ? limit : 10;
+    const skip = (safePage - 1) * safeLimit;
 
     const [skus, total] = await Promise.all([
       this.skuModel
         .find()
-        .populate('productId', 'name commodity category packagingUnit qualityType')
+        .populate(
+          'productId',
+          'name commodity category packagingUnit qualityType',
+        )
         .populate('storageUnit', 'name location address')
         .populate('createdBy', 'name email')
         .skip(skip)
-        .limit(limit)
+        .limit(safeLimit)
         .sort({ createdAt: -1 })
         .exec(),
       this.skuModel.countDocuments(),
     ]);
 
-    return new PaginatedResponse<SKU>(skus, total, page, limit);
+    return new PaginatedResponse<SKU>(skus, total, safePage, safeLimit);
   }
 
   /**
@@ -1170,7 +1172,10 @@ export class ProductsService {
   async getSKUById(skuId: string): Promise<SKU> {
     const sku = await this.skuModel
       .findOne({ skuId })
-      .populate('productId', 'name commodity category packagingUnit qualityType')
+      .populate(
+        'productId',
+        'name commodity category packagingUnit qualityType',
+      )
       .populate('storageUnit', 'name location address')
       .populate('createdBy', 'name email')
       .exec();

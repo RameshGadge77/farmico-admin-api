@@ -30,8 +30,8 @@ import {
   RejectListingStage1Dto,
   ApproveListingStage2Dto,
   RejectListingStage2Dto,
+  RemoveListingMediaDto,
 } from './dto/product-listing.dto';
-import { ListingStockApprovalDto } from './dto/listing-stock-approval.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
@@ -131,7 +131,6 @@ export class ProductListingsController {
     @Param('userId') userId: string,
     @Request() req,
     @Query('status') status?: string,
-    @Query('stockApproved') stockApproved?: boolean,
   ) {
     // Users can only access their own count unless they're admin
     if (req.user.role === Role.USER && req.user._id !== userId) {
@@ -140,11 +139,7 @@ export class ProductListingsController {
       );
     }
 
-    return this.listingsService.getUserListingsCount(
-      userId,
-      status,
-      stockApproved,
-    );
+    return this.listingsService.getUserListingsCount(userId, status);
   }
 
   @Get('user/:userId/available-count')
@@ -191,6 +186,18 @@ export class ProductListingsController {
     return this.listingsService.getUserAvailableUnitsSum(
       req.user._id,
       productId,
+    );
+  }
+
+  @Get('me/listing/:listingId/unlisted-units')
+  @UseGuards(JwtAuthGuard)
+  async getMyListingUnlistedUnits(
+    @Param('listingId') listingId: string,
+    @Request() req,
+  ) {
+    return this.listingsService.getMyListingUnlistedUnits(
+      req.user._id,
+      listingId,
     );
   }
 
@@ -268,6 +275,22 @@ export class ProductListingsController {
     return this.listingsService.updateListedQuantity(id, body.quantitySold);
   }
 
+  @Delete(':id/media')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async removeMediaItem(
+    @Param('id') id: string,
+    @Body() dto: RemoveListingMediaDto,
+    @Request() req,
+  ) {
+    return this.listingsService.removeMediaItem(
+      id,
+      dto.mediaType,
+      dto.mediaUrl,
+      req.user._id,
+    );
+  }
+
   @Delete(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
@@ -326,10 +349,10 @@ export class ProductListingsController {
     @Request() req,
   ) {
     const listing = await this.listingsService.createListingStage1(
-      dto.receiptId,
       dto.skuId,
       dto.quantity,
       req.user._id,
+      dto.receiptId,
     );
     return {
       message: 'Listing Stage 1 created successfully. Awaiting admin approval.',
@@ -389,7 +412,6 @@ export class ProductListingsController {
       { name: 'documents', maxCount: 10 },
     ]),
   )
-  
   async uploadListingMedia(
     @Param('id') id: string,
     @UploadedFiles()
@@ -407,12 +429,27 @@ export class ProductListingsController {
       files,
       {
         description: dto.description,
-        qualityCheck: dto.qualityCheck,
         bestBefore: dto.bestBefore,
       },
     );
     return {
       message: 'Media uploaded successfully. Awaiting admin approval.',
+      listing,
+    };
+  }
+
+  /**
+   * Stage 2: Confirm media upload and move listing to pending_stage2
+   */
+  @Post('stage2/:id/media-upload-confirmation')
+  @UseGuards(JwtAuthGuard)
+  async confirmMediaUpload(@Param('id') id: string, @Request() req) {
+    const listing = await this.listingsService.confirmMediaUpload(
+      id,
+      req.user._id,
+    );
+    return {
+      message: 'Media upload confirmed. Awaiting admin approval.',
       listing,
     };
   }
@@ -454,29 +491,6 @@ export class ProductListingsController {
       message: 'Listing Stage 2 rejected. Seller can re-upload media.',
       listing,
     };
-  }
-
-  @Post('sync-inventory')
-  @Put(':id/stock-approval')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  async approveStock(
-    @Param('id') id: string,
-    @Body() approvalDto: ListingStockApprovalDto,
-    @Request() req,
-  ) {
-    return this.listingsService.updateStockApproval(
-      id,
-      approvalDto.stockApproved,
-      req.user._id,
-    );
-  }
-
-  @Put(':id/stock-unapproval')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  async unapproveStock(@Param('id') id: string, @Request() req) {
-    return this.listingsService.updateStockApproval(id, false, req.user._id);
   }
 
   @Post('sync-inventory')

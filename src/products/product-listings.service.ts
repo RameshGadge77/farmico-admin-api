@@ -281,15 +281,6 @@ export class ProductListingsService {
 
     const savedListing = await listing.save();
 
-    // Update seller inventory when listing is created and approved
-    if (savedListing.stockApproved) {
-      await this.sellerInventoryService.addInventory(
-        sellerId,
-        createListingDto.productId,
-        createListingDto.availableUnits,
-      );
-    }
-
     const populatedListing = await this.listingModel
       .findById(savedListing._id)
       .populate('productId', 'name category qualityType packagingType')
@@ -421,7 +412,6 @@ export class ProductListingsService {
       seller: sellerId,
       createdBy: createdById || sellerId,
       status: 'active',
-      stockApproved: false, // Needs admin approval
     });
 
     const savedListing = await listing.save();
@@ -571,7 +561,6 @@ export class ProductListingsService {
       seller: sellerId,
       createdBy: createdById || sellerId,
       status: 'active',
-      stockApproved: false, // Needs admin approval
     });
 
     const savedListing = await listing.save();
@@ -778,33 +767,36 @@ export class ProductListingsService {
   }
 
   async findOne(id: string): Promise<ProductListing> {
-    const listing = await this.listingModel.findById(id).populate({
-      path: 'productId',
-      select:
-        'name description lowestTradeableUnit commodity packagingUnit category qualityType',
-      populate: [
-        {
-          path: 'commodity',
-          select: 'name description',
-          model: 'Commodity',
-        },
-        {
-          path: 'packagingUnit',
-          select: 'name value type defaultQuantity',
-          model: 'ProductAttribute',
-        },
-        {
-          path: 'category',
-          select: 'name value type',
-          model: 'ProductAttribute',
-        },
-        {
-          path: 'qualityType',
-          select: 'name value type',
-          model: 'ProductAttribute',
-        },
-      ],
-    });
+    const listing = await this.listingModel
+      .findById(id)
+      .populate({
+        path: 'productId',
+        select:
+          'name description lowestTradeableUnit commodity packagingUnit category qualityType',
+        populate: [
+          {
+            path: 'commodity',
+            select: 'name description',
+            model: 'Commodity',
+          },
+          {
+            path: 'packagingUnit',
+            select: 'name value type defaultQuantity',
+            model: 'ProductAttribute',
+          },
+          {
+            path: 'category',
+            select: 'name value type',
+            model: 'ProductAttribute',
+          },
+          {
+            path: 'qualityType',
+            select: 'name value type',
+            model: 'ProductAttribute',
+          },
+        ],
+      })
+      .populate('storageUnit');
 
     if (!listing) {
       throw new NotFoundException('Product listing not found');
@@ -1157,6 +1149,69 @@ export class ProductListingsService {
     return listingObj;
   }
 
+  async removeMediaItem(
+    id: string,
+    mediaType: 'image' | 'video' | 'document',
+    mediaUrl: string,
+    userId: string,
+  ): Promise<ProductListing> {
+    const userIsAdmin = await this.isAdmin(userId);
+    if (!userIsAdmin) {
+      const hasValidLicense = await this.hasActiveLicense(userId);
+      if (!hasValidLicense) {
+        throw new ForbiddenException(
+          'Valid active license required to update product listings',
+        );
+      }
+    }
+
+    const listing = await this.listingModel.findById(id);
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (!userIsAdmin && listing.seller.toString() !== userId.toString()) {
+      throw new ForbiddenException(
+        'You can only update media on your own listings',
+      );
+    }
+
+    const mediaFieldMap = {
+      image: 'images',
+      video: 'videos',
+      document: 'documents',
+    } as const;
+    const fieldName = mediaFieldMap[mediaType];
+
+    const currentMedia = (listing[fieldName] || []) as string[];
+    if (!currentMedia.includes(mediaUrl)) {
+      throw new NotFoundException(
+        `${mediaType} media item not found in this listing`,
+      );
+    }
+
+    const updatedMedia = currentMedia.filter((url) => url !== mediaUrl);
+
+    const updatedListing = await this.listingModel
+      .findByIdAndUpdate(
+        id,
+        {
+          $set: {
+            [fieldName]: updatedMedia,
+          },
+        },
+        { new: true },
+      )
+      .populate('productId', 'name category qualityType packagingType')
+      .exec();
+
+    const listingObj = updatedListing.toObject();
+    await this.populateSeller(listingObj);
+    await this.populateCreatedBy(listingObj);
+
+    return listingObj;
+  }
+
   async remove(id: string, userId: string): Promise<void> {
     // Check if user is an admin - admins don't need license validation
     const userIsAdmin = await this.isAdmin(userId);
@@ -1279,12 +1334,12 @@ export class ProductListingsService {
    * Stage 1: Seller creates listing with basic info only (receiptId, skuId, quantity)
    */
   async createListingStage1(
-    receiptId: string,
     skuId: string,
     quantity: number,
     sellerId: string,
+    receiptId?: string,
   ): Promise<ProductListing> {
-    // Check if user has active license (unless admin)
+    // Check if user is an admin - admins don't need license validation
     const userIsAdmin = await this.isAdmin(sellerId);
     if (!userIsAdmin) {
       const hasValidLicense = await this.hasActiveLicense(sellerId);
@@ -1295,34 +1350,65 @@ export class ProductListingsService {
       }
     }
 
-    // Validate SKU exists (admin must create SKU first)
-    const sku = await this.skuModel
-      .findOne({ skuId })
-      .populate('productId')
-      .populate('storageUnit');
-    if (!sku) {
-      throw new NotFoundException(
-        `SKU ${skuId} not found. Admin must create SKU first.`,
-      );
+    const safeQuantity = Number(quantity);
+    if (!Number.isFinite(safeQuantity) || safeQuantity <= 0) {
+      throw new BadRequestException('Quantity must be greater than 0');
     }
 
-    // Validate SKU is active
+    const sku = await this.skuModel
+      .findOne({ skuId })
+      .select('skuId productId storageUnit receiptId status')
+      .exec();
+
+    console.log('Found SKU:', sku);
+
+    if (!sku) {
+      throw new NotFoundException(`SKU ${skuId} not found`);
+    }
+
     if (sku.status !== 'active') {
       throw new BadRequestException(`SKU ${skuId} is not active`);
     }
 
-    // Get productId and storageUnit from SKU
-    const productId = (sku.productId as any)._id.toString();
-    const storageUnitId = (sku.storageUnit as any)._id.toString();
+    const skuProductId = sku.productId?.toString();
+    const skuStorageUnitId = sku.storageUnit?.toString();
+
+    if (!skuProductId || !Types.ObjectId.isValid(skuProductId)) {
+      throw new BadRequestException(
+        `SKU ${skuId} has invalid product reference`,
+      );
+    }
+
+    if (!skuStorageUnitId || !Types.ObjectId.isValid(skuStorageUnitId)) {
+      throw new BadRequestException(
+        `SKU ${skuId} has invalid storage unit reference`,
+      );
+    }
+
+    const resolvedProductObjectId = new Types.ObjectId(skuProductId);
+    const resolvedStorageObjectId = new Types.ObjectId(skuStorageUnitId);
+
+    const productExists = await this.productModel.exists({
+      _id: resolvedProductObjectId,
+    });
+
+    if (!productExists) {
+      throw new NotFoundException(
+        `Product not found for SKU ${skuId} (${skuProductId})`,
+      );
+    }
+
+    // Validate listing quantity against product's lowest tradeable unit
+    await this.validateAvailableUnits(resolvedProductObjectId, safeQuantity);
 
     // Create listing with Stage 1 approval status
     const listing = new this.listingModel({
-      productId: new Types.ObjectId(productId),
+      productId: resolvedProductObjectId,
       receiptId,
       skuId,
-      storageUnit: new Types.ObjectId(storageUnitId),
-      originalQuantity: quantity,
-      availableUnits: quantity,
+      storageUnit: resolvedStorageObjectId,
+      originalQuantity: safeQuantity,
+      availableUnits: safeQuantity,
       listedQuantity: 0,
       soldQuantity: 0,
       seller: new Types.ObjectId(sellerId),
@@ -1422,7 +1508,6 @@ export class ProductListingsService {
     },
     additionalData?: {
       description?: string;
-      qualityCheck?: boolean;
       bestBefore?: string;
     },
   ): Promise<ProductListing> {
@@ -1495,13 +1580,53 @@ export class ProductListingsService {
     if (additionalData?.description) {
       listing.description = additionalData.description;
     }
-    if (additionalData?.qualityCheck !== undefined) {
-      listing.qualityCheck = additionalData.qualityCheck;
-    }
     if (additionalData?.bestBefore) {
       listing.bestBefore = new Date(additionalData.bestBefore);
     }
 
+    const updatedListing = await listing.save();
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingUnit')
+      .populate('storageUnit', 'name location city')
+      .exec();
+  }
+
+  async confirmMediaUpload(
+    listingId: string,
+    sellerId: string,
+  ): Promise<ProductListing> {
+    const listing = await this.listingModel.findById(listingId);
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.seller.toString() !== sellerId.toString()) {
+      throw new ForbiddenException(
+        'You can only confirm media upload for your own listings',
+      );
+    }
+
+    if (listing.approvalStage !== 'approved_stage1') {
+      throw new BadRequestException(
+        `Cannot confirm media upload. Current stage: ${listing.approvalStage}`,
+      );
+    }
+
+    const hasAnyMedia =
+      (listing.images?.length || 0) > 0 ||
+      (listing.videos?.length || 0) > 0 ||
+      (listing.documents?.length || 0) > 0;
+
+    if (!hasAnyMedia) {
+      throw new BadRequestException(
+        'Upload at least one media item before confirmation',
+      );
+    }
+
+    listing.approvalStage = 'pending_stage2';
     const updatedListing = await listing.save();
 
     return this.listingModel
@@ -1643,67 +1768,8 @@ export class ProductListingsService {
     throw new Error('Purchase method not implemented');
   }
 
-  async updateStockApproval(
-    id: string,
-    stockApproved: boolean,
-    adminId: string,
-  ): Promise<ProductListing> {
-    const listing = await this.listingModel.findById(id);
-    if (!listing) {
-      throw new NotFoundException('Product listing not found');
-    }
-
-    const previousApprovalStatus = listing.stockApproved;
-
-    const updateData: any = {
-      stockApproved,
-      stockApprovedBy: stockApproved ? new Types.ObjectId(adminId) : null,
-      qualityCheck: stockApproved ? true : listing.qualityCheck,
-    };
-
-    const updatedListing = await this.listingModel
-      .findByIdAndUpdate(id, { $set: updateData }, { new: true })
-      .populate('productId')
-      .populate('seller')
-      .populate('createdBy', 'name email')
-      .populate('stockApprovedBy', 'name email');
-
-    // Update seller inventory based on approval status change
-    try {
-      if (stockApproved && !previousApprovalStatus) {
-        // Stock was approved - add inventory
-        console.log(
-          `Adding inventory: seller=${listing.seller.toString()}, product=${listing.productId.toString()}, units=${listing.availableUnits}`,
-        );
-        await this.sellerInventoryService.addInventory(
-          listing.seller.toString(),
-          listing.productId.toString(),
-          listing.availableUnits,
-        );
-        console.log('Inventory added successfully');
-      } else if (!stockApproved && previousApprovalStatus) {
-        // Stock was disapproved - remove inventory
-        console.log(
-          `Removing inventory: seller=${listing.seller.toString()}, product=${listing.productId.toString()}, units=${listing.availableUnits}`,
-        );
-        await this.sellerInventoryService.removeInventory(
-          listing.seller.toString(),
-          listing.productId.toString(),
-          listing.availableUnits,
-        );
-        console.log('Inventory removed successfully');
-      }
-    } catch (error) {
-      console.error('Error updating seller inventory:', error);
-      // Log the error but don't fail the approval process
-      // In production, you might want to queue this for retry
-    }
-
-    return updatedListing;
-  }
-
   /**
-   * Sync inventory from all approved listings (useful for fixing data inconsistencies)
+   * Sync inventory from all active listings (useful for fixing data inconsistencies)
    */
   async syncInventoryFromApprovedListings(): Promise<{
     message: string;
@@ -1713,7 +1779,6 @@ export class ProductListingsService {
   }> {
     const approvedListings = await this.listingModel
       .find({
-        stockApproved: true,
         status: 'active',
         availableUnits: { $gt: 0 },
       })
@@ -1780,7 +1845,7 @@ export class ProductListingsService {
 
     let inventoryUpdated = false;
 
-    if (listing.stockApproved && listing.status === 'active') {
+    if (listing.status === 'active') {
       try {
         await this.sellerInventoryService.addInventory(
           listing.seller.toString(),
@@ -1800,13 +1865,12 @@ export class ProductListingsService {
     return {
       message: inventoryUpdated
         ? 'Inventory synced successfully'
-        : 'No sync needed (listing not approved or inactive)',
+        : 'No sync needed (listing inactive)',
       listing: {
         id: listing._id,
         sellerId: listing.seller,
         productId: listing.productId,
         availableUnits: listing.availableUnits,
-        stockApproved: listing.stockApproved,
         status: listing.status,
       },
       inventoryUpdated,
@@ -1819,7 +1883,6 @@ export class ProductListingsService {
   async getUserListingsCount(
     userId: string,
     status?: string,
-    stockApproved?: boolean,
   ): Promise<{
     totalCount: number;
     activeCount: number;
@@ -1836,7 +1899,6 @@ export class ProductListingsService {
     // Apply optional filters
     const filterQuery: any = { ...baseQuery };
     if (status) filterQuery.status = status;
-    if (stockApproved !== undefined) filterQuery.stockApproved = stockApproved;
 
     // Get filtered count
     const totalCount = await this.listingModel.countDocuments(filterQuery);
@@ -1851,8 +1913,14 @@ export class ProductListingsService {
     ] = await Promise.all([
       this.listingModel.countDocuments({ ...baseQuery, status: 'active' }),
       this.listingModel.countDocuments({ ...baseQuery, status: 'inactive' }),
-      this.listingModel.countDocuments({ ...baseQuery, stockApproved: true }),
-      this.listingModel.countDocuments({ ...baseQuery, stockApproved: false }),
+      this.listingModel.countDocuments({
+        ...baseQuery,
+        approvalStage: 'approved_stage2',
+      }),
+      this.listingModel.countDocuments({
+        ...baseQuery,
+        approvalStage: { $ne: 'approved_stage2' },
+      }),
       this.listingModel.aggregate([
         { $match: baseQuery },
         { $group: { _id: '$status', count: { $sum: 1 } } },
@@ -1893,11 +1961,10 @@ export class ProductListingsService {
   }> {
     const userObjectId = new Types.ObjectId(userId);
 
-    // Query for available listings (active, approved, with units > 0)
+    // Query for available listings (active, with units > 0)
     const availableListingsQuery = {
       seller: userObjectId,
       status: 'active',
-      stockApproved: true,
       availableUnits: { $gt: 0 },
     };
 
@@ -1951,7 +2018,7 @@ export class ProductListingsService {
   }
 
   /**
-   * Get simple sum of available units for user's approved listings of a specific product
+   * Get simple sum of available units for user's active listings of a specific product
    * Now uses SellerInventory table for better performance
    */
   async getUserAvailableUnitsSum(
@@ -1971,14 +2038,13 @@ export class ProductListingsService {
     const sellerObjectId = new Types.ObjectId(userId);
     const productObjectId = new Types.ObjectId(productId);
 
-    // Aggregate remaining units by storage unit (active + approved listings only)
+    // Aggregate remaining units by storage unit (active listings only)
     const storageBreakdown = await this.listingModel.aggregate([
       {
         $match: {
           seller: sellerObjectId,
           productId: productObjectId,
           status: 'active',
-          stockApproved: true,
           availableUnits: { $gt: 0 },
         },
       },
@@ -2035,6 +2101,48 @@ export class ProductListingsService {
     return {
       totalAvailableUnits: fallbackQuantity,
       storageBreakdown,
+    };
+  }
+
+  async getMyListingUnlistedUnits(
+    userId: string,
+    listingId: string,
+  ): Promise<{
+    listingId: string;
+    productId: string;
+    originalQuantity: number;
+    listedQuantity: number;
+    unlistedQuantity: number;
+  }> {
+    if (!Types.ObjectId.isValid(listingId)) {
+      throw new BadRequestException('Invalid listing ID format');
+    }
+
+    const listing = await this.listingModel
+      .findById(listingId)
+      .select('seller productId originalQuantity listedQuantity availableUnits')
+      .exec();
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.seller.toString() !== userId.toString()) {
+      throw new ForbiddenException(
+        'You can only access your own listing inventory',
+      );
+    }
+
+    const originalQuantity = Number(listing.originalQuantity || 0);
+    const listedQuantity = Number(listing.listedQuantity || 0);
+    const unlistedQuantity = Number(listing.availableUnits || 0);
+
+    return {
+      listingId: listing._id.toString(),
+      productId: listing.productId.toString(),
+      originalQuantity,
+      listedQuantity,
+      unlistedQuantity,
     };
   }
 

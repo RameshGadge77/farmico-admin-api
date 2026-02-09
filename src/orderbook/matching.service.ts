@@ -95,7 +95,7 @@ export class MatchingService {
 
     // For market orders, determine the execution price
     if (orderDto.orderType === 'MARKET') {
-      const marketPrice = await this.getMarketPrice(
+      const marketPrice = await this.getExecutionPrice(
         orderDto.symbol,
         orderDto.side,
       );
@@ -245,6 +245,19 @@ export class MatchingService {
     // For market buy orders, get the best ask (lowest sell price)
     // For market sell orders, get the best bid (highest buy price)
     const oppositeSide = side === 'BUY' ? 'SELL' : 'BUY';
+
+    const lastTradedPrice = await OrderBookManager.getLastTradedPrice(symbol);
+    if (lastTradedPrice !== null) {
+      console.log('📈 Market price (LTP) result:', {
+        symbol,
+        requestedSide: side,
+        price: lastTradedPrice,
+        source: 'LTP',
+        timestamp: new Date().toISOString(),
+      });
+      return lastTradedPrice;
+    }
+
     const bestOpposite = await OrderBookManager.getTopOrder(
       symbol,
       oppositeSide,
@@ -261,6 +274,18 @@ export class MatchingService {
     });
 
     return price;
+  }
+
+  async getExecutionPrice(
+    symbol: string,
+    side: 'BUY' | 'SELL',
+  ): Promise<number | null> {
+    const oppositeSide = side === 'BUY' ? 'SELL' : 'BUY';
+    const bestOpposite = await OrderBookManager.getTopOrder(
+      symbol,
+      oppositeSide,
+    );
+    return bestOpposite ? bestOpposite.price : null;
   }
 
   async executeMarketOrder(order: any) {
@@ -397,6 +422,8 @@ export class MatchingService {
         ),
       });
 
+      await OrderBookManager.setLastTradedPrice(trade.symbol, trade.price);
+
       // Process fund spending for the buyer
       try {
         const tradeCost = price * quantity;
@@ -489,6 +516,11 @@ export class MatchingService {
           symbol: trade.symbol,
           productId: trade.productId,
         });
+
+        await this.orderbookGateway.broadcastLtpUpdate(
+          trade.symbol,
+          trade.price,
+        );
 
         // Broadcast orderbook update (since order quantities changed)
         await this.orderbookGateway.broadcastOrderbookUpdate(trade.symbol);

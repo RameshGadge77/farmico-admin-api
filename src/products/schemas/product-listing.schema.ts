@@ -52,12 +52,6 @@ export class ProductListing extends Document {
   })
   status: string;
 
-  @Prop({ type: Boolean, default: false })
-  stockApproved: boolean;
-
-  @Prop({ type: Types.ObjectId, ref: 'Admin', required: false })
-  stockApprovedBy: Types.ObjectId;
-
   // Two-stage listing approval workflow
   // Stage 1: Basic info approval (receiptId, skuId, quantity)
   @Prop({
@@ -119,9 +113,6 @@ export class ProductListing extends Document {
 
   @Prop({ type: Date, required: false })
   rejectedAt?: Date;
-
-  @Prop({ type: Boolean, required: false, default: false })
-  qualityCheck?: boolean;
 
   @Prop({ type: Date, required: false })
   bestBefore?: Date;

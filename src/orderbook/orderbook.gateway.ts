@@ -241,6 +241,22 @@ export class OrderbookGateway
     }
   }
 
+  async broadcastLtpUpdate(symbol: string, price: number) {
+    const subscribers = this.symbolSubscriptions.get(symbol);
+    if (!subscribers || subscribers.size === 0) return;
+
+    for (const clientId of subscribers) {
+      const client = this.connectedClients.get(clientId);
+      if (client) {
+        client.emit('ltp_update', {
+          symbol,
+          price,
+          timestamp: new Date(),
+        });
+      }
+    }
+  }
+
   // Private helper methods
   private async sendOrderbookUpdate(symbol: string, clientId?: string) {
     try {

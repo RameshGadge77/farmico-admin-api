@@ -43,9 +43,8 @@ export class CreateListingFromReceiptDto2 {
 
 // Stage 1: Basic listing request (mandatory fields only)
 export class CreateListingStage1Dto {
-  @IsString()
-  @IsNotEmpty()
-  receiptId: string;
+  @IsOptional()
+  receiptId?: string;
 
   @IsString()
   @IsNotEmpty()
@@ -77,10 +76,6 @@ export class UpdateListingStage2Dto {
   @IsString()
   @IsOptional()
   description?: string;
-
-  @IsBoolean()
-  @IsOptional()
-  qualityCheck?: boolean;
 
   @IsDateString()
   @IsOptional()
@@ -128,10 +123,6 @@ export class CreateProductListingDto {
   @IsOptional()
   @IsUrl({}, { each: true })
   videos?: string[];
-
-  @IsBoolean()
-  @IsOptional()
-  qualityCheck?: boolean;
 
   @IsDateString()
   @IsOptional()
@@ -184,10 +175,6 @@ export class UpdateProductListingDto {
   @IsBoolean()
   @IsOptional()
   fullyListed?: boolean;
-
-  @IsBoolean()
-  @IsOptional()
-  qualityCheck?: boolean;
 
   @IsDateString()
   @IsOptional()
@@ -252,9 +239,6 @@ export class ProductListingFilterDto extends PaginationDto {
   @IsOptional()
   approvalStatus?: string;
 
-  @IsBoolean()
-  @IsOptional()
-  qualityCheck?: boolean;
 }
 
 export class ApproveListingDto {
@@ -304,4 +288,14 @@ export class RejectListingStage2Dto {
   @IsString()
   @IsNotEmpty()
   rejectionReason: string;
+}
+
+export class RemoveListingMediaDto {
+  @IsEnum(['image', 'video', 'document'])
+  @IsNotEmpty()
+  mediaType: 'image' | 'video' | 'document';
+
+  @IsString()
+  @IsNotEmpty()
+  mediaUrl: string;
 }

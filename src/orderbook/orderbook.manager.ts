@@ -32,6 +32,7 @@ class InMemoryOrderBook {
 }
 
 const fallbackOrderBook = new InMemoryOrderBook();
+const fallbackLtp = new Map<string, number>();
 
 // Helper function to use Redis or fallback
 async function safeRedisOperation(
@@ -75,6 +76,33 @@ export class OrderBookManager {
       () => redis.zadd(key, score, JSON.stringify(order)),
       () => fallbackOrderBook.zadd(key, score, JSON.stringify(order)),
     );
+  }
+
+  static getLtpKey(symbol: string) {
+    return `ltp:${symbol}`;
+  }
+
+  static async setLastTradedPrice(symbol: string, price: number) {
+    const key = this.getLtpKey(symbol);
+    return safeRedisOperation(
+      () => redis.set(key, price.toString()),
+      async () => {
+        fallbackLtp.set(key, price);
+        return 'OK';
+      },
+    );
+  }
+
+  static async getLastTradedPrice(symbol: string): Promise<number | null> {
+    const key = this.getLtpKey(symbol);
+    const result = await safeRedisOperation(
+      () => redis.get(key),
+      async () => (fallbackLtp.has(key) ? fallbackLtp.get(key) : null),
+    );
+
+    if (result === null || result === undefined) return null;
+    const value = typeof result === 'string' ? parseFloat(result) : result;
+    return Number.isFinite(value) ? value : null;
   }
 
   static async getTopOrder(symbol: string, side: 'BUY' | 'SELL') {
