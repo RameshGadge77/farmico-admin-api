@@ -1260,7 +1260,6 @@ export class ProductListingsService {
    */
   async getSoldListingsV2(
     sellerId: string,
-    options?: { page?: number; limit?: number },
   ): Promise<{
     totalSaleQuantity: number;
     totalSaleAmount: number;
@@ -1295,15 +1294,8 @@ export class ProductListingsService {
       totalAmount: number;
       orderStatus: string;
     }>;
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
   }> {
     const sellerObjectId = new Types.ObjectId(sellerId);
-    const page = Math.max(1, options?.page ?? 1);
-    const limit = Math.min(100, Math.max(1, options?.limit ?? 20));
-    const skip = (page - 1) * limit;
 
     const trades = await this.tradeModel.aggregate([
       { $lookup: { from: 'orders', localField: 'sellOrderId', foreignField: '_id', as: 'sellOrder' } },
@@ -1401,8 +1393,6 @@ export class ProductListingsService {
           as: 'tx',
         },
       },
-      { $skip: skip },
-      { $limit: limit },
       {
         $project: {
           tradeId: { $toString: '$_id' },
@@ -1456,15 +1446,6 @@ export class ProductListingsService {
         },
       },
     ]);
-
-    const countPipeline = [
-      { $lookup: { from: 'orders', localField: 'sellOrderId', foreignField: '_id', as: 'sellOrder' } },
-      { $unwind: { path: '$sellOrder', preserveNullAndEmptyArrays: false } },
-      { $match: { 'sellOrder.userId': sellerObjectId } },
-      { $count: 'total' },
-    ];
-    const [countResult] = await this.tradeModel.aggregate(countPipeline);
-    const total = countResult?.total ?? 0;
 
     const sumPipeline = [
       { $lookup: { from: 'orders', localField: 'sellOrderId', foreignField: '_id', as: 'sellOrder' } },
@@ -1526,10 +1507,6 @@ export class ProductListingsService {
       totalSaleQuantity,
       totalSaleAmount,
       orders,
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
     };
   }
 
@@ -1540,7 +1517,6 @@ export class ProductListingsService {
    */
   async getListingsV2(
     sellerId: string,
-    options?: { page?: number; limit?: number },
   ): Promise<{
     orders: Array<{
       orderId: string;
@@ -1570,15 +1546,8 @@ export class ProductListingsService {
       totalAmount: number;
       orderStatus: string;
     }>;
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
   }> {
     const sellerObjectId = new Types.ObjectId(sellerId);
-    const page = Math.max(1, options?.page ?? 1);
-    const limit = Math.min(100, Math.max(1, options?.limit ?? 20));
-    const skip = (page - 1) * limit;
 
     const ordersAgg = await this.orderModel.aggregate([
       {
@@ -1648,8 +1617,6 @@ export class ProductListingsService {
           as: 'receipt',
         },
       },
-      { $skip: skip },
-      { $limit: limit },
       {
         $project: {
           orderId: { $toString: '$_id' },
@@ -1708,14 +1675,6 @@ export class ProductListingsService {
       },
     ]);
 
-    const countResult = await this.orderModel.countDocuments({
-      userId: sellerObjectId,
-      side: 'SELL',
-      status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
-      productListingId: { $exists: true, $ne: null },
-    });
-    const total = countResult ?? 0;
-
     const orders = ordersAgg.map((o: any) => {
       const packaging = o.packagingUnitDoc;
       const packagingLabel =
@@ -1764,10 +1723,6 @@ export class ProductListingsService {
 
     return {
       orders,
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
     };
   }
 
