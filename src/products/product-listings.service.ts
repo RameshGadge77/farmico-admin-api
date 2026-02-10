@@ -50,7 +50,11 @@ export class ProductListingsService {
 
   private maskTransactionId(id: string): string {
     if (!id || id.length < 8) return 'XXXX';
-    return id.slice(0, 4) + 'XXXXXXXXXXXXXX'.slice(0, Math.max(0, 14 - id.length)) + id.slice(-4);
+    return (
+      id.slice(0, 4) +
+      'XXXXXXXXXXXXXX'.slice(0, Math.max(0, 14 - id.length)) +
+      id.slice(-4)
+    );
   }
 
   private formatDateTime(date: Date | string): string {
@@ -59,7 +63,12 @@ export class ProductListingsService {
     const day = d.getDate();
     const month = d.toLocaleString('en-IN', { month: 'long' });
     const year = String(d.getFullYear()).slice(-2);
-    const time = d.toLocaleTimeString('en-IN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const time = d.toLocaleTimeString('en-IN', {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
     return `${day} ${month} ${year} | ${time}`;
   }
 
@@ -877,7 +886,8 @@ export class ProductListingsService {
       .find(query)
       .populate({
         path: 'productId',
-        select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+        select:
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -894,7 +904,8 @@ export class ProductListingsService {
             populate: [
               {
                 path: 'productId',
-                select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                select:
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -903,13 +914,17 @@ export class ProductListingsService {
                   { path: 'createdBy', select: 'name email' },
                 ],
               },
-              { path: 'storageUnit', select: 'name location address city state country' },
+              {
+                path: 'storageUnit',
+                select: 'name location address city state country',
+              },
               { path: 'createdBy', select: 'name email' },
             ],
           },
           {
             path: 'productId',
-            select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+            select:
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -959,7 +974,8 @@ export class ProductListingsService {
       .find(query)
       .populate({
         path: 'productId',
-        select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+        select:
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -976,7 +992,8 @@ export class ProductListingsService {
             populate: [
               {
                 path: 'productId',
-                select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                select:
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -985,13 +1002,17 @@ export class ProductListingsService {
                   { path: 'createdBy', select: 'name email' },
                 ],
               },
-              { path: 'storageUnit', select: 'name location address city state country' },
+              {
+                path: 'storageUnit',
+                select: 'name location address city state country',
+              },
               { path: 'createdBy', select: 'name email' },
             ],
           },
           {
             path: 'productId',
-            select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+            select:
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1040,7 +1061,8 @@ export class ProductListingsService {
       .find(query)
       .populate({
         path: 'productId',
-        select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+        select:
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1057,7 +1079,8 @@ export class ProductListingsService {
             populate: [
               {
                 path: 'productId',
-                select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                select:
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1066,13 +1089,17 @@ export class ProductListingsService {
                   { path: 'createdBy', select: 'name email' },
                 ],
               },
-              { path: 'storageUnit', select: 'name location address city state country' },
+              {
+                path: 'storageUnit',
+                select: 'name location address city state country',
+              },
               { path: 'createdBy', select: 'name email' },
             ],
           },
           {
             path: 'productId',
-            select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+            select:
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1087,7 +1114,7 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
+      // .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
@@ -1121,7 +1148,8 @@ export class ProductListingsService {
       .find(query)
       .populate({
         path: 'productId',
-        select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+        select:
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1138,7 +1166,8 @@ export class ProductListingsService {
             populate: [
               {
                 path: 'productId',
-                select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                select:
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1147,13 +1176,17 @@ export class ProductListingsService {
                   { path: 'createdBy', select: 'name email' },
                 ],
               },
-              { path: 'storageUnit', select: 'name location address city state country' },
+              {
+                path: 'storageUnit',
+                select: 'name location address city state country',
+              },
               { path: 'createdBy', select: 'name email' },
             ],
           },
           {
             path: 'productId',
-            select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+            select:
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1212,7 +1245,8 @@ export class ProductListingsService {
       .find(query)
       .populate({
         path: 'productId',
-        select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+        select:
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1229,7 +1263,8 @@ export class ProductListingsService {
             populate: [
               {
                 path: 'productId',
-                select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                select:
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1238,13 +1273,17 @@ export class ProductListingsService {
                   { path: 'createdBy', select: 'name email' },
                 ],
               },
-              { path: 'storageUnit', select: 'name location address city state country' },
+              {
+                path: 'storageUnit',
+                select: 'name location address city state country',
+              },
               { path: 'createdBy', select: 'name email' },
             ],
           },
           {
             path: 'productId',
-            select: 'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+            select:
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1284,9 +1323,7 @@ export class ProductListingsService {
    * quantity, SKU, list ID, transaction ID, date/time, warehouse, delivery address,
    * logistic info, tax, and total amount.
    */
-  async getSoldListingsV2(
-    sellerId: string,
-  ): Promise<{
+  async getSoldListingsV2(sellerId: string): Promise<{
     totalSaleQuantity: number;
     totalSaleAmount: number;
     orders: Array<{
@@ -1324,7 +1361,14 @@ export class ProductListingsService {
     const sellerObjectId = new Types.ObjectId(sellerId);
 
     const trades = await this.tradeModel.aggregate([
-      { $lookup: { from: 'orders', localField: 'sellOrderId', foreignField: '_id', as: 'sellOrder' } },
+      {
+        $lookup: {
+          from: 'orders',
+          localField: 'sellOrderId',
+          foreignField: '_id',
+          as: 'sellOrder',
+        },
+      },
       { $unwind: { path: '$sellOrder', preserveNullAndEmptyArrays: false } },
       { $match: { 'sellOrder.userId': sellerObjectId } },
       { $sort: { createdAt: -1 } },
@@ -1434,10 +1478,7 @@ export class ProductListingsService {
           pricePerUnit: '$price',
           quantity: '$quantity',
           packagingLabel: {
-            $ifNull: [
-              { $arrayElemAt: ['$packagingUnit.name', 0] },
-              'units',
-            ],
+            $ifNull: [{ $arrayElemAt: ['$packagingUnit.name', 0] }, 'units'],
           },
           skuId: { $ifNull: ['$skuId', '$symbol', '$listing.skuId', ''] },
           listId: {
@@ -1474,10 +1515,23 @@ export class ProductListingsService {
     ]);
 
     const sumPipeline = [
-      { $lookup: { from: 'orders', localField: 'sellOrderId', foreignField: '_id', as: 'sellOrder' } },
+      {
+        $lookup: {
+          from: 'orders',
+          localField: 'sellOrderId',
+          foreignField: '_id',
+          as: 'sellOrder',
+        },
+      },
       { $unwind: { path: '$sellOrder', preserveNullAndEmptyArrays: false } },
       { $match: { 'sellOrder.userId': sellerObjectId } },
-      { $group: { _id: null, totalQty: { $sum: '$quantity' }, totalAmt: { $sum: { $multiply: ['$price', '$quantity'] } } } },
+      {
+        $group: {
+          _id: null,
+          totalQty: { $sum: '$quantity' },
+          totalAmt: { $sum: { $multiply: ['$price', '$quantity'] } },
+        },
+      },
     ];
     const [sumResult] = await this.tradeModel.aggregate(sumPipeline);
     const totalSaleQuantity = sumResult?.totalQty ?? 0;
@@ -1541,9 +1595,7 @@ export class ProductListingsService {
    * with product, grade, price, quantity, SKU, list ID, date/time, warehouse, total.
    * No delivery/tax/transaction info (only for sold).
    */
-  async getListingsV2(
-    sellerId: string,
-  ): Promise<{
+  async getListingsV2(sellerId: string): Promise<{
     orders: Array<{
       orderId: string;
       productName: string;
@@ -1665,10 +1717,7 @@ export class ProductListingsService {
           },
           grade: { $ifNull: [{ $arrayElemAt: ['$qualityType.name', 0] }, ''] },
           packagingLabel: {
-            $ifNull: [
-              { $arrayElemAt: ['$packagingUnit.name', 0] },
-              'units',
-            ],
+            $ifNull: [{ $arrayElemAt: ['$packagingUnit.name', 0] }, 'units'],
           },
           skuId: { $ifNull: ['$skuId', '$symbol', '$listing.skuId', ''] },
           listId: {
@@ -1710,7 +1759,8 @@ export class ProductListingsService {
       const price = o.price ?? 0;
       const quantity = o.quantity ?? 0;
       const filledQty = o.filledQuantity ?? 0;
-      const remainingQty = o.remainingQuantity ?? Math.max(0, quantity - filledQty);
+      const remainingQty =
+        o.remainingQuantity ?? Math.max(0, quantity - filledQty);
       return {
         orderId: o.orderId,
         productName: o.productName ?? '',
@@ -1846,8 +1896,18 @@ export class ProductListingsService {
     let startDate: Date;
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const monthNames = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
 
     if (period === '1W') {
@@ -1864,10 +1924,7 @@ export class ProductListingsService {
         .lean()
         .exec();
 
-      const byDay: Record<
-        string,
-        { amount: number; orders: number }
-      > = {};
+      const byDay: Record<string, { amount: number; orders: number }> = {};
       for (let d = 0; d < 7; d++) {
         const dte = new Date(startDate);
         dte.setDate(dte.getDate() + d);
@@ -1877,7 +1934,9 @@ export class ProductListingsService {
 
       for (const t of trades) {
         const createdAt = (t as { createdAt?: Date }).createdAt;
-        const key = createdAt ? new Date(createdAt).toISOString().slice(0, 10) : '';
+        const key = createdAt
+          ? new Date(createdAt).toISOString().slice(0, 10)
+          : '';
         if (key && byDay[key]) {
           byDay[key].amount += (t.price || 0) * (t.quantity || 0);
           byDay[key].orders += 1;
@@ -2069,14 +2128,23 @@ export class ProductListingsService {
     };
   }
 
-
   private getEmptyChartData(
     period: '1W' | '1M' | '3M' | '1Y',
   ): Array<{ name: string; amount: number; orders: number }> {
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const monthNames = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     const now = new Date();
     if (period === '1W') {
@@ -2161,7 +2229,7 @@ export class ProductListingsService {
             (existingActiveSku._id as Types.ObjectId).toString(),
           );
         } else {
-          console.log("SKU document not found", listing.skuId);
+          console.log('SKU document not found', listing.skuId);
           continue;
         }
 
@@ -3478,9 +3546,9 @@ export class ProductListingsService {
     const fallbackQuantity =
       totalAvailableUnits === 0
         ? await this.sellerInventoryService.getAvailableQuantity(
-          userId,
-          productId,
-        )
+            userId,
+            productId,
+          )
         : totalAvailableUnits;
 
     return {
