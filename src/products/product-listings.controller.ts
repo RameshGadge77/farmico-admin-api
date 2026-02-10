@@ -160,30 +160,20 @@ export class ProductListingsController {
   @UseGuards(JwtUserAuthGuard)
   async getSoldListingsV2(
     @Request() req,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
   ) {
-    return this.listingsService.getSoldListingsV2(req.user._id, {
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
-    });
+    return this.listingsService.getSoldListingsV2(req.user._id);
   }
 
   /**
    * Listings V2: active sell orders (OPEN or PARTIALLY_FILLED) with product, grade,
-   * price, quantity, SKU, list ID, date/time, warehouse, total. Pagination: page, limit.
+   * price, quantity, SKU, list ID, date/time, warehouse, total.
    */
   @Get('listingsv2')
   @UseGuards(JwtUserAuthGuard)
   async getListingsV2(
     @Request() req,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
   ) {
-    return this.listingsService.getListingsV2(req.user._id, {
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
-    });
+    return this.listingsService.getListingsV2(req.user._id);
   }
 
   /**
