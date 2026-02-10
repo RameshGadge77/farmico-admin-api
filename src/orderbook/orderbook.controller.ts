@@ -38,11 +38,12 @@ export class OrderbookController {
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Product.name) private productModel: Model<Product>,
     @InjectModel(User.name) private userModel: Model<User>,
-    @InjectModel(ProductListing.name) private listingModel: Model<ProductListing>,
+    @InjectModel(ProductListing.name)
+    private listingModel: Model<ProductListing>,
     private readonly orderbookGateway: OrderbookGateway,
     private readonly priceGateway: PriceGateway,
     private readonly dispatchService: DispatchService,
-  ) { }
+  ) {}
 
   @Post()
   @UseGuards(JwtAuthGuard)
@@ -155,7 +156,8 @@ export class OrderbookController {
   async getBuyerOrders(@Param('status') status: string, @Request() req) {
     try {
       const userId = req.user._id;
-      const orders = await this.orderModel.find({ userId, status, side: 'BUY' })
+      const orders = await this.orderModel
+        .find({ userId, status, side: 'BUY' })
         .populate('userId', 'name email')
         .populate({
           path: 'productId',
@@ -175,7 +177,9 @@ export class OrderbookController {
         .exec();
       return orders;
     } catch (error) {
-      throw new BadRequestException(`Failed to get buyer orders: ${error.message}`);
+      throw new BadRequestException(
+        `Failed to get buyer orders: ${error.message}`,
+      );
     }
   }
 
@@ -184,7 +188,8 @@ export class OrderbookController {
   async getAvailableToDispatchOrders(@Request() req) {
     try {
       const userId = req.user._id;
-      const orders = await this.orderModel.find({ userId, dispatched: false, status: 'FILLED', side: 'BUY' })
+      const orders = await this.orderModel
+        .find({ userId, dispatched: false, status: 'FILLED', side: 'BUY' })
         .populate('userId', 'name email')
         .populate({
           path: 'productId',
@@ -208,7 +213,9 @@ export class OrderbookController {
       //   { $set: { retained: false } }
       // )
     } catch (error) {
-      throw new BadRequestException(`Failed to get buyer orders: ${error.message}`);
+      throw new BadRequestException(
+        `Failed to get buyer orders: ${error.message}`,
+      );
     }
   }
 
@@ -217,7 +224,8 @@ export class OrderbookController {
   async getDispatchedOrders(@Request() req) {
     try {
       const userId = req.user._id;
-      const orders = await this.orderModel.find({ userId, dispatched: true, side: 'BUY' })
+      const orders = await this.orderModel
+        .find({ userId, dispatched: true, side: 'BUY' })
         .populate('userId', 'name email')
         .populate({
           path: 'productId',
@@ -241,7 +249,9 @@ export class OrderbookController {
       //   { $set: { retained: false } }
       // )
     } catch (error) {
-      throw new BadRequestException(`Failed to get buyer orders: ${error.message}`);
+      throw new BadRequestException(
+        `Failed to get buyer orders: ${error.message}`,
+      );
     }
   }
 
@@ -250,7 +260,11 @@ export class OrderbookController {
   async retainOrder(@Param('orderId') orderId: string, @Request() req) {
     try {
       const userId = req.user._id;
-      const order = await this.orderModel.findByIdAndUpdate(orderId, { retained: true }, { new: true });
+      const order = await this.orderModel.findByIdAndUpdate(
+        orderId,
+        { retained: true },
+        { new: true },
+      );
       return order;
     } catch (error) {
       throw new BadRequestException(`Failed to retain order: ${error.message}`);
@@ -286,17 +300,19 @@ export class OrderbookController {
       }
 
       // Find trades for this buy order
-      const trades = await this.tradeModel
-        .find({ buyOrderId: orderId })
-        .exec();
+      const trades = await this.tradeModel.find({ buyOrderId: orderId }).exec();
 
       if (trades.length === 0) {
-        throw new BadRequestException('No trades found for this order. Order must be filled before dispatch.');
+        throw new BadRequestException(
+          'No trades found for this order. Order must be filled before dispatch.',
+        );
       }
 
       // Get the first trade (or you can handle multiple trades differently)
       const trade = trades[0];
-      const sellOrder = await this.orderModel.findById(trade.sellOrderId).exec();
+      const sellOrder = await this.orderModel
+        .findById(trade.sellOrderId)
+        .exec();
 
       if (!sellOrder) {
         throw new NotFoundException('Sell order not found');
@@ -344,7 +360,7 @@ export class OrderbookController {
       const updatedOrder = await this.orderModel.findByIdAndUpdate(
         orderId,
         { dispatched: true },
-        { new: true }
+        { new: true },
       );
 
       return {
@@ -353,10 +369,15 @@ export class OrderbookController {
         order: updatedOrder,
       };
     } catch (error) {
-      if (error instanceof NotFoundException || error instanceof BadRequestException) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
         throw error;
       }
-      throw new BadRequestException(`Failed to dispatch order: ${error.message}`);
+      throw new BadRequestException(
+        `Failed to dispatch order: ${error.message}`,
+      );
     }
   }
 
@@ -1144,11 +1165,11 @@ export class OrderbookController {
       const spread =
         bestAsk > 0 && bestBid > 0
           ? {
-            absolute: Number((bestAsk - bestBid).toFixed(2)),
-            percentage: Number(
-              (((bestAsk - bestBid) / bestAsk) * 100).toFixed(2),
-            ),
-          }
+              absolute: Number((bestAsk - bestBid).toFixed(2)),
+              percentage: Number(
+                (((bestAsk - bestBid) / bestAsk) * 100).toFixed(2),
+              ),
+            }
           : undefined;
 
       return {
@@ -2235,7 +2256,11 @@ export class OrderbookController {
       const displayPrice =
         lastTradedPrice !== null ? lastTradedPrice : fallbackPrice;
       const priceSource =
-        lastTradedPrice !== null ? 'LTP' : fallbackPrice !== null ? 'BOOK' : null;
+        lastTradedPrice !== null
+          ? 'LTP'
+          : fallbackPrice !== null
+            ? 'BOOK'
+            : null;
 
       // Calculate estimated execution price by walking through orders
       let remainingQuantity = quantityNum;
