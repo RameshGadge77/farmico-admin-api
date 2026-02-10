@@ -186,6 +186,18 @@ export class ProductListingsController {
   }
 
   /**
+   * Today's stats: listed (approved_stage2), traded (orders listed today), completed (sold today).
+   * Returns totalAmount and totalOrders for each bucket.
+   */
+  @Get('today-stats')
+  @UseGuards(JwtUserAuthGuard)
+  async getTodayListedTradedCompletedStats(@Request() req) {
+    return this.listingsService.getTodayListedTradedCompletedStats(
+      req.user._id,
+    );
+  }
+
+  /**
    * Seller chart by period: 1W (7 days), 1M (4 weeks), 3M (3 months), 1Y (12 months).
    * Query: period = 1W | 1M | 3M | 1Y.
    */
