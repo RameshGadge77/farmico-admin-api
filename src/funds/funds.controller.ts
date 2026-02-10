@@ -11,7 +11,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { FundsService } from './funds.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 import { RolesGuard } from '../common/roles.guard';
@@ -151,7 +151,7 @@ export class FundsController {
   }
 
   @Get('my/limit-details')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtUserAuthGuard)
   async getMyFundLimitDetails(@Req() req: any) {
     const userId = req.user.sub;
 
@@ -446,7 +446,10 @@ export class FundsController {
     };
   }
 
-  // ========================================
-  // MIGRATION ENDPOINTS
-  // ========================================
+  @Get('user-pending-fund-request')
+  @UseGuards(JwtUserAuthGuard)
+  async checkUserPendingFundRequest(@Req() req: any) {
+    const userId = req.user.sub;
+    return this.fundsService.checkUserPendingFundRequest(userId);
+  }
 }

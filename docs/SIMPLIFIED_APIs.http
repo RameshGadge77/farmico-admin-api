@@ -1,0 +1,362 @@
+# Simplified Transaction APIs - Testing
+
+### Variables
+@baseUrl = http://localhost:3000
+@sellerToken = YOUR_SELLER_TOKEN_HERE
+@buyerToken = YOUR_BUYER_TOKEN_HERE
+@adminToken = YOUR_ADMIN_TOKEN_HERE
+
+### ============================================
+### SELLER API - Commodity Listings
+### ============================================
+
+### 1. Get Seller's Commodity Listings (Page 1)
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=20
+Authorization: Bearer {{sellerToken}}
+
+### 2. Get Seller's Commodity Listings (Page 2)
+GET {{baseUrl}}/transactions/seller/listings?page=2&limit=20
+Authorization: Bearer {{sellerToken}}
+
+### 3. Get Seller's Recent 10 Listings
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=10
+Authorization: Bearer {{sellerToken}}
+
+### 4. Get Seller's Recent 5 Listings (for dashboard)
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=5
+Authorization: Bearer {{sellerToken}}
+
+### 5. Get All Seller's Listings (large limit)
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=100
+Authorization: Bearer {{sellerToken}}
+
+### 5a. Get Seller's Listings - Today (IST)
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=20&filter=today
+Authorization: Bearer {{sellerToken}}
+
+### 5b. Get Seller's Listings - This Week (IST)
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=20&filter=week
+Authorization: Bearer {{sellerToken}}
+
+### 5c. Get Seller's Listings - This Month (IST)
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=20&filter=month
+Authorization: Bearer {{sellerToken}}
+
+### 5d. Get Seller's Listings - Custom Date Range (IST)
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=20&filter=custom&startDate=2024-01-01&endDate=2024-01-31
+Authorization: Bearer {{sellerToken}}
+
+### ============================================
+### SELLER API - Orders Placed
+### ============================================
+
+### 5e. Get Seller's Orders - Today (IST)
+GET {{baseUrl}}/transactions/seller/orders?page=1&limit=20&filter=today
+Authorization: Bearer {{sellerToken}}
+
+### 5f. Get Seller's Orders - This Week (IST)
+GET {{baseUrl}}/transactions/seller/orders?page=1&limit=20&filter=week
+Authorization: Bearer {{sellerToken}}
+
+### 5g. Get Seller's Orders - This Month (IST)
+GET {{baseUrl}}/transactions/seller/orders?page=1&limit=20&filter=month
+Authorization: Bearer {{sellerToken}}
+
+### 5h. Get Seller's Orders - Custom Date Range (IST)
+GET {{baseUrl}}/transactions/seller/orders?page=1&limit=20&filter=custom&startDate=2024-01-01&endDate=2024-01-31
+Authorization: Bearer {{sellerToken}}
+
+### ============================================
+### BUYER API - Orders & Fund Deposits
+### ============================================
+
+### 6. Get Buyer's Activity (Page 1)
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=20
+Authorization: Bearer {{buyerToken}}
+
+### 7. Get Buyer's Activity (Page 2)
+GET {{baseUrl}}/transactions/buyer/activity?page=2&limit=20
+Authorization: Bearer {{buyerToken}}
+
+### 8. Get Buyer's Recent 10 Activities
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=10
+Authorization: Bearer {{buyerToken}}
+
+### 9. Get Buyer's Recent 5 Activities (for dashboard)
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=5
+Authorization: Bearer {{buyerToken}}
+
+### 10. Get All Buyer's Activities (large limit)
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=100
+Authorization: Bearer {{buyerToken}}
+
+### 10a. Get Buyer's Activity - Today (IST)
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=20&filter=today
+Authorization: Bearer {{buyerToken}}
+
+### 10b. Get Buyer's Activity - This Week (IST)
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=20&filter=week
+Authorization: Bearer {{buyerToken}}
+
+### 10c. Get Buyer's Activity - This Month (IST)
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=20&filter=month
+Authorization: Bearer {{buyerToken}}
+
+### 10d. Get Buyer's Activity - Custom Date Range (IST)
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=20&filter=custom&startDate=2024-01-01&endDate=2024-01-31
+Authorization: Bearer {{buyerToken}}
+
+### ============================================
+### TESTING WORKFLOW
+### ============================================
+
+### Step 1: Create a Product Listing (as Seller)
+# This will create a COMMODITY_LISTING transaction
+POST {{baseUrl}}/product-listings
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{
+  "productId": "65f1234567890abcdef12347",
+  "storageUnit": "65f1234567890abcdef12352",
+  "availableUnits": 500,
+  "description": "Test listing for verification",
+  "status": "active"
+}
+
+### Step 2: Verify Listing Appears in Seller API
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=5
+Authorization: Bearer {{sellerToken}}
+
+### Step 3: Place an Order (as Buyer)
+# This will create an ORDER_PLACED transaction
+POST {{baseUrl}}/orders
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{
+  "productId": "65f1234567890abcdef12347",
+  "side": "BUY",
+  "orderType": "LIMIT",
+  "price": 50,
+  "quantity": 100
+}
+
+### Step 4: Verify Order Appears in Buyer API
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=5
+Authorization: Bearer {{buyerToken}}
+
+### Step 5: Request Funds (as Buyer)
+POST {{baseUrl}}/funds/request
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{
+  "amount": 10000,
+  "description": "Initial funding for trading",
+  "purpose": "Trading Capital"
+}
+
+### Step 6: Approve Fund Request (as Admin)
+# Replace with actual admin token and fund request ID
+POST {{baseUrl}}/funds/requests/process
+Authorization: Bearer YOUR_ADMIN_TOKEN
+Content-Type: application/json
+
+{
+  "requestId": "FUND_REQUEST_ID_HERE",
+  "action": "APPROVED",
+  "adminComments": "Approved for testing"
+}
+
+### Step 7: Verify Fund Approval Appears in Buyer API
+GET {{baseUrl}}/transactions/buyer/activity?page=1&limit=5
+Authorization: Bearer {{buyerToken}}
+
+### ============================================
+### RESPONSE STRUCTURE EXAMPLES
+### ============================================
+
+### Expected Seller Listing Response:
+# {
+#   "transactions": [
+#     {
+#       "_id": "...",
+#       "userId": {
+#         "name": "John Seller",
+#         "email": "seller@example.com"
+#       },
+#       "transactionType": "COMMODITY_LISTING",
+#       "userRole": "SELLER",
+#       "productId": {
+#         "name": "Premium Wheat",
+#         "sku": "WHEAT-001"
+#       },
+#       "productListingId": {
+#         "availableUnits": 500,
+#         "description": "High-quality wheat",
+#         "images": [...],
+#         "status": "active",
+#         "stockApproved": true,
+#         "storageUnit": {
+#           "name": "Warehouse A"
+#         }
+#       },
+#       "createdAt": "2024-01-15T10:30:00.000Z"
+#     }
+#   ],
+#   "pagination": {
+#     "currentPage": 1,
+#     "totalPages": 3,
+#     "totalTransactions": 50,
+#     "hasNext": true,
+#     "hasPrev": false
+#   }
+# }
+
+### Expected Buyer Activity Response:
+# {
+#   "transactions": [
+#     {
+#       "_id": "...",
+#       "userId": {
+#         "name": "Jane Buyer",
+#         "email": "buyer@example.com"
+#       },
+#       "transactionType": "ORDER_PLACED",
+#       "userRole": "BUYER",
+#       "amount": 5000,
+#       "productId": {
+#         "name": "Premium Rice",
+#         "sku": "RICE-001"
+#       },
+#       "orderId": {
+#         "symbol": "RICE-001",
+#         "side": "BUY",
+#         "price": 50,
+#         "quantity": 100,
+#         "status": "OPEN"
+#       },
+#       "createdAt": "2024-01-15T11:00:00.000Z"
+#     },
+#     {
+#       "_id": "...",
+#       "transactionType": "FUND_APPROVED",
+#       "userRole": "BUYER",
+#       "amount": 10000,
+#       "fundRequestId": {
+#         "requestedAmount": 10000,
+#         "purpose": "Trading Capital"
+#       },
+#       "approvedBy": {
+#         "name": "Admin User"
+#       },
+#       "createdAt": "2024-01-15T09:00:00.000Z"
+#     }
+#   ],
+#   "pagination": {
+#     "currentPage": 1,
+#     "totalPages": 5,
+#     "totalTransactions": 95,
+#     "hasNext": true,
+#     "hasPrev": false
+#   }
+# }
+
+### ============================================
+### ERROR TESTING
+### ============================================
+
+### Test Without Token (Should Fail)
+GET {{baseUrl}}/transactions/seller/listings
+
+### Test With Invalid Token (Should Fail)
+GET {{baseUrl}}/transactions/seller/listings
+Authorization: Bearer INVALID_TOKEN
+
+### Test With Invalid Page Number
+GET {{baseUrl}}/transactions/seller/listings?page=-1
+Authorization: Bearer {{sellerToken}}
+
+### Test With Very Large Limit (should cap at max)
+GET {{baseUrl}}/transactions/seller/listings?page=1&limit=99999
+Authorization: Bearer {{sellerToken}}
+
+### ============================================
+### ADMIN API - Backfill Existing Data
+### ============================================
+
+### 11. Backfill All Existing Data (Admin Only - Run Once)
+# This will migrate all existing product listings, orders, and fund requests
+# into the transaction table. Safe to run multiple times.
+POST {{baseUrl}}/transactions/backfill
+Authorization: Bearer {{adminToken}}
+
+### 12. Verify Backfill Results - Check Statistics
+GET {{baseUrl}}/transactions/statistics
+Authorization: Bearer {{adminToken}}
+
+### ============================================
+### ANALYTICS API - Charts & Statistics
+### ============================================
+
+### 13. Get Seller Analytics - Today
+GET {{baseUrl}}/transactions/seller/analytics?filter=today
+Authorization: Bearer {{sellerToken}}
+
+### 14. Get Seller Analytics - This Week
+GET {{baseUrl}}/transactions/seller/analytics?filter=week
+Authorization: Bearer {{sellerToken}}
+
+### 15. Get Seller Analytics - This Month
+GET {{baseUrl}}/transactions/seller/analytics?filter=month
+Authorization: Bearer {{sellerToken}}
+
+### 16. Get Seller Analytics - Custom Date Range
+GET {{baseUrl}}/transactions/seller/analytics?filter=custom&startDate=2024-01-01&endDate=2024-01-31
+Authorization: Bearer {{sellerToken}}
+
+### 17. Get Buyer Analytics - Today
+GET {{baseUrl}}/transactions/buyer/analytics?filter=today
+Authorization: Bearer {{buyerToken}}
+
+### 18. Get Buyer Analytics - This Week
+GET {{baseUrl}}/transactions/buyer/analytics?filter=week
+Authorization: Bearer {{buyerToken}}
+
+### 19. Get Buyer Analytics - This Month
+GET {{baseUrl}}/transactions/buyer/analytics?filter=month
+Authorization: Bearer {{buyerToken}}
+
+### 20. Get Buyer Analytics - Custom Date Range
+GET {{baseUrl}}/transactions/buyer/analytics?filter=custom&startDate=2024-01-01&endDate=2024-01-31
+Authorization: Bearer {{buyerToken}}
+
+### ============================================
+### NOTES
+### ============================================
+
+# 1. Replace token variables with actual JWT tokens
+# 2. Seller token should be from a user who has created listings
+# 3. Buyer token should be from a user who has placed orders
+# 4. Both APIs sort by createdAt DESC (most recent first)
+# 5. Default limit is 50, maximum is typically 200
+# 6. Pagination starts at page 1
+# 7. Response includes full details with populated references
+
+### ============================================
+### QUICK REFERENCE
+### ============================================
+
+# Seller API: GET /transactions/seller/listings
+# Returns: All commodity listings with product details, listing info, storage unit
+
+# Buyer API: GET /transactions/buyer/activity  
+# Returns: All orders placed + all fund deposits with full details
+
+# Both APIs:
+# - Require authentication
+# - Support pagination (page, limit)
+# - Sort by most recent first (createdAt DESC)
+# - Return populated/detailed data
+# - Include pagination metadata

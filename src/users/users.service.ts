@@ -26,7 +26,11 @@ import * as nodemailer from 'nodemailer';
 import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { ObjectId } from 'mongodb';
-import { License, LicenseStatus } from 'src/licenses/license.schema';
+import {
+  License,
+  LicenseStatus,
+  LicenseType,
+} from 'src/licenses/license.schema';
 import { Aadhaar } from 'src/schemas/aadhar.schema';
 import { Pan } from 'src/schemas/pan.schema';
 import { Gst } from 'src/schemas/gst.schema';
@@ -226,9 +230,8 @@ export class UsersService {
       if (address) {
         // update-info is used during profile creation; for existing users with
         // addresses, we should not retroactively mark an older default address as personal.
-        const existingAddresses = await this.userAddressesService.listByUser(
-          userId,
-        );
+        const existingAddresses =
+          await this.userAddressesService.listByUser(userId);
 
         if (!existingAddresses || existingAddresses.length === 0) {
           // First address becomes default and is considered the "personal" profile address.
@@ -1111,6 +1114,8 @@ export class UsersService {
     const user = await this.userModel.findById(userId);
     console.log({ user });
     if (user) {
+      const businessInfo = !!(user.panNumber?.trim() && user.gstNumber?.trim());
+
       if (!user.profileCompleted) {
         return {
           success: true,
@@ -1118,6 +1123,7 @@ export class UsersService {
           adminApproved: false,
           appprovalStatus: user.status,
           LicenseStatus: !!user.activeLicense,
+          businessInfo,
           message: 'Profile Not Completed',
         };
       } else if (user.profileCompleted && user.status === 'pending') {
@@ -1127,16 +1133,55 @@ export class UsersService {
           adminApproved: false,
           appprovalStatus: user.status,
           LicenseStatus: !!user.activeLicense,
+          businessInfo,
           message: 'Profile Completed',
         };
       }
     }
   }
 
+  /**
+   * Returns which screen the user should see based on onboarding state:
+   * - BUSINESS_DATA: panNumber or gstNumber not filled
+   * - LICENSE_PURCHASE: business data complete but no active license
+   * - APPROVAL_SCREEN: license purchased but admin has not approved
+   * - OK: all complete and approved
+   */
+  async getOnboardingScreen(userId: string): Promise<{
+    screen: 'BUSINESS_DATA' | 'LICENSE_PURCHASE' | 'APPROVAL_SCREEN' | 'OK';
+  }> {
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const hasBusinessData = !!(
+      user.panNumber?.trim() && user.gstNumber?.trim()
+    );
+    if (!hasBusinessData) {
+      return { screen: 'BUSINESS_DATA' };
+    }
+
+    const activeLicense = await this.licenseModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: LicenseStatus.ACTIVE,
+      expiryDate: { $gt: new Date() },
+    });
+    if (!activeLicense) {
+      return { screen: 'LICENSE_PURCHASE' };
+    }
+
+    const adminApproved = user.status === 'approved';
+    if (!adminApproved) {
+      return { screen: 'APPROVAL_SCREEN' };
+    }
+
+    return { screen: 'OK' };
+  }
+
   async getUserInfo(userId: string) {
     const user = await this.userModel
       .findById(userId)
-      .populate('activeLicense')
       .populate('activeFund')
       .select('-password');
 
@@ -1147,10 +1192,21 @@ export class UsersService {
     const addresses = await this.userAddressesService.listByUser(
       userId.toString(),
     );
+    // Find active license from License table where this userId is attached (active, not expired)
+    const activeLicense = await this.licenseModel
+      .findOne({
+        userId: new Types.ObjectId(userId),
+        status: LicenseStatus.ACTIVE,
+        expiryDate: { $gt: new Date() },
+      })
+      .sort({ expiryDate: -1 })
+      .lean()
+      .exec();
 
     return {
       success: true,
       data: {
+        profilePicture: user.profilePicture,
         _id: user._id,
         name: user.name,
         fullName: user.fullName,
@@ -1167,13 +1223,157 @@ export class UsersService {
         addresses,
         defaultAddress: addresses.find((addr) => addr.isDefault) || null,
         documents: user.documents,
-        activeLicense: user.activeLicense,
+        activeLicense: activeLicense ?? null,
         activeFund: user.activeFund,
         approvedBy: user.approvedBy,
         approvedAt: user.approvedAt,
         rejectionReason: user.rejectionReason,
         createdAt: user['createdAt'],
         updatedAt: user['updatedAt'],
+      },
+    };
+  }
+
+  /**
+   * Get profile completion progress percentage.
+   * Includes: details (fullName, email, dateOfBirth, designation, panNumber, gstNumber, companyName, address) and license.
+   * Excludes: aadhar.
+   */
+  async getProfileCompletionProgress(userId: string) {
+    const user = await this.userModel.findById(userId).select('-password');
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // Detail fields (excluding aadhar; fullName used, not name)
+    const detailFields = {
+      fullName: !!user.fullName?.trim(),
+      email: !!user.email?.trim(),
+      dateOfBirth: !!user.dateOfBirth,
+      designation: !!user.designation?.trim(),
+      panNumber: !!user.panNumber?.trim(),
+      gstNumber: !!user.gstNumber?.trim(),
+      companyName: !!user.companyName?.trim(),
+      address:
+        !!user.address &&
+        !!user.address.line1?.trim() &&
+        !!user.address.city?.trim() &&
+        !!user.address.country?.trim(),
+    };
+
+    const detailsCompleted = Object.values(detailFields).filter(Boolean).length;
+    const detailsTotal = Object.keys(detailFields).length;
+
+    // Profile details: fullName, email, dateOfBirth, designation, companyName, address
+    const profileDetailsComplete =
+      detailFields.fullName &&
+      detailFields.email &&
+      detailFields.dateOfBirth &&
+      detailFields.designation &&
+      detailFields.companyName &&
+      detailFields.address;
+
+    // Business details: pan and gst
+    const businessDetailsComplete =
+      detailFields.panNumber && detailFields.gstNumber;
+
+    // License: has active license (status ACTIVE and not expired)
+    const activeLicense = await this.licenseModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: LicenseStatus.ACTIVE,
+      expiryDate: { $gt: new Date() },
+    });
+    const hasActiveLicense = !!activeLicense;
+
+    // Sections that are not completed
+    const incompleteSections: (
+      | 'profileDetails'
+      | 'businessDetails'
+      | 'license'
+    )[] = [];
+    if (!profileDetailsComplete) incompleteSections.push('profileDetails');
+    if (!businessDetailsComplete) incompleteSections.push('businessDetails');
+    if (!hasActiveLicense) incompleteSections.push('license');
+
+    // Total: 8 detail fields + 1 license = 9
+    const totalSlots = detailsTotal + 1;
+    const completedSlots = detailsCompleted + (hasActiveLicense ? 1 : 0);
+    const progressPercentage = Math.round((completedSlots / totalSlots) * 100);
+
+    return {
+      success: true,
+      profilePicture: user.profilePicture,
+      progressPercentage,
+      details: {
+        completed: detailsCompleted,
+        total: detailsTotal,
+        fields: detailFields,
+      },
+      license: {
+        completed: hasActiveLicense,
+        hasActiveLicense,
+      },
+      incompleteSections,
+      adminApproved: user.status === 'approved',
+    };
+  }
+
+  async getUserLicenseType(userId: string): Promise<{
+    success: boolean;
+    licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'NO LICENSE';
+    license?: {
+      type: string;
+      status: string;
+      expiryDate?: Date;
+    };
+  }> {
+    // Check if user exists
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // Find active license (status: ACTIVE and not expired)
+    const activeLicense = await this.licenseModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: LicenseStatus.ACTIVE,
+      expiryDate: { $gt: new Date() },
+    });
+
+    if (!activeLicense) {
+      return {
+        success: true,
+        licenseType: 'NO LICENSE',
+      };
+    }
+
+    // Map license type to role
+    let licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'NO LICENSE';
+    switch (activeLicense.type) {
+      case LicenseType.BASIC:
+        licenseType = 'BUYER';
+        break;
+      case LicenseType.PREMIUM:
+        licenseType = 'SELLER';
+        break;
+      case LicenseType.ENTERPRISE:
+        licenseType = 'BUYERSELLER';
+        break;
+      default:
+        // This should never happen, but if it does, return NO LICENSE
+        return {
+          success: true,
+          licenseType: 'NO LICENSE',
+        };
+    }
+
+    return {
+      success: true,
+      licenseType,
+      license: {
+        type: activeLicense.type,
+        status: activeLicense.status,
+        expiryDate: activeLicense.expiryDate,
       },
     };
   }
@@ -1432,22 +1632,6 @@ export class UsersService {
       createdAt: (trade as any).createdAt,
     }));
 
-    // return {
-    //   success: true,
-    //   userId,
-    //   userName: user.name,
-    //   userEmail: user.email,
-    //   timeRange: time || 'all',
-    //   trades: {
-    //     buy: buyTradesList,
-    //     sell: sellTradesList,
-    //   },
-    //   summary: {
-    //     totalBuyTrades: buyTradesList.length,
-    //     totalSellTrades: sellTradesList.length,
-    //     totalTrades: buyTradesList.length + sellTradesList.length,
-    //   },
-    // };
     return {
       success: true,
       userId: '692f345501fca62723df844f',

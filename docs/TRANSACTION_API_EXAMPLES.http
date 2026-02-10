@@ -1,0 +1,292 @@
+# Transaction System API Examples
+# Use with REST Client extension in VS Code or similar HTTP client
+
+### Variables
+@baseUrl = http://localhost:3000
+@userToken = YOUR_USER_TOKEN_HERE
+@adminToken = YOUR_ADMIN_TOKEN_HERE
+
+### ========================================
+### USER ENDPOINTS
+### ========================================
+
+### 1. Get My Transactions (All)
+GET {{baseUrl}}/transactions/my?page=1&limit=20
+Authorization: Bearer {{userToken}}
+
+### 2. Get My Transactions - Only Commodity Listings
+GET {{baseUrl}}/transactions/my?transactionType=COMMODITY_LISTING&page=1&limit=20
+Authorization: Bearer {{userToken}}
+
+### 3. Get My Transactions - Only Orders Placed
+GET {{baseUrl}}/transactions/my?transactionType=ORDER_PLACED&page=1&limit=20
+Authorization: Bearer {{userToken}}
+
+### 4. Get My Transactions - Only as Buyer
+GET {{baseUrl}}/transactions/my?userRole=BUYER&page=1&limit=50
+Authorization: Bearer {{userToken}}
+
+### 5. Get My Transactions - Only as Seller
+GET {{baseUrl}}/transactions/my?userRole=SELLER&page=1&limit=50
+Authorization: Bearer {{userToken}}
+
+### 6. Get My Transaction Statistics
+GET {{baseUrl}}/transactions/my/statistics
+Authorization: Bearer {{userToken}}
+
+### 7. Get Specific Transaction by ID
+GET {{baseUrl}}/transactions/65f1234567890abcdef12345
+Authorization: Bearer {{userToken}}
+
+### ========================================
+### ADMIN ENDPOINTS
+### ========================================
+
+### 8. Get All Transactions (Admin)
+GET {{baseUrl}}/transactions/all?page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 9. Get All Transactions - Filter by Type
+GET {{baseUrl}}/transactions/all?transactionType=ORDER_PLACED&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 10. Get All Transactions - Filter by User Role
+GET {{baseUrl}}/transactions/all?userRole=SELLER&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 11. Get All Transactions - Filter by Status
+GET {{baseUrl}}/transactions/all?status=COMPLETED&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 12. Get All Transactions - Filter by Date Range
+GET {{baseUrl}}/transactions/all?startDate=2024-01-01&endDate=2024-12-31&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 13. Get All Transactions - Filter by User ID
+GET {{baseUrl}}/transactions/all?userId=65f1234567890abcdef12346&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 14. Get Transactions for Specific User (Admin)
+GET {{baseUrl}}/transactions/user/65f1234567890abcdef12346?page=1&limit=20
+Authorization: Bearer {{adminToken}}
+
+### 15. Get Overall Transaction Statistics (Admin)
+GET {{baseUrl}}/transactions/statistics
+Authorization: Bearer {{adminToken}}
+
+### 16. Get Transaction Statistics for Specific User (Admin)
+GET {{baseUrl}}/transactions/statistics?userId=65f1234567890abcdef12346
+Authorization: Bearer {{adminToken}}
+
+### 17. Update Transaction Status (Admin)
+PATCH {{baseUrl}}/transactions/65f1234567890abcdef12345/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "COMPLETED"
+}
+
+### 18. Manually Create Transaction (Admin) - Commodity Listing
+POST {{baseUrl}}/transactions
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "userId": "65f1234567890abcdef12346",
+  "userModel": "User",
+  "transactionType": "COMMODITY_LISTING",
+  "userRole": "SELLER",
+  "amount": 0,
+  "productId": "65f1234567890abcdef12347",
+  "productListingId": "65f1234567890abcdef12348",
+  "description": "Manual listing entry",
+  "status": "COMPLETED",
+  "metadata": {
+    "quantity": 100,
+    "manualEntry": true
+  }
+}
+
+### 19. Manually Create Transaction (Admin) - Order Placed
+POST {{baseUrl}}/transactions
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "userId": "65f1234567890abcdef12346",
+  "userModel": "User",
+  "transactionType": "ORDER_PLACED",
+  "userRole": "BUYER",
+  "amount": 5000,
+  "productId": "65f1234567890abcdef12347",
+  "orderId": "65f1234567890abcdef12349",
+  "orderSide": "BUY",
+  "orderType": "LIMIT",
+  "orderPrice": 50,
+  "orderQuantity": 100,
+  "description": "Manual order entry",
+  "status": "COMPLETED"
+}
+
+### 20. Manually Create Transaction (Admin) - Fund Approved
+POST {{baseUrl}}/transactions
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "userId": "65f1234567890abcdef12346",
+  "userModel": "User",
+  "transactionType": "FUND_APPROVED",
+  "userRole": "BUYER",
+  "amount": 10000,
+  "fundRequestId": "65f1234567890abcdef12350",
+  "approvedBy": "65f1234567890abcdef12351",
+  "description": "Manual fund approval entry",
+  "status": "COMPLETED"
+}
+
+### ========================================
+### TESTING AUTOMATIC TRANSACTION CREATION
+### ========================================
+
+### 21. Test Automatic Transaction Creation - Create Product Listing
+# This should automatically create a COMMODITY_LISTING transaction
+POST {{baseUrl}}/product-listings
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{
+  "productId": "65f1234567890abcdef12347",
+  "storageUnit": "65f1234567890abcdef12352",
+  "availableUnits": 500,
+  "description": "Test listing for transaction",
+  "status": "active"
+}
+
+### 22. Test Automatic Transaction Creation - Place Order
+# This should automatically create an ORDER_PLACED transaction
+POST {{baseUrl}}/orders
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{
+  "productId": "65f1234567890abcdef12347",
+  "side": "BUY",
+  "orderType": "LIMIT",
+  "price": 50,
+  "quantity": 100
+}
+
+### 23. Test Automatic Transaction Creation - Approve Fund Request
+# This should automatically create a FUND_APPROVED transaction
+POST {{baseUrl}}/funds/requests/process
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "requestId": "65f1234567890abcdef12353",
+  "action": "APPROVED",
+  "adminComments": "Approved for testing"
+}
+
+### ========================================
+### ADVANCED QUERIES
+### ========================================
+
+### 24. Get Recent High-Value Transactions (Admin)
+GET {{baseUrl}}/transactions/all?page=1&limit=10
+Authorization: Bearer {{adminToken}}
+
+### 25. Get All Pending Transactions (Admin)
+GET {{baseUrl}}/transactions/all?status=PENDING&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 26. Get All Failed Transactions (Admin)
+GET {{baseUrl}}/transactions/all?status=FAILED&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 27. Get Transactions for Today (Admin)
+# Replace YYYY-MM-DD with today's date
+GET {{baseUrl}}/transactions/all?startDate=2024-01-15T00:00:00Z&endDate=2024-01-15T23:59:59Z&page=1&limit=100
+Authorization: Bearer {{adminToken}}
+
+### 28. Get All Seller Commodity Listings (Admin)
+GET {{baseUrl}}/transactions/all?transactionType=COMMODITY_LISTING&userRole=SELLER&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 29. Get All Buyer Orders (Admin)
+GET {{baseUrl}}/transactions/all?transactionType=ORDER_PLACED&userRole=BUYER&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### 30. Get All Fund Approvals (Admin)
+GET {{baseUrl}}/transactions/all?transactionType=FUND_APPROVED&page=1&limit=50
+Authorization: Bearer {{adminToken}}
+
+### ========================================
+### VERIFICATION QUERIES
+### ========================================
+
+### 31. Verify Transaction was Created After Product Listing
+# Step 1: Create a listing (see #21)
+# Step 2: Get my transactions filtered by COMMODITY_LISTING
+GET {{baseUrl}}/transactions/my?transactionType=COMMODITY_LISTING&page=1&limit=5
+Authorization: Bearer {{userToken}}
+
+### 32. Verify Transaction was Created After Order Placement
+# Step 1: Place an order (see #22)
+# Step 2: Get my transactions filtered by ORDER_PLACED
+GET {{baseUrl}}/transactions/my?transactionType=ORDER_PLACED&page=1&limit=5
+Authorization: Bearer {{userToken}}
+
+### 33. Verify Transaction was Created After Fund Approval
+# Step 1: Approve a fund request (see #23)
+# Step 2: Get user's transactions filtered by FUND_APPROVED
+GET {{baseUrl}}/transactions/user/65f1234567890abcdef12346?page=1&limit=5
+Authorization: Bearer {{adminToken}}
+
+### ========================================
+### ERROR HANDLING TESTS
+### ========================================
+
+### 34. Test Invalid Transaction ID
+GET {{baseUrl}}/transactions/invalid-id
+Authorization: Bearer {{userToken}}
+
+### 35. Test Unauthorized Access (No Token)
+GET {{baseUrl}}/transactions/my
+
+### 36. Test User Accessing Admin Endpoint (Should Fail)
+GET {{baseUrl}}/transactions/all
+Authorization: Bearer {{userToken}}
+
+### 37. Test Invalid Filter Values
+GET {{baseUrl}}/transactions/all?transactionType=INVALID_TYPE
+Authorization: Bearer {{adminToken}}
+
+### 38. Test Invalid Status Update
+PATCH {{baseUrl}}/transactions/65f1234567890abcdef12345/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "INVALID_STATUS"
+}
+
+### ========================================
+### NOTES
+### ========================================
+
+# 1. Replace token variables with actual JWT tokens
+# 2. Replace ObjectId values with actual IDs from your database
+# 3. Ensure the server is running on the specified baseUrl
+# 4. Check response status codes:
+#    - 200: Success
+#    - 400: Bad Request
+#    - 401: Unauthorized
+#    - 403: Forbidden
+#    - 404: Not Found
+#    - 500: Internal Server Error
+# 5. All timestamps are in ISO 8601 format
+# 6. Pagination starts at page 1
+# 7. Default limit is 50 if not specified

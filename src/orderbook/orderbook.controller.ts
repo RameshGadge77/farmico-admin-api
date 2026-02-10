@@ -20,11 +20,14 @@ import { Model, Types } from 'mongoose';
 import { Order } from './order.schema';
 import { Trade } from './trade.schema';
 import { OrderBookManager } from './orderbook.manager';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { Product } from '../products/schemas/product.schema';
 import { ProductListing } from '../products/schemas/product-listing.schema';
 import { OrderbookGateway } from './orderbook.gateway';
 import { PriceGateway } from './price.gateway';
+import { DispatchService } from '../dispatch/dispatch.service';
+import { User } from '../users/user.schema';
+import { NotFoundException } from '@nestjs/common';
 
 @Controller('orders')
 export class OrderbookController {
@@ -34,10 +37,12 @@ export class OrderbookController {
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Product.name) private productModel: Model<Product>,
+    @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(ProductListing.name) private listingModel: Model<ProductListing>,
     private readonly orderbookGateway: OrderbookGateway,
     private readonly priceGateway: PriceGateway,
-  ) {}
+    private readonly dispatchService: DispatchService,
+  ) { }
 
   @Post()
   @UseGuards(JwtAuthGuard)
@@ -142,6 +147,216 @@ export class OrderbookController {
       };
     } catch (error) {
       throw new BadRequestException(`Failed to get orders: ${error.message}`);
+    }
+  }
+
+  @Get('/buyer/orders/:status')
+  @UseGuards(JwtUserAuthGuard)
+  async getBuyerOrders(@Param('status') status: string, @Request() req) {
+    try {
+      const userId = req.user._id;
+      const orders = await this.orderModel.find({ userId, status, side: 'BUY' })
+        .populate('userId', 'name email')
+        .populate({
+          path: 'productId',
+          populate: [
+            {
+              path: 'packagingUnit',
+            },
+            {
+              path: 'qualityType',
+            },
+            {
+              path: 'category',
+            },
+          ],
+        })
+        .sort({ createdAt: -1 })
+        .exec();
+      return orders;
+    } catch (error) {
+      throw new BadRequestException(`Failed to get buyer orders: ${error.message}`);
+    }
+  }
+
+  @Get('/buyer/available_to_dispatch')
+  @UseGuards(JwtUserAuthGuard)
+  async getAvailableToDispatchOrders(@Request() req) {
+    try {
+      const userId = req.user._id;
+      const orders = await this.orderModel.find({ userId, dispatched: false, status: 'FILLED', side: 'BUY' })
+        .populate('userId', 'name email')
+        .populate({
+          path: 'productId',
+          populate: [
+            {
+              path: 'packagingUnit',
+            },
+            {
+              path: 'qualityType',
+            },
+            {
+              path: 'category',
+            },
+          ],
+        })
+        .sort({ createdAt: -1 })
+        .exec();
+      return orders;
+      // await this.orderModel.updateMany(
+      //   { retained: { $exists: false } },
+      //   { $set: { retained: false } }
+      // )
+    } catch (error) {
+      throw new BadRequestException(`Failed to get buyer orders: ${error.message}`);
+    }
+  }
+
+  @Get('/buyer/dispatched')
+  @UseGuards(JwtUserAuthGuard)
+  async getDispatchedOrders(@Request() req) {
+    try {
+      const userId = req.user._id;
+      const orders = await this.orderModel.find({ userId, dispatched: true, side: 'BUY' })
+        .populate('userId', 'name email')
+        .populate({
+          path: 'productId',
+          populate: [
+            {
+              path: 'packagingUnit',
+            },
+            {
+              path: 'qualityType',
+            },
+            {
+              path: 'category',
+            },
+          ],
+        })
+        .sort({ createdAt: -1 })
+        .exec();
+      return orders;
+      // await this.orderModel.updateMany(
+      //   { retained: { $exists: false } },
+      //   { $set: { retained: false } }
+      // )
+    } catch (error) {
+      throw new BadRequestException(`Failed to get buyer orders: ${error.message}`);
+    }
+  }
+
+  @Get('/buyer/retain_order/:orderId')
+  @UseGuards(JwtUserAuthGuard)
+  async retainOrder(@Param('orderId') orderId: string, @Request() req) {
+    try {
+      const userId = req.user._id;
+      const order = await this.orderModel.findByIdAndUpdate(orderId, { retained: true }, { new: true });
+      return order;
+    } catch (error) {
+      throw new BadRequestException(`Failed to retain order: ${error.message}`);
+    }
+  }
+
+  @Get('/buyer/dispatch_order/:orderId')
+  @UseGuards(JwtUserAuthGuard)
+  async dispatchOrder(@Param('orderId') orderId: string, @Request() req) {
+    try {
+      const userId = req.user._id;
+
+      // Find the order and verify it belongs to the user and is a BUY order
+      const order = await this.orderModel
+        .findById(orderId)
+        .populate('productId')
+        .exec();
+
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+
+      if (order.userId.toString() !== userId.toString()) {
+        throw new BadRequestException('You can only dispatch your own orders');
+      }
+
+      if (order.side !== 'BUY') {
+        throw new BadRequestException('Only BUY orders can be dispatched');
+      }
+
+      if (order.dispatched) {
+        throw new BadRequestException('Order is already dispatched');
+      }
+
+      // Find trades for this buy order
+      const trades = await this.tradeModel
+        .find({ buyOrderId: orderId })
+        .exec();
+
+      if (trades.length === 0) {
+        throw new BadRequestException('No trades found for this order. Order must be filled before dispatch.');
+      }
+
+      // Get the first trade (or you can handle multiple trades differently)
+      const trade = trades[0];
+      const sellOrder = await this.orderModel.findById(trade.sellOrderId).exec();
+
+      if (!sellOrder) {
+        throw new NotFoundException('Sell order not found');
+      }
+
+      // Get buyer (user) to get address
+      const buyer = await this.userModel.findById(userId).exec();
+      if (!buyer) {
+        throw new NotFoundException('Buyer not found');
+      }
+
+      if (!buyer.address) {
+        throw new BadRequestException('Buyer address is required for dispatch');
+      }
+
+      // Get product for SKU
+      const product = await this.productModel.findById(order.productId).exec();
+      if (!product) {
+        throw new NotFoundException('Product not found');
+      }
+
+      // Create dispatch entry
+      const dispatchDto = {
+        orderId: orderId,
+        buyer: userId.toString(),
+        buyerModel: order.userModel,
+        seller: sellOrder.userId.toString(),
+        sellerModel: sellOrder.userModel,
+        deliveryAddress: {
+          line1: buyer.address.line1 || '',
+          line2: buyer.address.line2 || '',
+          city: buyer.address.city || '',
+          state: buyer.address.state || '',
+          country: buyer.address.country || '',
+          postalCode: buyer.address.postalCode || '',
+        },
+        sku: trade.symbol ?? trade.skuId ?? (product as any).sku ?? '',
+        quantity: trade.quantity,
+        price: trade.price,
+      };
+
+      const dispatch = await this.dispatchService.create(dispatchDto);
+
+      // Update order to set dispatched: true
+      const updatedOrder = await this.orderModel.findByIdAndUpdate(
+        orderId,
+        { dispatched: true },
+        { new: true }
+      );
+
+      return {
+        message: 'Order dispatched successfully',
+        dispatch,
+        order: updatedOrder,
+      };
+    } catch (error) {
+      if (error instanceof NotFoundException || error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new BadRequestException(`Failed to dispatch order: ${error.message}`);
     }
   }
 
@@ -929,11 +1144,11 @@ export class OrderbookController {
       const spread =
         bestAsk > 0 && bestBid > 0
           ? {
-              absolute: Number((bestAsk - bestBid).toFixed(2)),
-              percentage: Number(
-                (((bestAsk - bestBid) / bestAsk) * 100).toFixed(2),
-              ),
-            }
+            absolute: Number((bestAsk - bestBid).toFixed(2)),
+            percentage: Number(
+              (((bestAsk - bestBid) / bestAsk) * 100).toFixed(2),
+            ),
+          }
           : undefined;
 
       return {

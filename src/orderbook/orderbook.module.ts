@@ -27,6 +27,8 @@ import { OrderStatusModule } from '../order-status/order-status.module';
 import { ProductsModule } from '../products/products.module';
 import { StorageModule } from '../storage/storage.module';
 import { PriceGateway } from './price.gateway';
+import { DispatchModule } from '../dispatch/dispatch.module';
+import { TransactionsModule } from '../transactions/transactions.module';
 import { ActiveSku, ActiveSkuSchema } from '../products/schemas/active-sku.schema';
 import { UserAddressesModule } from '../user-addresses/user-addresses.module';
 
@@ -57,6 +59,8 @@ import { UserAddressesModule } from '../user-addresses/user-addresses.module';
     StorageModule, // Import StorageModule to access StorageUnitService
     ProductsModule, // Import ProductsModule to access SellerInventoryService and ProductListingsService
     UserAddressesModule, // Import UserAddressesModule to access UserAddressesService
+    DispatchModule, // Import DispatchModule to access DispatchService
+    TransactionsModule, // Import TransactionsModule to log order transactions
   ],
   providers: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
   controllers: [OrderbookController, MarketplaceController],

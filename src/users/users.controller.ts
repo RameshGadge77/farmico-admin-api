@@ -513,10 +513,28 @@ export class UsersController {
     return this.usersService.getUserRedirectionDetails(req.user._id);
   }
 
+  @Get('me/onboarding-screen')
+  @UseGuards(JwtUserAuthGuard)
+  async getOnboardingScreen(@Request() req: any) {
+    return this.usersService.getOnboardingScreen(req.user._id);
+  }
+
   @Get('me/info')
   @UseGuards(JwtUserAuthGuard)
   async getUserInfo(@Request() req: any) {
     return this.usersService.getUserInfo(req.user._id);
+  }
+
+  @Get('me/profile-completion')
+  @UseGuards(JwtUserAuthGuard)
+  async getProfileCompletionProgress(@Request() req: any) {
+    return this.usersService.getProfileCompletionProgress(req.user._id);
+  }
+
+  @Get('me/license-type')
+  @UseGuards(JwtUserAuthGuard)
+  async getUserLicenseType(@Request() req: any) {
+    return this.usersService.getUserLicenseType(req.user._id);
   }
 
   @Get('me/turnover-all')

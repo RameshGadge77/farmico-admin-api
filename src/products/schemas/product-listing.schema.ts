@@ -10,6 +10,10 @@ export class ProductListing extends Document {
   @Prop({ type: String, required: true })
   skuId: string;
 
+  // SKU ID - unique identifier for this listing (generated from receipt)
+  @Prop({ type: Types.ObjectId, ref: 'ActiveSku', required: false })
+  skuDbId?: Types.ObjectId;
+
   // Reference to the receipt this SKU/listing came from
   @Prop({ type: Types.ObjectId, ref: 'Receipt', required: true })
   receiptId: Types.ObjectId;

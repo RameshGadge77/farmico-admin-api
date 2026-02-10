@@ -120,6 +120,54 @@ export class ProductMarketService {
   }
 
   /**
+   * Generate symbol from productId (e.g. for buy orders) - uses first active listing's skuId
+   */
+  async generateProductSymbolFromProductId(productId: string): Promise<string> {
+    const listing = await this.listingModel
+      .findOne({
+        productId: new Types.ObjectId(productId),
+        status: 'active',
+        stockApproved: true,
+        availableUnits: { $gt: 0 },
+      })
+      .select('skuId')
+      .exec();
+    if (!listing) {
+      throw new Error('No active listing found for product');
+    }
+    return listing.skuId;
+  }
+
+  /**
+   * Validate seller's overall inventory for a product (when no specific listing)
+   */
+  async validateSellerInventory(
+    userId: string,
+    productId: string,
+    quantity: number,
+  ): Promise<boolean> {
+    const total = await this.listingModel
+      .aggregate([
+        {
+          $match: {
+            seller: new Types.ObjectId(userId),
+            productId: new Types.ObjectId(productId),
+            status: 'active',
+            stockApproved: true,
+          },
+        },
+        { $group: { _id: null, total: { $sum: '$availableUnits' } } },
+      ])
+      .then((r) => (r[0]?.total ?? 0));
+    if (total < quantity) {
+      throw new Error(
+        `Insufficient seller inventory. Required: ${quantity}, Available: ${total}`,
+      );
+    }
+    return true;
+  }
+
+  /**
    * Get listing by symbol (skuId)
    */
   async getProductBySymbol(symbol: string) {
@@ -180,6 +228,9 @@ export class ProductMarketService {
       throw new Error('Product listing is not active');
     }
 
+    if (listing.approvalStage !== 'approved_stage2') {
+      throw new Error('Product listing stock is not approved');
+    }
     console.log(
       `🔍 VALIDATE SELL ORDER DEBUG: availableUnits=${listing.availableUnits}`,
     );

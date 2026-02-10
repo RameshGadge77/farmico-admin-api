@@ -37,6 +37,8 @@ import {
   StorageUnitSchema,
 } from '../storage/schemas/storage-unit.schema';
 import { Trade, TradeSchema } from '../orderbook/trade.schema';
+import { TransactionsModule } from '../transactions/transactions.module';
+import { Order, OrderSchema } from '../orderbook/order.schema';
 
 @Module({
   imports: [
@@ -53,10 +55,12 @@ import { Trade, TradeSchema } from '../orderbook/trade.schema';
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
       { name: StorageUnit.name, schema: StorageUnitSchema },
       { name: Trade.name, schema: TradeSchema },
+      { name: Order.name, schema: OrderSchema },
     ]),
     S3Module,
     LicensesModule,
     ProductAttributesModule,
+    TransactionsModule,
   ],
   controllers: [
     ProductsController,

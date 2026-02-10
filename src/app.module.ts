@@ -21,6 +21,7 @@ import { PassportModule } from '@nestjs/passport';
 import { WatchlistModule } from './watchlist/watchlist.module';
 import { VerificationModule } from './verification/verification.module';
 import { ReceiptsModule } from './receipts/receipts.module';
+import { TransactionsModule } from './transactions/transactions.module';
 import { UserAddressesModule } from './user-addresses/user-addresses.module';
 
 @Module({
@@ -51,6 +52,7 @@ import { UserAddressesModule } from './user-addresses/user-addresses.module';
     WatchlistModule,
     VerificationModule,
     ReceiptsModule,
+    TransactionsModule,
     UserAddressesModule,
   ],
   controllers: [AppController],

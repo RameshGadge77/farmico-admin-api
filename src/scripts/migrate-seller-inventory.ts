@@ -72,19 +72,24 @@ export class SellerInventoryMigration {
       }
     }
 
-    console.log(`Migration completed. Migrated ${migratedCount} inventory records.`);
+    console.log(
+      `Migration completed. Migrated ${migratedCount} inventory records.`,
+    );
   }
 }
 
 // Standalone script runner
 async function runMigration() {
   const app = await NestFactory.createApplicationContext(AppModule);
-  
+
   const listingModel = app.get('ProductListingModel');
   const sellerInventoryService = app.get(SellerInventoryService);
-  
-  const migration = new SellerInventoryMigration(listingModel, sellerInventoryService);
-  
+
+  const migration = new SellerInventoryMigration(
+    listingModel,
+    sellerInventoryService,
+  );
+
   try {
     await migration.migrate();
     console.log('Migration completed successfully!');

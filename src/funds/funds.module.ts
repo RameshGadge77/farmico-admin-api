@@ -13,6 +13,7 @@ import {
 } from '../product-attributes/schemas/attribute.schema';
 import { FundsService } from './funds.service';
 import { FundsController } from './funds.controller';
+import { TransactionsModule } from '../transactions/transactions.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { FundsController } from './funds.controller';
       { name: Product.name, schema: ProductSchema },
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
     ]),
+    TransactionsModule,
   ],
   controllers: [FundsController],
   providers: [FundsService],
