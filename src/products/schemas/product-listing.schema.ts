@@ -118,6 +118,10 @@ export class ProductListing extends Document {
   @Prop({ type: Date, required: false })
   rejectedAt?: Date;
 
+  // Legacy approval flag kept for compatibility with existing query/service logic.
+  @Prop({ type: Boolean, default: false })
+  stockApproved?: boolean;
+
   @Prop({ type: Date, required: false })
   bestBefore?: Date;
 

@@ -72,6 +72,17 @@ export class User {
 
   @Prop({ type: Boolean, default: false })
   profileCompleted: boolean;
+
+  // Legacy embedded address shape kept for backward compatibility.
+  // Newer flows use UserAddress records and virtuals.
+  address?: {
+    line1?: string;
+    line2?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+  };
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

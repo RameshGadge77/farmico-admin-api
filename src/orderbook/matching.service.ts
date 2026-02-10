@@ -1069,6 +1069,7 @@ export class MatchingService {
             order.productListingId.toString(),
             order.remainingQuantity,
           );
+        }
         if (order.side === 'SELL' && order.remainingQuantity > 0) {
           if (order.productListingId) {
             await this.productListingsService.addListedQuantity(
