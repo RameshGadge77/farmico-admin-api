@@ -72,6 +72,17 @@ export class ProductListingsService {
     return `${day} ${month} ${year} | ${time}`;
   }
 
+  /** Today's start and end for calendar day in IST (Asia/Kolkata). */
+  private getTodayISTRange(): { start: Date; end: Date } {
+    const now = new Date();
+    const istDateStr = now.toLocaleDateString('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    }); // YYYY-MM-DD
+    const start = new Date(istDateStr + 'T00:00:00+05:30');
+    const end = new Date(istDateStr + 'T23:59:59.999+05:30');
+    return { start, end };
+  }
+
   // Helper method to check if user is an admin
   private async isAdmin(userId: string): Promise<boolean> {
     try {
@@ -1114,7 +1125,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      // .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
@@ -1860,6 +1870,114 @@ export class ProductListingsService {
       totalSale,
       totalOrders,
       totalSoldQuantity,
+    };
+  }
+
+  /**
+   * Today's stats: listed (approved_stage2), traded (sell orders placed today), completed (sold orders today).
+   * Each bucket has totalAmount and totalOrders.
+   */
+  async getTodayListedTradedCompletedStats(
+    sellerId: string,
+  ): Promise<{
+    listed: { totalAmount: number; totalOrders: number };
+    traded: { totalAmount: number; totalOrders: number };
+    completed: { totalAmount: number; totalOrders: number };
+    date: string;
+  }> {
+    const sellerObjectId = new Types.ObjectId(sellerId);
+    const { start: todayStart, end: todayEnd } = this.getTodayISTRange();
+
+    // Listed: approvalStage approved_stage2, created today — count listings and total value (from sell orders linked to those listings)
+    const listedListings = await this.listingModel
+      .find({
+        seller: sellerObjectId,
+        approvalStage: { $in: ['approved_stage2'] },
+        createdAt: { $gte: todayStart, $lte: todayEnd },
+      })
+      .select('_id')
+      .lean()
+      .exec();
+
+    const listedListingIds = listedListings.map((l) => l._id);
+    let listedTotalAmount = 0;
+    let listedTotalOrders = listedListingIds.length;
+
+    if (listedListingIds.length > 0) {
+      const listedOrders = await this.orderModel
+        .find({
+          productListingId: { $in: listedListingIds },
+          userId: sellerObjectId,
+          side: 'SELL',
+        })
+        .select('price quantity')
+        .lean()
+        .exec();
+      listedTotalAmount = listedOrders.reduce(
+        (sum, o) => sum + (o.price ?? 0) * (o.quantity ?? 0),
+        0,
+      );
+    }
+
+    // Traded: sell orders created today (listed on marketplace today, sold or not)
+    const todaysSellOrders = await this.orderModel
+      .find({
+        userId: sellerObjectId,
+        side: 'SELL',
+        createdAt: { $gte: todayStart, $lte: todayEnd },
+      })
+      .select('price quantity')
+      .lean()
+      .exec();
+
+    const tradedTotalOrders = todaysSellOrders.length;
+    const tradedTotalAmount = todaysSellOrders.reduce(
+      (sum, o) => sum + (o.price ?? 0) * (o.quantity ?? 0),
+      0,
+    );
+
+    // Completed: trades (sold) today for this seller (any sell order by this seller that filled today)
+    const sellerSellOrderIds = await this.orderModel
+      .find({ userId: sellerObjectId, side: 'SELL' })
+      .select('_id')
+      .lean()
+      .exec()
+      .then((orders) => orders.map((o) => o._id));
+
+    const todaysTrades =
+      sellerSellOrderIds.length === 0
+        ? []
+        : await this.tradeModel
+            .find({
+              sellOrderId: { $in: sellerSellOrderIds },
+              createdAt: { $gte: todayStart, $lte: todayEnd },
+            })
+            .select('price quantity')
+            .lean()
+            .exec();
+
+    const completedTotalOrders = todaysTrades.length;
+    const completedTotalAmount = todaysTrades.reduce(
+      (sum, t) => sum + (t.price ?? 0) * (t.quantity ?? 0),
+      0,
+    );
+
+    const dateStr = todayStart.toISOString().split('T')[0];
+
+    return {
+      listed: {
+        totalAmount: Math.round(listedTotalAmount * 100) / 100,
+        totalOrders: listedTotalOrders,
+      },
+      traded: {
+        totalAmount: Math.round(tradedTotalAmount * 100) / 100,
+        totalOrders: tradedTotalOrders,
+      },
+      completed: {
+        totalAmount: Math.round(completedTotalAmount * 100) / 100,
+        totalOrders: completedTotalOrders,
+      },
+      date: dateStr,
     };
   }
 
