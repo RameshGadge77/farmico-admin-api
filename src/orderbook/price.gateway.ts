@@ -75,13 +75,14 @@ export class PriceGateway {
         throw new BadRequestException('skuId is required');
       }
 
-      const [lastTrade, lowestSellOrder] = await Promise.all([
+      const [recentTrades, lowestSellOrder] = await Promise.all([
         this.tradeModel
-          .findOne({
+          .find({
             $or: [{ symbol: skuId }, { skuId }],
           })
           .sort({ createdAt: -1 })
           .select('price quantity createdAt symbol skuId')
+          .limit(2)
           .lean(),
         this.orderModel
           .findOne({
@@ -91,9 +92,13 @@ export class PriceGateway {
             price: { $gt: 0 },
           })
           .sort({ price: 1, createdAt: 1 })
-          .select('price quantity filledQuantity remainingQuantity productListingId')
+          .select(
+            'price quantity filledQuantity remainingQuantity productListingId',
+          )
           .lean(),
       ]);
+      const lastTrade = recentTrades[0];
+      const previousTrade = recentTrades[1];
 
       const availableQuantity = lowestSellOrder
         ? Number(
@@ -112,11 +117,19 @@ export class PriceGateway {
         : lowestSellOrder
           ? 'LOWEST_LISTING'
           : null;
+      const priceChange =
+        lastTrade && previousTrade
+          ? Number((lastTrade.price - previousTrade.price).toFixed(2))
+          : 0;
+      const priceDirection =
+        priceChange > 0 ? 'up' : priceChange < 0 ? 'down' : 'stable';
 
       const payload = {
         skuId,
         ltp,
         priceSource,
+        priceChange,
+        priceDirection,
         availableQuantity,
         listingId,
         hasTrades: !!lastTrade,
