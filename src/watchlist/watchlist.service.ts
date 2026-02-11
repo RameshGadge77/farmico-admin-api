@@ -6,6 +6,7 @@ import { Product } from 'src/products/schemas/product.schema';
 import { Watchlist } from 'src/schemas/watchlist.schema';
 import { ProductFilterDto } from 'src/products/dto/product.dto';
 import { ProductAttribute } from 'src/product-attributes/schemas/attribute.schema';
+import { ActiveSku } from 'src/products/schemas/active-sku.schema';
 
 @Injectable()
 export class WatchlistService {
@@ -14,38 +15,47 @@ export class WatchlistService {
     @InjectModel(Watchlist.name) private watchistModel: Model<Watchlist>,
     @InjectModel(ProductAttribute.name)
     private attributeModel: Model<ProductAttribute>,
+    @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
   ) {}
 
-  async addToWatchlist(user: ObjectId, productId: string) {
-    const product = await this.productModel.findById(productId);
-    if (!product) {
-      throw new BadRequestException('Product not found');
+  async addToWatchlist(user: ObjectId, skuId: string) {
+    const activeSku = await this.activeSkuModel.findById(skuId);
+    if (!activeSku) {
+      throw new BadRequestException('Active SKU not found');
     }
     const watchlist = await this.watchistModel.findOne({ user });
     if (!watchlist) {
-      await this.watchistModel.create({ user, products: [product._id] });
+      await this.watchistModel.create({ user, skus: [activeSku._id] });
     } else {
-      watchlist.products.push(product._id as ObjectId);
+      // Check if Active SKU already exists in watchlist
+      if (watchlist.skus.some((id) => id.toString() === activeSku._id.toString())) {
+        throw new BadRequestException('Active SKU already in watchlist');
+      }
+      watchlist.skus.push(activeSku._id as ObjectId);
       await watchlist.save();
     }
     return {
       success: true,
-      message: 'Product added to watchlist successfully',
+      message: 'Active SKU added to watchlist successfully',
     };
   }
 
-  async removeFromWatchlist(user: ObjectId, productId: string) {
+  async removeFromWatchlist(user: ObjectId, skuId: string) {
+    const activeSku = await this.activeSkuModel.findById(skuId);
+    if (!activeSku) {
+      throw new BadRequestException('Active SKU not found');
+    }
     const watchlist = await this.watchistModel.findOne({ user });
     if (!watchlist) {
       throw new BadRequestException('Watchlist not found');
     }
-    watchlist.products = watchlist.products.filter(
-      (id) => id.toString() !== productId,
+    watchlist.skus = watchlist.skus.filter(
+      (id) => id.toString() !== activeSku._id.toString(),
     );
     await watchlist.save();
     return {
       success: true,
-      message: 'Product removed from watchlist successfully',
+      message: 'Active SKU removed from watchlist successfully',
     };
   }
 
@@ -61,7 +71,7 @@ export class WatchlistService {
     return {
       success: true,
       message: 'Watchlist found',
-      data: watchlist.products,
+      data: watchlist.skus,
     };
   }
 
@@ -73,13 +83,22 @@ export class WatchlistService {
     const watchlist = await this.watchistModel.findOne({ user });
     if (!watchlist) return [];
 
+    // Get Active SKUs from watchlist and populate to get productIds
+    const activeSkus = await this.activeSkuModel.find({
+      _id: { $in: watchlist.skus },
+    });
+
+    if (activeSkus.length === 0) return [];
+
+    const productIds = activeSkus.map((activeSku) => activeSku.productId);
+
     const query: any = {
-      _id: { $in: watchlist.products },
+      _id: { $in: productIds },
     };
     if (search) {
       query.$or = [
         { name: new RegExp(search, 'i') },
-        { sku: new RegExp(search, 'i') },
+        { description: new RegExp(search, 'i') },
       ];
     }
 
@@ -183,13 +202,47 @@ export class WatchlistService {
         success: false,
         message: 'Watchlist not found',
       };
-    const products = await this.productModel.find({
-      _id: { $in: watchlist.products },
-    });
+    
+    const activeSkus = await this.activeSkuModel
+      .find({
+        _id: { $in: watchlist.skus },
+      })
+      .populate({
+        path: 'productId',
+        model: 'Product',
+        populate: [
+          {
+            path: 'packagingUnit',
+            select: 'name value type defaultQuantity',
+            model: 'ProductAttribute',
+          },
+          {
+            path: 'category',
+            select: 'name value type',
+            model: 'ProductAttribute',
+          },
+          {
+            path: 'qualityType',
+            select: 'name value type',
+            model: 'ProductAttribute',
+          },
+        ],
+      })
+      .exec();
+
+    if (activeSkus.length === 0) {
+      return {
+        success: true,
+        message: 'No products found',
+        data: [],
+      };
+    }
+
+
     return {
       success: true,
       message: 'Products found',
-      data: products,
+      data: activeSkus,
     };
   }
 }

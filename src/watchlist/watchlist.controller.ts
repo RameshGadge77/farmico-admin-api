@@ -35,19 +35,19 @@ export class WatchlistController {
 
   @Post('add')
   @UseGuards(JwtUserAuthGuard)
-  addToWatchlist(@Request() req: any, @Body() body: { productId: string }) {
-    return this.watchlistService.addToWatchlist(req.user._id, body.productId);
+  addToWatchlist(@Request() req: any, @Body() body: { skuId: string }) {
+    return this.watchlistService.addToWatchlist(req.user._id, body.skuId);
   }
 
   @Post('remove')
   @UseGuards(JwtUserAuthGuard)
   removeFromWatchlist(
     @Request() req: any,
-    @Body() body: { productId: string },
+    @Body() body: { skuId: string },
   ) {
     return this.watchlistService.removeFromWatchlist(
       req.user._id,
-      body.productId,
+      body.skuId,
     );
   }
 }
