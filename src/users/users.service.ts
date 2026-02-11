@@ -812,7 +812,7 @@ export class UsersService {
     return String(
       Math.floor(
         10 ** (length - 1) +
-        Math.random() * (10 ** length - 10 ** (length - 1)),
+          Math.random() * (10 ** length - 10 ** (length - 1)),
       ),
     );
   }
@@ -1136,16 +1136,16 @@ export class UsersService {
           businessInfo,
           message: 'Profile Completed',
         };
-      }
-      else return {
-        success: true,
-        profileCompleted: true,
-        adminApproved: true,
-        appprovalStatus: user.status,
-        LicenseStatus: !!user.activeLicense,
-        businessInfo,
-        message: 'Profile Completed',
-      }
+      } else
+        return {
+          success: true,
+          profileCompleted: true,
+          adminApproved: true,
+          appprovalStatus: user.status,
+          LicenseStatus: !!user.activeLicense,
+          businessInfo,
+          message: 'Profile Completed',
+        };
     }
   }
 

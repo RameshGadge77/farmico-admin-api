@@ -5,11 +5,16 @@ import {
   MessageBody,
   ConnectedSocket,
 } from '@nestjs/websockets';
+import { BadRequestException } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
 import { Server, Socket } from 'socket.io';
+import { Trade } from './trade.schema';
+import { Order } from './order.schema';
 
 @WebSocketGateway({
   cors: {
-    origin: '*', // Allow all for now — restrict in production
+    origin: '*',
     methods: ['GET', 'POST'],
     credentials: true,
   },
@@ -22,14 +27,19 @@ export class PriceGateway {
   // Track connected clients (optional)
   private clients: Map<string, string[]> = new Map();
 
+  constructor(
+    @InjectModel(Trade.name) private readonly tradeModel: Model<Trade>,
+    @InjectModel(Order.name) private readonly orderModel: Model<Order>,
+  ) {}
+
   // Called when a new client connects
   handleConnection(client: Socket) {
-    // console.log(`✅ Client connected: ${client.id}`);
+    void client;
   }
 
   // Called when a client disconnects
   handleDisconnect(client: Socket) {
-    // console.log(`⚠️ Client disconnected: ${client.id}`);
+    void client;
   }
 
   /**
@@ -44,16 +54,93 @@ export class PriceGateway {
     const { sku } = data;
     if (!sku) return;
 
-    console.log(`📩 Client ${client.id} subscribed to SKU: ${sku}`);
+    console.log(`Client ${client.id} subscribed to SKU: ${sku}`);
     client.join(sku);
   }
 
   /**
-   * Broadcast price updates to all clients subscribed to a SKU
+   * Request/response socket event.
+   * Input: { skuId: string }
+   * Output: latest LTP if a trade exists, otherwise lowest active sell listing price,
+   * and the corresponding available quantity + listing id from that lowest listing.
+   */
+  @SubscribeMessage('get_sku_price_snapshot')
+  async getSkuPriceSnapshot(
+    @MessageBody() data: { skuId?: string; sku?: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    try {
+      const skuId = (data?.skuId || data?.sku || '').trim();
+      if (!skuId) {
+        throw new BadRequestException('skuId is required');
+      }
+
+      const [lastTrade, lowestSellOrder] = await Promise.all([
+        this.tradeModel
+          .findOne({
+            $or: [{ symbol: skuId }, { skuId }],
+          })
+          .sort({ createdAt: -1 })
+          .select('price quantity createdAt symbol skuId')
+          .lean(),
+        this.orderModel
+          .findOne({
+            $or: [{ symbol: skuId }, { skuId }],
+            side: 'SELL',
+            status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+            price: { $gt: 0 },
+          })
+          .sort({ price: 1, createdAt: 1 })
+          .select('price quantity filledQuantity remainingQuantity productListingId')
+          .lean(),
+      ]);
+
+      const availableQuantity = lowestSellOrder
+        ? Number(
+            lowestSellOrder.remainingQuantity ??
+              lowestSellOrder.quantity - (lowestSellOrder.filledQuantity || 0),
+          )
+        : 0;
+
+      const listingId = lowestSellOrder?.productListingId
+        ? lowestSellOrder.productListingId.toString()
+        : null;
+
+      const ltp = lastTrade?.price ?? lowestSellOrder?.price ?? null;
+      const priceSource = lastTrade
+        ? 'TRADE'
+        : lowestSellOrder
+          ? 'LOWEST_LISTING'
+          : null;
+
+      const payload = {
+        skuId,
+        ltp,
+        priceSource,
+        availableQuantity,
+        listingId,
+        hasTrades: !!lastTrade,
+        lastTradeAt: (lastTrade as any)?.createdAt ?? null,
+      };
+
+      client.emit('sku_price_snapshot', payload);
+      return payload;
+    } catch (error) {
+      const message =
+        error instanceof BadRequestException
+          ? error.message
+          : `Failed to get SKU price snapshot: ${error.message}`;
+
+      client.emit('sku_price_snapshot_error', { message });
+      return { error: message };
+    }
+  }
+
+  /**
+   * Broadcast price updates to all clients subscribed to a SKU.
    */
   broadcastPriceUpdate(sku: string, priceData: any) {
-    console.log(`📤 Broadcasting update for ${sku}:`, priceData);
-    // this.server.to(sku).emit(`price:update:${sku}`, priceData);
+    console.log(`Broadcasting update for ${sku}:`, priceData);
     const eventName = `price:update:${sku}`;
     this.server.emit(eventName, priceData);
     console.log(`Emitted ${eventName} to all clients`);
