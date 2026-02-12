@@ -883,7 +883,7 @@ export class ProductListingsService {
 
   /**
    * Get PENDING listings for a user (approvalStage: pending_stage1 or pending_stage2).
-   * Populates productId, storageUnit, seller, createdBy, stockApprovedBy,
+   * Populates productId, storageUnit, seller, createdBy,
    * stage1ApprovedBy, stage2ApprovedBy, approvedBy and nested product fields.
    * receiptId is not populated to avoid cast errors when stored as receipt number string.
    */
@@ -950,7 +950,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
@@ -970,8 +969,109 @@ export class ProductListingsService {
   }
 
   /**
+   * Admin: Get pending listings across all sellers.
+   * By default returns both pending_stage1 and pending_stage2.
+   * If stage is provided, returns only that stage.
+   */
+  async getAdminPendingListings(
+    stage?: 'pending_stage1' | 'pending_stage2',
+  ): Promise<any[]> {
+    const stageFilter = stage
+      ? [stage]
+      : (['pending_stage1', 'pending_stage2'] as const);
+
+    const query = {
+      approvalStage: { $in: stageFilter },
+    };
+
+    const listings = await this.listingModel
+      .find(query)
+      .populate({
+        path: 'productId',
+        select:
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+        populate: [
+          { path: 'commodity', select: 'name' },
+          { path: 'category', select: 'name value' },
+          { path: 'qualityType', select: 'name value' },
+          { path: 'packagingUnit', select: 'name value' },
+          { path: 'createdBy', select: 'name email' },
+        ],
+      })
+      .populate({
+        path: 'skuDbId',
+        populate: [
+          {
+            path: 'sku',
+            populate: [
+              {
+                path: 'productId',
+                select:
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                populate: [
+                  { path: 'commodity', select: 'name' },
+                  { path: 'category', select: 'name value' },
+                  { path: 'qualityType', select: 'name value' },
+                  { path: 'packagingUnit', select: 'name value' },
+                  { path: 'createdBy', select: 'name email' },
+                ],
+              },
+              {
+                path: 'storageUnit',
+                select: 'name location address city state country',
+              },
+              { path: 'createdBy', select: 'name email' },
+            ],
+          },
+          {
+            path: 'productId',
+            select:
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+            populate: [
+              { path: 'commodity', select: 'name' },
+              { path: 'category', select: 'name value' },
+              { path: 'qualityType', select: 'name value' },
+              { path: 'packagingUnit', select: 'name value' },
+              { path: 'createdBy', select: 'name email' },
+            ],
+          },
+        ],
+      })
+      .populate({
+        path: 'storageUnit',
+        select: 'name location address city state country',
+      })
+      .populate('stage1ApprovedBy', 'name email')
+      .populate('stage2ApprovedBy', 'name email')
+      .populate('approvedBy', 'name email')
+      .sort({ createdAt: -1 })
+      .exec();
+
+    const populatedListings = await Promise.all(
+      listings.map(async (listing) => {
+        const listingObj = listing.toObject() as any;
+        await this.populateSeller(listingObj);
+        await this.populateCreatedBy(listingObj);
+
+        // For stage 2 pending items, expose media in a consistent object.
+        if (listingObj.approvalStage === 'pending_stage2') {
+          listingObj.media = {
+            images: listingObj.images || [],
+            videos: listingObj.videos || [],
+            documents: listingObj.documents || [],
+          };
+        }
+
+        return listingObj;
+      }),
+    );
+
+    return populatedListings;
+  }
+
+  /**
    * Get REJECTED listings for a user (approvalStage: rejected_stage1 or rejected_stage2).
-   * Populates productId, storageUnit, seller, createdBy, stockApprovedBy,
+   * Populates productId, storageUnit, seller, createdBy,
    * stage1ApprovedBy, stage2ApprovedBy, approvedBy and nested product fields.
    * receiptId is not populated to avoid cast errors when stored as receipt number string.
    */
@@ -1038,7 +1138,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
@@ -1211,7 +1310,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
@@ -1308,7 +1406,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')

@@ -119,14 +119,21 @@ export class ProductListingsController {
     return this.listingsService.findAllByUser(req.user._id, filters);
   }
 
- 
   @Get('pending')
   @UseGuards(JwtUserAuthGuard)
   async getPendingListings(@Request() req) {
     return this.listingsService.getPendingListings(req.user._id);
   }
 
-  
+  @Get('admin/pending')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getAdminPendingListings(
+    @Query('stage') stage?: 'pending_stage1' | 'pending_stage2',
+  ) {
+    return this.listingsService.getAdminPendingListings(stage);
+  }
+
   @Get('rejected')
   @UseGuards(JwtUserAuthGuard)
   async getRejectedListings(@Request() req) {
@@ -609,5 +616,4 @@ export class ProductListingsController {
     return this.listingsService.syncSingleListingInventory(id, req.user._id);
   }
 
-  
 }
