@@ -950,7 +950,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
@@ -1038,7 +1037,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
@@ -1211,7 +1209,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
@@ -1308,7 +1305,6 @@ export class ProductListingsService {
         path: 'storageUnit',
         select: 'name location address city state country',
       })
-      .populate('stockApprovedBy', 'name email')
       .populate('stage1ApprovedBy', 'name email')
       .populate('stage2ApprovedBy', 'name email')
       .populate('approvedBy', 'name email')
