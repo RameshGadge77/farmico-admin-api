@@ -8,6 +8,7 @@ import {
   ProductAttribute,
   ProductAttributeSchema,
 } from 'src/product-attributes/schemas/attribute.schema';
+import { ActiveSku, ActiveSkuSchema } from 'src/products/schemas/active-sku.schema';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import {
       { name: Product.name, schema: ProductSchema },
       { name: Watchlist.name, schema: WatchlistSchema },
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
+      { name: ActiveSku.name, schema: ActiveSkuSchema },
     ]),
   ],
   controllers: [WatchlistController],
