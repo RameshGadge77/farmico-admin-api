@@ -81,7 +81,6 @@ export class UpdateInfoDto {
   @IsOptional()
   fullName?: string;
 
-  @IsDateString()
   @IsOptional()
   dateOfBirth?: Date;
 
