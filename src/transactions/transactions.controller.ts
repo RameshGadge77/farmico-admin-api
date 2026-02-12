@@ -124,7 +124,7 @@ export class TransactionsController {
   @UseGuards(JwtAuthGuard)
   async getSellerAnalytics(
     @Request() req,
-    @Query('filter') filter: 'today' | 'week' | 'month' | 'custom' = 'today',
+    @Query('filter') filter: 'today' | 'yesterday' | 'week' | 'month' | '3month' | 'custom' = 'today',
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
@@ -146,7 +146,7 @@ export class TransactionsController {
   @UseGuards(JwtAuthGuard)
   async getBuyerAnalytics(
     @Request() req,
-    @Query('filter') filter: 'today' | 'week' | 'month' | 'custom' = 'today',
+    @Query('filter') filter: 'today' | 'yesterday' | 'week' | 'month' | '3month' | 'custom' = 'today',
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {

@@ -20,7 +20,7 @@ function convertToIST(date: Date | string): string {
 
 // Helper function to get date range based on filter in IST
 function getDateRangeIST(
-  filter: 'today' | 'week' | 'month' | 'custom',
+  filter: 'today' | 'yesterday' | 'week' | 'month' | '3month' | 'custom',
   startDate?: Date,
   endDate?: Date,
 ): { start: Date; end: Date } {
@@ -41,14 +41,41 @@ function getDateRangeIST(
       start = new Date(todayIST.getTime() - istOffset);
       break;
 
+    case 'yesterday':
+      // Start of yesterday in IST
+      const yesterdayIST = new Date(istNow);
+      yesterdayIST.setDate(yesterdayIST.getDate() - 1);
+      yesterdayIST.setHours(0, 0, 0, 0);
+      // End of yesterday in IST
+      const yesterdayEndIST = new Date(yesterdayIST);
+      yesterdayEndIST.setHours(23, 59, 59, 999);
+      // Convert back to UTC for query
+      start = new Date(yesterdayIST.getTime() - istOffset);
+      end = new Date(yesterdayEndIST.getTime() - istOffset);
+      break;
+
     case 'week':
-      // Last 7 days from now
-      start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      // Last 7 days from now (including today)
+      const weekStartIST = new Date(istNow);
+      weekStartIST.setDate(weekStartIST.getDate() - 6);
+      weekStartIST.setHours(0, 0, 0, 0);
+      start = new Date(weekStartIST.getTime() - istOffset);
       break;
 
     case 'month':
-      // Last 30 days from now
-      start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+      // Last 30 days from now (including today)
+      const monthStartIST = new Date(istNow);
+      monthStartIST.setDate(monthStartIST.getDate() - 29);
+      monthStartIST.setHours(0, 0, 0, 0);
+      start = new Date(monthStartIST.getTime() - istOffset);
+      break;
+
+    case '3month':
+      // Last 90 days from now (including today)
+      const threeMonthStartIST = new Date(istNow);
+      threeMonthStartIST.setDate(threeMonthStartIST.getDate() - 89);
+      threeMonthStartIST.setHours(0, 0, 0, 0);
+      start = new Date(threeMonthStartIST.getTime() - istOffset);
       break;
 
     case 'custom':
@@ -761,7 +788,7 @@ export class TransactionsService {
   // Get seller analytics with time-based filters
   async getSellerAnalytics(
     userId: string,
-    filter: 'today' | 'week' | 'month' | 'custom',
+    filter: 'today' | 'yesterday' | 'week' | 'month' | '3month' | 'custom',
     startDate?: Date,
     endDate?: Date,
   ) {
@@ -770,7 +797,6 @@ export class TransactionsService {
     }
     const user = await this.userModel.findById(userId);
     const createdAt = user?._id.getTimestamp().toISOString();
-    console.log({ createdAt });
 
     // Calculate date range based on filter using IST
     const dateRange = getDateRangeIST(filter, startDate, endDate);
@@ -782,10 +808,29 @@ export class TransactionsService {
     const previousStart = new Date(start.getTime() - periodDuration);
     const previousEnd = new Date(start);
 
-    // Determine grouping format based on period
+    // Determine grouping format based on filter
     let groupByFormat: string;
-    const daysDiff = Math.ceil(periodDuration / (1000 * 60 * 60 * 24));
-    groupByFormat = daysDiff <= 1 ? '%Y-%m-%d %H:00' : '%Y-%m-%d';
+    let dateFormat: string;
+    let timeFormat: string;
+
+    switch (filter) {
+      case 'today':
+      case 'yesterday':
+        // Group by hour for today and yesterday
+        groupByFormat = '%Y-%m-%d %H:00';
+        dateFormat = '%Y-%m-%d';
+        timeFormat = '%H:00';
+        break;
+      case 'week':
+      case 'month':
+      case '3month':
+      case 'custom':
+        // Group by day for week, month, 3month, and custom
+        groupByFormat = '%Y-%m-%d';
+        dateFormat = '%Y-%m-%d';
+        timeFormat = '%H:%M:%S';
+        break;
+    }
 
     const userObjectId = new Types.ObjectId(userId);
 
@@ -823,7 +868,7 @@ export class TransactionsService {
       { $sort: { _id: 1 } },
     ]);
 
-    // Get previous period for comparison (same as current: ORDER_FILLED = sales)
+    // Get previous period for comparison
     const previousPeriodData = await this.transactionModel.aggregate([
       {
         $match: {
@@ -841,7 +886,6 @@ export class TransactionsService {
         },
       },
     ]);
-    console.log({ currentPeriodData })
 
     // Calculate totals
     const currentTotal = currentPeriodData.reduce(
@@ -862,21 +906,44 @@ export class TransactionsService {
           ? 100
           : 0;
 
-    // Format chart data
-    const chartData = currentPeriodData.map((item) => ({
-      timestamp: item._id,
-      amount: item.totalAmount,
-      transactionCount: item.totalTransactions,
-    }));
+    // Format chart data with Date and Time
+    const chartData = currentPeriodData.map((item) => {
+      // Parse the timestamp to extract date and time
+      let dateStr: string;
+      let timeStr: string;
 
-    const finalChartData = [];
-    const createdAtIST = convertToIST(createdAt);
-    finalChartData.push({
-      timestamp: createdAtIST,
-      amount: 0,
-      transactionCount: 0,
+      if (filter === 'today' || filter === 'yesterday') {
+        // Format: "2024-01-27 14:00"
+        const parts = item._id.split(' ');
+        dateStr = parts[0]; // "2024-01-27"
+        timeStr = parts[1] || '00:00'; // "14:00"
+      } else {
+        // Format: "2024-01-27" - for day grouping
+        dateStr = item._id;
+        // For day grouping, get time from the first transaction in that day
+        if (item.transactions && item.transactions.length > 0) {
+          const firstTxn = item.transactions[0];
+          const txnDate = new Date(firstTxn.createdAt);
+          const istOffset = 5.5 * 60 * 60 * 1000;
+          const istDate = new Date(txnDate.getTime() + istOffset);
+          // Extract HH:MM:SS from IST date
+          const hours = String(istDate.getUTCHours()).padStart(2, '0');
+          const minutes = String(istDate.getUTCMinutes()).padStart(2, '0');
+          const seconds = String(istDate.getUTCSeconds()).padStart(2, '0');
+          timeStr = `${hours}:${minutes}:${seconds}`;
+        } else {
+          timeStr = '00:00:00';
+        }
+      }
+
+      return {
+        date: dateStr,
+        time: timeStr,
+        totalAmount: item.totalAmount,
+        totalTransactions: item.totalTransactions,
+        timestamp: item._id,
+      };
     });
-    finalChartData.push(...chartData);
 
     // Get top performing products (by sales = ORDER_FILLED amount from transactions)
     const topProducts = await this.transactionModel.aggregate([
@@ -916,7 +983,7 @@ export class TransactionsService {
         comparisonPeriod: filter,
         previousPeriodSales: previousTotal,
       },
-      chartData: finalChartData,
+      chartData: chartData,
       topProducts: topProducts.map((item) => ({
         productId: item._id,
         productName: item.product?.name || 'Unknown Product',
@@ -935,7 +1002,7 @@ export class TransactionsService {
   // Get buyer analytics with time-based filters
   async getBuyerAnalytics(
     userId: string,
-    filter: 'today' | 'week' | 'month' | 'custom',
+    filter: 'today' | 'yesterday' | 'week' | 'month' | '3month' | 'custom',
     startDate?: Date,
     endDate?: Date,
   ) {
@@ -944,7 +1011,6 @@ export class TransactionsService {
     }
     const user = await this.userModel.findById(userId);
     const createdAt = user?._id.getTimestamp().toISOString();
-    console.log({ createdAt });
 
     // Calculate date range based on filter using IST
     const dateRange = getDateRangeIST(filter, startDate, endDate);
@@ -956,40 +1022,64 @@ export class TransactionsService {
     const previousStart = new Date(start.getTime() - periodDuration);
     const previousEnd = new Date(start);
 
-    // Determine grouping format based on period
+    // Determine grouping format based on filter
     let groupByFormat: string;
-    const daysDiff = Math.ceil(periodDuration / (1000 * 60 * 60 * 24));
-    groupByFormat = daysDiff <= 1 ? '%Y-%m-%d %H:00' : '%Y-%m-%d';
+    let dateFormat: string;
+    let timeFormat: string;
+
+    switch (filter) {
+      case 'today':
+      case 'yesterday':
+        // Group by hour for today and yesterday
+        groupByFormat = '%Y-%m-%d %H:00';
+        dateFormat = '%Y-%m-%d';
+        timeFormat = '%H:00';
+        break;
+      case 'week':
+      case 'month':
+      case '3month':
+      case 'custom':
+        // Group by day for week, month, 3month, and custom
+        groupByFormat = '%Y-%m-%d';
+        dateFormat = '%Y-%m-%d';
+        timeFormat = '%H:%M:%S';
+        break;
+    }
 
     const userObjectId = new Types.ObjectId(userId);
 
-    // Get current period transactions (orders + fund approvals)
+    // Get current period transactions (ORDER_PLACED for buyers)
     const currentPeriodData = await this.transactionModel.aggregate([
       {
         $match: {
           userId: userObjectId,
+          transactionType: 'ORDER_FILLED',
           userRole: 'BUYER',
-          transactionType: { $in: ['ORDER_PLACED'] },
           createdAt: { $gte: start, $lte: end },
         },
       },
       {
         $group: {
           _id: {
-            timestamp: {
-              $dateToString: {
-                format: groupByFormat,
-                date: '$createdAt',
-                timezone: '+05:30', // IST timezone
-              },
+            $dateToString: {
+              format: groupByFormat,
+              date: '$createdAt',
+              timezone: '+05:30', // IST timezone
             },
-            type: '$transactionType',
           },
           totalAmount: { $sum: '$amount' },
           totalTransactions: { $sum: 1 },
+          transactions: {
+            $push: {
+              id: '$_id',
+              amount: '$amount',
+              productId: '$productId',
+              createdAt: '$createdAt',
+            },
+          },
         },
       },
-      { $sort: { '_id.timestamp': 1 } },
+      { $sort: { _id: 1 } },
     ]);
 
     // Get previous period for comparison
@@ -997,46 +1087,32 @@ export class TransactionsService {
       {
         $match: {
           userId: userObjectId,
+          transactionType: 'ORDER_PLACED',
           userRole: 'BUYER',
-          transactionType: { $in: ['ORDER_PLACED', 'FUND_APPROVED'] },
           createdAt: { $gte: previousStart, $lt: previousEnd },
         },
       },
       {
         $group: {
-          _id: '$transactionType',
+          _id: null,
           totalAmount: { $sum: '$amount' },
           totalTransactions: { $sum: 1 },
         },
       },
     ]);
 
-    // Process data by transaction type
-    const orderData = currentPeriodData.filter(
-      (item) => item._id.type === 'ORDER_PLACED',
-    );
-    const fundData = currentPeriodData.filter(
-      (item) => item._id.type === 'FUND_APPROVED',
-    );
-
-    const currentOrderTotal = orderData.reduce(
+    // Calculate totals
+    const currentTotal = currentPeriodData.reduce(
       (sum, item) => sum + item.totalAmount,
       0,
     );
-    const currentFundTotal = fundData.reduce(
-      (sum, item) => sum + item.totalAmount,
+
+    const currentTransactionCount = currentPeriodData.reduce(
+      (sum, item) => sum + item.totalTransactions,
       0,
     );
-    const currentTotal = currentOrderTotal + currentFundTotal;
 
-    const previousOrderTotal =
-      previousPeriodData.find((item) => item._id === 'ORDER_PLACED')
-        ?.totalAmount || 0;
-    const previousFundTotal =
-      previousPeriodData.find((item) => item._id === 'FUND_APPROVED')
-        ?.totalAmount || 0;
-    const previousTotal = previousOrderTotal + previousFundTotal;
-
+    const previousTotal = previousPeriodData[0]?.totalAmount || 0;
     const percentageChange =
       previousTotal > 0
         ? ((currentTotal - previousTotal) / previousTotal) * 100
@@ -1044,61 +1120,56 @@ export class TransactionsService {
           ? 100
           : 0;
 
-    // Combine chart data by timestamp
-    const chartDataMap = new Map();
-    currentPeriodData.forEach((item) => {
-      const timestamp = item._id.timestamp;
-      if (!chartDataMap.has(timestamp)) {
-        chartDataMap.set(timestamp, {
-          timestamp,
-          orderAmount: 0,
-          fundAmount: 0,
-          totalAmount: 0,
-          transactionCount: 0,
-        });
-      }
-      const data = chartDataMap.get(timestamp);
-      if (item._id.type === 'ORDER_PLACED') {
-        data.orderAmount += item.totalAmount;
+    // Format chart data with Date and Time
+    const chartData = currentPeriodData.map((item) => {
+      // Parse the timestamp to extract date and time
+      let dateStr: string;
+      let timeStr: string;
+
+      if (filter === 'today' || filter === 'yesterday') {
+        // Format: "2024-01-27 14:00"
+        const parts = item._id.split(' ');
+        dateStr = parts[0]; // "2024-01-27"
+        timeStr = parts[1] || '00:00'; // "14:00"
       } else {
-        data.fundAmount += item.totalAmount;
+        // Format: "2024-01-27" - for day grouping
+        dateStr = item._id;
+        // For day grouping, get time from the first transaction in that day
+        if (item.transactions && item.transactions.length > 0) {
+          const firstTxn = item.transactions[0];
+          const txnDate = new Date(firstTxn.createdAt);
+          const istOffset = 5.5 * 60 * 60 * 1000;
+          const istDate = new Date(txnDate.getTime() + istOffset);
+          // Extract HH:MM:SS from IST date
+          const hours = String(istDate.getUTCHours()).padStart(2, '0');
+          const minutes = String(istDate.getUTCMinutes()).padStart(2, '0');
+          const seconds = String(istDate.getUTCSeconds()).padStart(2, '0');
+          timeStr = `${hours}:${minutes}:${seconds}`;
+        } else {
+          timeStr = '00:00:00';
+        }
       }
-      data.totalAmount += item.totalAmount;
-      data.transactionCount += item.totalTransactions;
-    });
 
-    const chartData = Array.from(chartDataMap.values()).sort((a, b) =>
-      a.timestamp.localeCompare(b.timestamp),
-    );
-
-    const createdAtIST = convertToIST(createdAt);
-    const finalChartData = [];
-    finalChartData.push({
-      timestamp: createdAtIST,
-      amount: 0,
-      transactionCount: 0,
+      return {
+        date: dateStr,
+        time: timeStr,
+        totalAmount: item.totalAmount,
+        totalTransactions: item.totalTransactions,
+        timestamp: item._id,
+      };
     });
-    finalChartData.push(...chartData);
 
     return {
-      chartData: finalChartData,
       summary: {
         totalSpent: currentTotal,
-        orderTotal: currentOrderTotal,
-        fundTotal: currentFundTotal,
-        totalTransactions:
-          orderData.reduce((sum, item) => sum + item.totalTransactions, 0) +
-          fundData.reduce((sum, item) => sum + item.totalTransactions, 0),
+        totalTransactions: currentTransactionCount,
         percentageChange: Math.round(percentageChange * 100) / 100,
         comparisonPeriod: filter,
         previousPeriodSpent: previousTotal,
       },
-      breakdown: {
-        orders: currentOrderTotal,
-        fundsDeposited: currentFundTotal,
-      },
+      chartData: chartData,
       period: {
-        start: createdAtIST,
+        start: convertToIST(start),
         end: convertToIST(end),
         filter,
         timezone: 'IST (UTC+05:30)',
