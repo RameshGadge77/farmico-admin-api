@@ -18,7 +18,7 @@ export class VerificationService {
     @InjectModel(Aadhaar.name) private aadhaarModel: Model<Aadhaar>,
     @InjectModel(Pan.name) private panModel: Model<Pan>,
     @InjectModel(Gst.name) private gstModel: Model<Gst>,
-  ) {}
+  ) { }
 
   private getHeaders() {
     return {
@@ -122,20 +122,20 @@ export class VerificationService {
         await this.panModel.deleteOne({ user: userId });
       }
 
-      const record = await this.panModel.findOne({ pan_number });
-      if (record) {
-        return {
-          success: false,
-          data: record,
-          message: 'Pan number already used',
-          verificationMessage:
-            record.verification_status === VerificationStatus.REJECTED
-              ? 'Pan verification was rejected'
-              : record.verification_status === VerificationStatus.PENDING
-                ? 'Verification is still pending'
-                : 'Pan already verified',
-        };
-      }
+      // const record = await this.panModel.findOne({ pan_number });
+      // if (record) {
+      //   return {
+      //     success: false,
+      //     data: record,
+      //     message: 'Pan number already used',
+      //     verificationMessage:
+      //       record.verification_status === VerificationStatus.REJECTED
+      //         ? 'Pan verification was rejected'
+      //         : record.verification_status === VerificationStatus.PENDING
+      //           ? 'Verification is still pending'
+      //           : 'Pan already verified',
+      //   };
+      // }
 
       const url = `${this.API_BASE}/services/pan?pan_number=${pan_number}`;
 
@@ -177,66 +177,66 @@ export class VerificationService {
       // };
       await this.gstModel.deleteOne({ user: userId });
     }
-    const record = await this.gstModel.findOne({ gst_number });
-    if (record) {
-      return {
-        success: false,
-        data: record,
-        message: 'GST number already used',
-        verificationMessage:
-          record.verification_status === VerificationStatus.REJECTED
-            ? 'GST verification was rejected'
-            : record.verification_status === VerificationStatus.PENDING
-              ? 'Verification is still pending'
-              : 'GST already verified',
-      };
-    }
+    // const record = await this.gstModel.findOne({ gst_number });
+    // if (record) {
+    //   return {
+    //     success: false,
+    //     data: record,
+    //     message: 'GST number already used',
+    //     verificationMessage:
+    //       record.verification_status === VerificationStatus.REJECTED
+    //         ? 'GST verification was rejected'
+    //         : record.verification_status === VerificationStatus.PENDING
+    //           ? 'Verification is still pending'
+    //           : 'GST already verified',
+    //   };
+    // }
 
     const url = `${this.API_BASE}/services/gst?gst_number=${gst_number}`;
 
-    // const response = await firstValueFrom(
-    //   this.http.get(url, { headers: this.getHeaders() }),
-    // );
-    // const data = response.data;
-
-    const response = {
-      status: 200,
-      timestamp: '2009-09-14 11:22:30',
-      error_code: 'null',
-      description: 'Details Found',
-      data: {
-        number: '12AAABB1212A1A1',
-        status: 'Active',
-        legal_name_of_business: 'ABC Communications Private limited',
-        date_of_registration: '05-01-2010',
-        centre_jurisdiction: 'RANGE-I',
-        state_jurisdiction: 'MUMBAI-LTU-4 (Jurisdictional Office)',
-        constitution_of_business: 'private limited',
-        tax_payer_type: 'Regular',
-        date_of_cancellation: '05-01-2012',
-        field_visit_conducted: 'Yes',
-        nature_of_business_activities: [
-          'Office / Sale Office',
-          'Recipient of Goods or Services',
-        ],
-        legal_name: 'HANSRAJ TRIPATHI',
-        address: 'A-12/6,GROUND FLOOR, PALAM VIHAR',
-        place: 'UTTEM NAGAR',
-        state: 'DELHI',
-        pincode: 110044,
-        sez: 'No',
-        aadhaar_validation: null,
-        e_kyc: null,
-        filing_status: null,
-        nature_of_core_business_activities: null,
-        principal_place_of_business: null,
-        service_details: null,
-        trade_name: null,
-        good_details: null,
-      },
-    };
-
+    const response = await firstValueFrom(
+      this.http.get(url, { headers: this.getHeaders() }),
+    );
     const data = response.data;
+
+    // const response = {
+    //   status: 200,
+    //   timestamp: '2009-09-14 11:22:30',
+    //   error_code: 'null',
+    //   description: 'Details Found',
+    //   data: {
+    //     number: '12AAABB1212A1A1',
+    //     status: 'Active',
+    //     legal_name_of_business: 'ABC Communications Private limited',
+    //     date_of_registration: '05-01-2010',
+    //     centre_jurisdiction: 'RANGE-I',
+    //     state_jurisdiction: 'MUMBAI-LTU-4 (Jurisdictional Office)',
+    //     constitution_of_business: 'private limited',
+    //     tax_payer_type: 'Regular',
+    //     date_of_cancellation: '05-01-2012',
+    //     field_visit_conducted: 'Yes',
+    //     nature_of_business_activities: [
+    //       'Office / Sale Office',
+    //       'Recipient of Goods or Services',
+    //     ],
+    //     legal_name: 'HANSRAJ TRIPATHI',
+    //     address: 'A-12/6,GROUND FLOOR, PALAM VIHAR',
+    //     place: 'UTTEM NAGAR',
+    //     state: 'DELHI',
+    //     pincode: 110044,
+    //     sez: 'No',
+    //     aadhaar_validation: null,
+    //     e_kyc: null,
+    //     filing_status: null,
+    //     nature_of_core_business_activities: null,
+    //     principal_place_of_business: null,
+    //     service_details: null,
+    //     trade_name: null,
+    //     good_details: null,
+    //   },
+    // };
+
+    // const data = response.data;
     const saved = await this.gstModel.create({
       ...data,
       gst_number,
