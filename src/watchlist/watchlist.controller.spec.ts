@@ -8,7 +8,12 @@ describe('WatchlistController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [WatchlistController],
-      providers: [WatchlistService],
+      providers: [
+        {
+          provide: WatchlistService,
+          useValue: {},
+        },
+      ],
     }).compile();
 
     controller = module.get<WatchlistController>(WatchlistController);

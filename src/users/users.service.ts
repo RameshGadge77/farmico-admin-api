@@ -140,135 +140,64 @@ export class UsersService {
     updateInfoDto: UpdateInfoDto,
     userId: string,
   ): Promise<User> {
-    try {
-      console.log('=== UPDATE INFO SERVICE START ===');
-      console.log(
-        'Service received update DTO:',
-        JSON.stringify(updateInfoDto, null, 2),
-      );
-      console.log('Service received user ID:', userId);
-      console.log('User ID type:', typeof userId);
+    const existingUser = await this.userModel.findById(userId);
 
-      // Find the user by ID
-      console.log('🔍 Searching for user with ID:', userId);
-      const existingUser = await this.userModel.findById(userId);
-
-      if (!existingUser) {
-        console.error('❌ User not found with ID:', userId);
-        throw new NotFoundException('User not found');
-      }
-
-      console.log('✅ Found existing user:', {
-        id: existingUser._id,
-        email: existingUser.email,
-        name: existingUser.name,
-        status: existingUser.status,
-      });
-
-      // If email is being updated, check if it already exists for another user
-      if (updateInfoDto.email && updateInfoDto.email !== existingUser.email) {
-        console.log(
-          '📧 Email is being updated from',
-          existingUser.email,
-          'to',
-          updateInfoDto.email,
-        );
-        console.log('🔍 Checking if new email already exists...');
-
-        const emailExists = await this.userModel.findOne({
-          email: updateInfoDto.email,
-          _id: { $ne: userId }, // Exclude current user
-        });
-
-        if (emailExists) {
-          console.error(
-            '❌ Email already exists for another user:',
-            emailExists._id,
-          );
-          throw new ConflictException('Email already exists for another user');
-        }
-        console.log('✅ New email is available');
-      } else {
-        console.log('📧 Email not being changed or same as current');
-      }
-
-      // Validate document URLs if provided
-      if (updateInfoDto.documents?.length > 5) {
-        console.error('❌ Too many documents:', updateInfoDto.documents.length);
-        throw new BadRequestException('Maximum 5 documents allowed');
-      }
-
-      console.log(
-        '📁 Documents validation passed. Count:',
-        updateInfoDto.documents?.length || 0,
-      );
-
-      // Prepare update data (excluding password)
-      const { address, ...updateInfoData } = updateInfoDto;
-      const updateData = {
-        ...updateInfoData,
-        documents: updateInfoDto.documents || existingUser.documents || [],
-        profileCompleted: true, // Mark profile as completed when user updates info
-      };
-
-      console.log(
-        '📝 Final update data prepared:',
-        JSON.stringify(updateData, null, 2),
-      );
-      console.log(
-        '✅ Setting profileCompleted: true (keeping status as pending until admin approval)',
-      );
-
-      // Update user information
-      console.log('💾 Updating user in database...');
-      const updatedUser = await this.userModel.findByIdAndUpdate(
-        userId,
-        { $set: updateData },
-        { new: true },
-      );
-
-      if (address) {
-        // update-info is used during profile creation; for existing users with
-        // addresses, we should not retroactively mark an older default address as personal.
-        const existingAddresses =
-          await this.userAddressesService.listByUser(userId);
-
-        if (!existingAddresses || existingAddresses.length === 0) {
-          // First address becomes default and is considered the "personal" profile address.
-          await this.userAddressesService.create(userId, {
-            ...address,
-            personal: true,
-            isDefault: true,
-          });
-        } else {
-          // If addresses already exist, just upsert default address fields without forcing personal=true.
-          await this.userAddressesService.upsertDefaultAddress(userId, address);
-        }
-      }
-
-      console.log('✅ User updated successfully:', {
-        id: updatedUser._id,
-        email: updatedUser.email,
-        name: updatedUser.name,
-        fullName: updatedUser.fullName,
-        status: updatedUser.status,
-        profileCompleted: updatedUser.profileCompleted,
-      });
-
-      console.log('=== UPDATE INFO SERVICE END ===');
-      return updatedUser;
-    } catch (error) {
-      console.error('❌ UPDATE INFO SERVICE ERROR:');
-      console.error('Error name:', error.name);
-      console.error('Error message:', error.message);
-      console.error('Error stack:', error.stack);
-      console.error(
-        'Full error object:',
-        JSON.stringify(error, Object.getOwnPropertyNames(error), 2),
-      );
-      console.log('=== UPDATE INFO SERVICE ERROR END ===');
-      throw error;
+    if (!existingUser) {
+      throw new NotFoundException('User not found');
     }
+
+    // If email is being updated, check if it already exists for another user.
+    if (updateInfoDto.email && updateInfoDto.email !== existingUser.email) {
+      const emailExists = await this.userModel.findOne({
+        email: updateInfoDto.email,
+        _id: { $ne: userId },
+      });
+
+      if (emailExists) {
+        throw new ConflictException('Email already exists for another user');
+      }
+    }
+
+    if (updateInfoDto.documents?.length > 5) {
+      throw new BadRequestException('Maximum 5 documents allowed');
+    }
+
+    const { address, ...updateInfoData } = updateInfoDto;
+    const updateData = {
+      ...updateInfoData,
+      documents: updateInfoDto.documents || existingUser.documents || [],
+      profileCompleted: true,
+    };
+
+    const updatedUser = await this.userModel.findByIdAndUpdate(
+      userId,
+      { $set: updateData },
+      { new: true },
+    );
+
+    if (!updatedUser) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (address) {
+      // update-info is used during profile creation; for existing users with
+      // addresses, we should not retroactively mark an older default address as personal.
+      const existingAddresses = await this.userAddressesService.listByUser(userId);
+
+      if (!existingAddresses || existingAddresses.length === 0) {
+        // First address becomes default and is considered the "personal" profile address.
+        await this.userAddressesService.create(userId, {
+          ...address,
+          personal: true,
+          isDefault: true,
+        });
+      } else {
+        // If addresses already exist, just upsert default address fields without forcing personal=true.
+        await this.userAddressesService.upsertDefaultAddress(userId, address);
+      }
+    }
+
+    return updatedUser;
   }
 
   async create(createUserDto: CreateUserDto, adminId: string): Promise<User> {
@@ -310,42 +239,6 @@ export class UsersService {
 
     return savedUser;
   }
-
-  // async approveUser(
-  //   id: string,
-  //   approveUserDto: ApproveUserDto,
-  //   adminId: string,
-  // ): Promise<User> {
-  //   const user = await this.userModel.findById(id);
-  //   if (!user) {
-  //     throw new NotFoundException('User not found');
-  //   }
-
-  //   if (user.status !== 'pending') {
-  //     throw new ConflictException('User is not in pending status');
-  //   }
-
-  //   const updateData: any = {
-  //     status: approveUserDto.status,
-  //     approvedBy: new Types.ObjectId(adminId),
-  //     approvedAt: new Date(),
-  //   };
-
-  //   if (
-  //     approveUserDto.status === 'rejected' &&
-  //     approveUserDto.rejectionReason
-  //   ) {
-  //     updateData.rejectionReason = approveUserDto.rejectionReason;
-  //   }
-
-  //   const updatedUser = await this.userModel.findByIdAndUpdate(
-  //     id,
-  //     { $set: updateData },
-  //     { new: true },
-  //   );
-
-  //   return updatedUser;
-  // }
 
   async approveUser(
     id: string,
@@ -407,9 +300,7 @@ export class UsersService {
             { user: id },
             {
               $set: {
-                $set: {
-                  verification_status: VerificationStatus.APPROVED,
-                },
+                verification_status: VerificationStatus.APPROVED,
               },
             },
             { new: true, session },
@@ -422,9 +313,7 @@ export class UsersService {
             { user: id },
             {
               $set: {
-                $set: {
-                  verification_status: VerificationStatus.APPROVED,
-                },
+                verification_status: VerificationStatus.APPROVED,
               },
             },
             { new: true, session },
@@ -596,13 +485,6 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
   }
-
-  // async getPendingUsers(): Promise<User[]> {
-  //   return this.userModel
-  //     .find({ status: 'pending' })
-  //     .sort({ createdAt: -1 })
-  //     .populate('name email');
-  // }
 
   async getPendingUsers(): Promise<any[]> {
     try {
@@ -1002,6 +884,14 @@ export class UsersService {
       [data.type]: data.target.toLowerCase(),
     });
     if (user) {
+      if (user.status === 'rejected') {
+        return {
+          success: false,
+          userExists: true,
+          message: 'Your account has been rejected. Please contact support.',
+        };
+      }
+
       const isPasswordValid = await bcrypt.compare(
         data.password,
         user.password,
@@ -1541,7 +1431,6 @@ export class UsersService {
   }
 
   async getUserTrades(userId: string, time?: string) {
-    console.log({ time });
     // Validate user exists
     const user = await this.userModel.findById(userId);
     if (!user) {
@@ -1643,108 +1532,18 @@ export class UsersService {
 
     return {
       success: true,
-      userId: '692f345501fca62723df844f',
-      userName: 'Yash Thakur',
-      userEmail: 'yashthakur10052@gmail.com',
-      timeRange: '1y',
+      userId,
+      userName: user.name,
+      userEmail: user.email,
+      timeRange: time || 'all',
       trades: {
-        buy: [
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 10000,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 10000,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 10500,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 10300,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 12000,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 8600,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-        ],
-        sell: [
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 10000,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 9000,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 9500,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 9300,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-          {
-            tradeId: '68dcea047ae7478596fe5866',
-            price: 200,
-            quantity: 50,
-            value: 11000,
-            symbol: 'SPI-SA-001',
-            createdAt: '2025-10-01T08:44:52.308Z',
-          },
-        ],
+        buy: buyTradesList,
+        sell: sellTradesList,
       },
       summary: {
-        totalBuyTrades: 1,
-        totalSellTrades: 1,
-        totalTrades: 2,
+        totalBuyTrades: buyTradesList.length,
+        totalSellTrades: sellTradesList.length,
+        totalTrades: buyTradesList.length + sellTradesList.length,
       },
     };
   }

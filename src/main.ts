@@ -22,39 +22,15 @@ async function bootstrap() {
     global.gc();
   }
 
-  // Enable CORS with proper configuration
+  // Allow all origins (no credentialed cookies).
   app.enableCors({
-    // origin: [
-    //   'http://localhost:3000',
-    //   'http://localhost:3001',
-    //   'http://localhost:3002',
-    //   'https://farmico-admin-ui.vercel.app',
-    //   'https://farmico.blokminers.io',
-    //   'http://localhost:8081',
-    // ],
-    // Local and production URLs
-    origin: '*',
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'], // Include OPTIONS for preflight
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'Accept',
-      'Origin',
-      'X-Requested-With',
-    ],
-    exposedHeaders: ['Content-Disposition'],
-    credentials: true, // If you're using cookies/tokens
+    origin: true,
+    credentials: true,
+    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['*'],
   });
-  // app.enableCors();
 
   await app.listen(5000, '0.0.0.0');
   console.log(`Server running on http://localhost:5000`);
 }
 bootstrap();
-
-// async function bootstrap() {
-//   const app = await NestFactory.create(AppModule);
-//   app.enableCors(); // dev friendly
-//   await app.listen(3000, '0.0.0.0'); // bind to all interfaces
-// }
-// bootstrap();

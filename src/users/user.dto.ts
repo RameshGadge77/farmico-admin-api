@@ -10,16 +10,6 @@ import {
 } from 'class-validator';
 import { PaginationDto } from '../common/pagination.dto';
 
-// export class UserFilterDto extends PaginationDto {
-//   @IsString()
-//   @IsOptional()
-//   search?: string;
-
-//   @IsString()
-//   @IsOptional()
-//   status?: string;
-// }
-
 export class RegisterUserDto {
   @IsString()
   @IsNotEmpty()
