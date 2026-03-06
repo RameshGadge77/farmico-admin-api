@@ -24,6 +24,7 @@ import { ReceiptsModule } from './receipts/receipts.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { UserAddressesModule } from './user-addresses/user-addresses.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { SupportModule } from './support/support.module';
 
 @Module({
   imports: [
@@ -56,6 +57,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     TransactionsModule,
     UserAddressesModule,
     NotificationsModule,
+    SupportModule,
   ],
   controllers: [AppController],
   providers: [
