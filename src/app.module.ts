@@ -23,6 +23,7 @@ import { VerificationModule } from './verification/verification.module';
 import { ReceiptsModule } from './receipts/receipts.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { UserAddressesModule } from './user-addresses/user-addresses.module';
+import { SupportModule } from './support/support.module';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { UserAddressesModule } from './user-addresses/user-addresses.module';
     ReceiptsModule,
     TransactionsModule,
     UserAddressesModule,
+    SupportModule,
   ],
   controllers: [AppController],
   providers: [
