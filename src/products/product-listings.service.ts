@@ -95,30 +95,90 @@ export class ProductListingsService {
 
   // Helper method to check if user has an active license
   private async hasActiveLicense(userId: string): Promise<boolean> {
+    const validation = await this.getActiveLicenseValidation(userId);
+    return validation.isValid;
+  }
+
+  // Helper method to validate and explain why a license is not valid
+  private async getActiveLicenseValidation(userId: string): Promise<{
+    isValid: boolean;
+    reason:
+      | 'VALID'
+      | 'USER_NOT_FOUND'
+      | 'NO_ACTIVE_LICENSE'
+      | 'LICENSE_EXPIRED'
+      | 'LICENSE_STATUS_NOT_ACTIVE'
+      | 'LICENSE_USER_MISMATCH'
+      | 'LICENSE_CHECK_ERROR';
+    user?: any;
+    license?: any;
+    error?: string;
+  }> {
     try {
+      const normalizedUserId =
+        (userId as any)?.toString?.() ?? String(userId);
+
       const user = await this.userModel
-        .findById(userId)
+        .findById(normalizedUserId)
+        .select('_id role status activeLicense')
         .populate('activeLicense');
 
       if (!user || !user.activeLicense) {
-        return false;
+        return {
+          isValid: false,
+          reason: user ? 'NO_ACTIVE_LICENSE' : 'USER_NOT_FOUND',
+          user,
+        };
       }
 
       // Check if the active license is still valid (not expired)
       const license = user.activeLicense as any;
       if (license.expiryDate && new Date() > new Date(license.expiryDate)) {
-        return false;
+        return {
+          isValid: false,
+          reason: 'LICENSE_EXPIRED',
+          user,
+          license,
+        };
       }
 
       // Check if license status is active
       if (license.status !== 'active') {
-        return false;
+        return {
+          isValid: false,
+          reason: 'LICENSE_STATUS_NOT_ACTIVE',
+          user,
+          license,
+        };
       }
 
-      return true;
+      // Safety check in case wrong license is linked
+      if (
+        license.userId &&
+        license.userId.toString &&
+        license.userId.toString() !== normalizedUserId
+      ) {
+        return {
+          isValid: false,
+          reason: 'LICENSE_USER_MISMATCH',
+          user,
+          license,
+        };
+      }
+
+      return {
+        isValid: true,
+        reason: 'VALID',
+        user,
+        license,
+      };
     } catch (error) {
       console.error('Error checking active license:', error);
-      return false;
+      return {
+        isValid: false,
+        reason: 'LICENSE_CHECK_ERROR',
+        error: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 
@@ -3000,8 +3060,40 @@ export class ProductListingsService {
     // Check if user is an admin - admins don't need license validation
     const userIsAdmin = await this.isAdmin(sellerId);
     if (!userIsAdmin) {
-      const hasValidLicense = await this.hasActiveLicense(sellerId);
-      if (!hasValidLicense) {
+      const licenseValidation = await this.getActiveLicenseValidation(sellerId);
+      if (!licenseValidation.isValid) {
+        const user = licenseValidation.user as any;
+        const license = licenseValidation.license as any;
+        console.warn(
+          '[createListingStage1] License validation failed',
+          JSON.stringify({
+            sellerId,
+            reason: licenseValidation.reason,
+            error: licenseValidation.error,
+            now: new Date().toISOString(),
+            user: user
+              ? {
+                  id: user?._id?.toString?.() ?? user?._id,
+                  role: user?.role,
+                  status: user?.status,
+                  activeLicenseId:
+                    user?.activeLicense?._id?.toString?.() ??
+                    user?.activeLicense?.toString?.() ??
+                    user?.activeLicense,
+                }
+              : null,
+            activeLicense: license
+              ? {
+                  id: license?._id?.toString?.() ?? license?._id,
+                  userId: license?.userId?.toString?.() ?? license?.userId,
+                  type: license?.type,
+                  status: license?.status,
+                  issueDate: license?.issueDate,
+                  expiryDate: license?.expiryDate,
+                }
+              : null,
+          }),
+        );
         throw new ForbiddenException(
           'Valid active license required to create product listings',
         );

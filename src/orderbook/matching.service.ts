@@ -16,6 +16,8 @@ import { StorageUnitService } from '../storage/storage-unit.service';
 import { TransactionsService } from '../transactions/transactions.service';
 import { ActiveSku } from '../products/schemas/active-sku.schema';
 import { UserAddressesService } from '../user-addresses/user-addresses.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 
 @Injectable()
 export class MatchingService {
@@ -36,6 +38,7 @@ export class MatchingService {
     @Inject(forwardRef(() => OrderbookGateway))
     private orderbookGateway: OrderbookGateway,
     private transactionsService: TransactionsService,
+    private notificationsService: NotificationsService,
   ) {}
 
   async placeOrder(orderDto: CreateOrderDto) {
@@ -472,6 +475,62 @@ export class MatchingService {
         });
       } catch (error) {
         console.error('Failed to log order filled transaction:', error);
+      }
+
+      // Notify both buyer and seller when trade is matched
+      try {
+        const tradeValue = price * quantity;
+        const buyerModel =
+          ((actualBuyOrder.userModel as 'User' | 'Admin') || 'User') ===
+          'Admin'
+            ? 'Admin'
+            : 'User';
+        const sellerModel =
+          ((actualSellOrder.userModel as 'User' | 'Admin') || 'User') ===
+          'Admin'
+            ? 'Admin'
+            : 'User';
+
+        await Promise.all([
+          this.notificationsService.createSystem({
+            recipientId: actualBuyOrder.userId.toString(),
+            recipientModel: buyerModel,
+            title: 'Trade Executed',
+            message: `Buy order filled: ${quantity} ${trade.symbol} @ $${price} (Total: $${tradeValue.toFixed(
+              2,
+            )})`,
+            type: NotificationType.SUCCESS,
+            metadata: {
+              tradeId: trade._id.toString(),
+              orderId: actualBuyOrder._id.toString(),
+              side: 'BUY',
+              symbol: trade.symbol,
+              price,
+              quantity,
+              value: tradeValue,
+            },
+          }),
+          this.notificationsService.createSystem({
+            recipientId: actualSellOrder.userId.toString(),
+            recipientModel: sellerModel,
+            title: 'Trade Executed',
+            message: `Sell order filled: ${quantity} ${trade.symbol} @ $${price} (Total: $${tradeValue.toFixed(
+              2,
+            )})`,
+            type: NotificationType.SUCCESS,
+            metadata: {
+              tradeId: trade._id.toString(),
+              orderId: actualSellOrder._id.toString(),
+              side: 'SELL',
+              symbol: trade.symbol,
+              price,
+              quantity,
+              value: tradeValue,
+            },
+          }),
+        ]);
+      } catch (error) {
+        console.error('Failed to create trade notifications:', error);
       }
 
       // Confirm the sale: listing-based (onOrderFilled) or legacy (confirmSale)

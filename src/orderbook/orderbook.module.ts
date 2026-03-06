@@ -31,6 +31,7 @@ import { DispatchModule } from '../dispatch/dispatch.module';
 import { TransactionsModule } from '../transactions/transactions.module';
 import { ActiveSku, ActiveSkuSchema } from '../products/schemas/active-sku.schema';
 import { UserAddressesModule } from '../user-addresses/user-addresses.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { UserAddressesModule } from '../user-addresses/user-addresses.module';
     UserAddressesModule, // Import UserAddressesModule to access UserAddressesService
     DispatchModule, // Import DispatchModule to access DispatchService
     TransactionsModule, // Import TransactionsModule to log order transactions
+    NotificationsModule,
   ],
   providers: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
   controllers: [OrderbookController, MarketplaceController],

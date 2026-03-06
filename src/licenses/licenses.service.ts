@@ -25,21 +25,55 @@ export class LicensesService {
     @InjectModel(User.name) private userModel: Model<User>,
   ) {}
 
+  /**
+   * "Valid active" means status is ACTIVE and not expired.
+   * Some legacy records may not have expiryDate; keep them eligible.
+   */
+  private validActiveLicenseClause() {
+    return {
+      status: LicenseStatus.ACTIVE,
+      $or: [
+        { expiryDate: { $exists: false } },
+        { expiryDate: null },
+        { expiryDate: { $gt: new Date() } },
+      ],
+    };
+  }
+
+  // Normalize stale data: if a license is ACTIVE but expiryDate is in the past, mark it EXPIRED.
+  private async normalizeExpiredActiveLicenses(userId?: string): Promise<void> {
+    const query: any = {
+      status: LicenseStatus.ACTIVE,
+      expiryDate: { $lt: new Date() },
+    };
+    if (userId) {
+      query.userId = new Types.ObjectId(userId);
+    }
+
+    const result = await this.licenseModel.updateMany(query, {
+      status: LicenseStatus.EXPIRED,
+    });
+
+    if ((result.modifiedCount ?? 0) > 0 && userId) {
+      await this.setMostRecentActiveLicense(userId);
+    }
+  }
+
   async create(
     createLicenseDto: CreateLicenseDto,
     userId: string,
   ): Promise<License> {
-    // Check if user already has any active license (only one license allowed at a time)
-    const existingActiveLicense = await this.licenseModel.findOne({
-      userId: new Types.ObjectId(userId),
-      status: LicenseStatus.ACTIVE,
-    });
+    // Normalize stale records first
+    await this.normalizeExpiredActiveLicenses(userId);
 
-    if (existingActiveLicense) {
-      throw new ConflictException(
-        `User already has an active license. Only one license is allowed at a time.`,
-      );
-    }
+    // Purchase always overwrites current active license.
+    await this.licenseModel.updateMany(
+      {
+        userId: new Types.ObjectId(userId),
+        status: LicenseStatus.ACTIVE,
+      },
+      { status: LicenseStatus.EXPIRED },
+    );
 
     const license = new this.licenseModel({
       ...createLicenseDto,
@@ -60,10 +94,10 @@ export class LicensesService {
     upgradeLicenseDto: UpgradeLicenseDto,
     userId: string,
   ): Promise<License> {
-    // Find the user's current active license
+    // Find the user's current valid active license
     const existingActiveLicense = await this.licenseModel.findOne({
       userId: new Types.ObjectId(userId),
-      status: LicenseStatus.ACTIVE,
+      ...this.validActiveLicenseClause(),
     });
 
     if (!existingActiveLicense) {
@@ -285,6 +319,8 @@ export class LicensesService {
     userId: string,
     requiredType?: LicenseType,
   ): Promise<boolean> {
+    await this.normalizeExpiredActiveLicenses(userId);
+
     const query: any = {
       userId: new Types.ObjectId(userId),
       status: LicenseStatus.ACTIVE,
@@ -303,6 +339,8 @@ export class LicensesService {
 
   // Get user's active licenses
   async getActiveLicenses(userId: string): Promise<License[]> {
+    await this.normalizeExpiredActiveLicenses(userId);
+
     return this.licenseModel
       .find({
         userId: new Types.ObjectId(userId),
@@ -365,17 +403,17 @@ export class LicensesService {
       throw new NotFoundException('Target user not found');
     }
 
-    // Check if user already has any active license (only one license allowed at a time)
-    const existingActiveLicense = await this.licenseModel.findOne({
-      userId: new Types.ObjectId(userId),
-      status: LicenseStatus.ACTIVE,
-    });
+    // Normalize stale records first
+    await this.normalizeExpiredActiveLicenses(userId);
 
-    if (existingActiveLicense) {
-      throw new ConflictException(
-        `User already has an active license. Only one license is allowed at a time.`,
-      );
-    }
+    // Admin grant also overwrites current active license.
+    await this.licenseModel.updateMany(
+      {
+        userId: new Types.ObjectId(userId),
+        status: LicenseStatus.ACTIVE,
+      },
+      { status: LicenseStatus.EXPIRED },
+    );
 
     const license = new this.licenseModel({
       type,

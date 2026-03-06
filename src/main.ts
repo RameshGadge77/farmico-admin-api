@@ -1,8 +1,20 @@
+import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import * as dns from 'node:dns';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
+  const configuredDnsServers = process.env.DNS_SERVERS
+    ?.split(',')
+    .map((server) => server.trim())
+    .filter(Boolean);
+
+  if (configuredDnsServers && configuredDnsServers.length > 0) {
+    dns.setServers(configuredDnsServers);
+    console.log(`Using custom DNS servers: ${configuredDnsServers.join(', ')}`);
+  }
+
   const app = await NestFactory.create(AppModule, {
     bodyParser: true,
     logger: ['error', 'warn'],
@@ -40,8 +52,8 @@ async function bootstrap() {
     credentials: true, // keep true if using cookies / auth headers
   });
 
-  await app.listen(5000, '0.0.0.0');
-  console.log(`Server running on http://localhost:5000`);
+  await app.listen(3000, '0.0.0.0');
+  console.log(`Server running on http://localhost:3000`);
 }
 
 bootstrap();
