@@ -50,7 +50,7 @@ export class JwtUserStrategy extends PassportStrategy(Strategy, 'jwt-user') {
     // console.log('✅ User validated successfully with status:', user.status);
     const userId = user.id ?? user._id?.toString();
     const result = { ...user.toObject(), sub: userId };
-    console.log({ user: result });
+    // console.log({ user: result });
     return result;
   }
 }
