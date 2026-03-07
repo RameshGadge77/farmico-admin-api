@@ -14,6 +14,7 @@ import {
 import { FundsService } from './funds.service';
 import { FundsController } from './funds.controller';
 import { TransactionsModule } from '../transactions/transactions.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { TransactionsModule } from '../transactions/transactions.module';
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
     ]),
     TransactionsModule,
+    NotificationsModule,
   ],
   controllers: [FundsController],
   providers: [FundsService],

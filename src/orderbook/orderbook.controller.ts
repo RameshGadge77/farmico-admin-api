@@ -2384,6 +2384,7 @@ export class OrderbookController {
       const todaysSellOrders = await this.orderModel.find({
         userId: sellerObjectId,
         side: 'SELL',
+        entryType: { $ne: 'FILLED_SNAPSHOT' },
         createdAt: { $gte: todayStart, $lte: todayEnd },
       });
 
@@ -2467,6 +2468,7 @@ export class OrderbookController {
       const sellOrders = await this.orderModel.find({
         userId: sellerObjectId,
         side: 'SELL',
+        entryType: { $ne: 'FILLED_SNAPSHOT' },
       });
 
       if (sellOrders.length === 0) {
@@ -2568,6 +2570,7 @@ export class OrderbookController {
       const sellOrders = await this.orderModel.find({
         userId: sellerObjectId,
         side: 'SELL',
+        entryType: { $ne: 'FILLED_SNAPSHOT' },
       });
 
       const now = new Date();
@@ -2845,6 +2848,7 @@ export class OrderbookController {
       const buyOrders = await this.orderModel.find({
         userId: buyerObjectId,
         side: 'BUY',
+        entryType: { $ne: 'FILLED_SNAPSHOT' },
       });
 
       if (buyOrders.length === 0) {
@@ -2967,6 +2971,7 @@ export class OrderbookController {
       const todaysBuyOrders = await this.orderModel.find({
         userId: buyerObjectId,
         side: 'BUY',
+        entryType: { $ne: 'FILLED_SNAPSHOT' },
         createdAt: { $gte: todayStart, $lte: todayEnd },
       });
 
@@ -3076,6 +3081,7 @@ export class OrderbookController {
       const buyOrders = await this.orderModel.find({
         userId: buyerObjectId,
         side: 'BUY',
+        entryType: { $ne: 'FILLED_SNAPSHOT' },
       });
 
       const now = new Date();

@@ -23,18 +23,22 @@ import { Role } from 'src/common/roles.enum';
 export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
+  private resolveUserId(req: any) {
+    return req.user?._id || req.user?.sub;
+  }
+
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   create(@Body() createDto: CreateNotificationDto, @Request() req: any) {
-    return this.notificationsService.create(createDto, req.user._id);
+    return this.notificationsService.create(createDto, this.resolveUserId(req));
   }
 
   @Get('my')
   @UseGuards(JwtUserAuthGuard)
   getMy(@Request() req: any, @Query() filters: NotificationFilterDto) {
     return this.notificationsService.getMyNotifications(
-      req.user._id,
+      this.resolveUserId(req),
       'User',
       filters,
     );
@@ -44,7 +48,7 @@ export class NotificationsController {
   @UseGuards(JwtAuthGuard)
   getAdminMy(@Request() req: any, @Query() filters: NotificationFilterDto) {
     return this.notificationsService.getMyNotifications(
-      req.user._id,
+      this.resolveUserId(req),
       'Admin',
       filters,
     );
@@ -53,36 +57,36 @@ export class NotificationsController {
   @Get('my/unread-count')
   @UseGuards(JwtUserAuthGuard)
   getMyUnreadCount(@Request() req: any) {
-    return this.notificationsService.getUnreadCount(req.user._id, 'User');
+    return this.notificationsService.getUnreadCount(this.resolveUserId(req), 'User');
   }
 
   @Get('admin/my/unread-count')
   @UseGuards(JwtAuthGuard)
   getAdminUnreadCount(@Request() req: any) {
-    return this.notificationsService.getUnreadCount(req.user._id, 'Admin');
+    return this.notificationsService.getUnreadCount(this.resolveUserId(req), 'Admin');
   }
 
   @Patch('my/:id/read')
   @UseGuards(JwtUserAuthGuard)
   markMyAsRead(@Param('id') id: string, @Request() req: any) {
-    return this.notificationsService.markAsRead(id, req.user._id, 'User');
+    return this.notificationsService.markAsRead(id, this.resolveUserId(req), 'User');
   }
 
   @Patch('admin/my/:id/read')
   @UseGuards(JwtAuthGuard)
   markAdminAsRead(@Param('id') id: string, @Request() req: any) {
-    return this.notificationsService.markAsRead(id, req.user._id, 'Admin');
+    return this.notificationsService.markAsRead(id, this.resolveUserId(req), 'Admin');
   }
 
   @Patch('my/read-all')
   @UseGuards(JwtUserAuthGuard)
   markMyAllAsRead(@Request() req: any) {
-    return this.notificationsService.markAllAsRead(req.user._id, 'User');
+    return this.notificationsService.markAllAsRead(this.resolveUserId(req), 'User');
   }
 
   @Patch('admin/my/read-all')
   @UseGuards(JwtAuthGuard)
   markAdminAllAsRead(@Request() req: any) {
-    return this.notificationsService.markAllAsRead(req.user._id, 'Admin');
+    return this.notificationsService.markAllAsRead(this.resolveUserId(req), 'Admin');
   }
 }

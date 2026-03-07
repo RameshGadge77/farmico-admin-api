@@ -28,6 +28,8 @@ import {
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
 import { TransactionsService } from '../transactions/transactions.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 
 @Injectable()
 export class ProductListingsService {
@@ -46,6 +48,7 @@ export class ProductListingsService {
     @Inject(forwardRef(() => SellerInventoryService))
     private sellerInventoryService: SellerInventoryService,
     private transactionsService: TransactionsService,
+    private notificationsService: NotificationsService,
   ) {}
 
   private maskTransactionId(id: string): string {
@@ -220,6 +223,39 @@ export class ProductListingsService {
     }
 
     return null;
+  }
+
+  private async notifyInventoryAdded(
+    sellerId: string,
+    sellerModel: 'User' | 'Admin',
+    productName: string,
+    quantity: number,
+    listingId: string,
+    skuId?: string,
+  ) {
+    await this.notificationsService.publishSafe({
+      recipientId: sellerId,
+      recipientModel: sellerModel,
+      title: 'Inventory Added',
+      message: `New inventory added successfully for ${productName}. ${quantity} units are now available.`,
+      type: NotificationType.SUCCESS,
+      channels: ['in_app', 'push'],
+      metadata: {
+        listingId,
+        productName,
+        quantity,
+        skuId,
+      },
+      push: {
+        title: 'Inventory Added',
+        body: `New inventory added successfully for ${productName}.`,
+        data: {
+          event: 'inventory_added',
+          listingId,
+          skuId,
+        },
+      },
+    });
   }
 
   private async validateAvailableUnits(
@@ -422,6 +458,15 @@ export class ProductListingsService {
     await this.populateSeller(listingObj);
     await this.populateCreatedBy(listingObj);
 
+    await this.notifyInventoryAdded(
+      sellerId,
+      userIsAdmin ? 'Admin' : 'User',
+      product.name,
+      createListingDto.availableUnits,
+      savedListing._id.toString(),
+      savedListing.skuId,
+    );
+
     return listingObj;
   }
 
@@ -571,6 +616,15 @@ export class ProductListingsService {
       .populate('storageUnit', 'name location city')
       .exec();
 
+    await this.notifyInventoryAdded(
+      sellerId,
+      userIsAdmin ? 'Admin' : 'User',
+      product.name,
+      listingQuantity,
+      savedListing._id.toString(),
+      savedListing.skuId,
+    );
+
     return populatedListing;
   }
 
@@ -719,6 +773,15 @@ export class ProductListingsService {
       .populate('productId', 'name category qualityType packagingType')
       .populate('storageUnit', 'name location city')
       .exec();
+
+    await this.notifyInventoryAdded(
+      sellerId,
+      userIsAdmin ? 'Admin' : 'User',
+      product.name,
+      listingQuantity,
+      savedListing._id.toString(),
+      savedListing.skuId,
+    );
 
     return populatedListing;
   }

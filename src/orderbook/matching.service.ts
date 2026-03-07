@@ -15,9 +15,11 @@ import { OrderStatusService } from '../order-status/order-status.service';
 import { StorageUnitService } from '../storage/storage-unit.service';
 import { TransactionsService } from '../transactions/transactions.service';
 import { ActiveSku } from '../products/schemas/active-sku.schema';
+import { Product } from '../products/schemas/product.schema';
 import { UserAddressesService } from '../user-addresses/user-addresses.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
+import { Watchlist } from '../schemas/watchlist.schema';
 
 @Injectable()
 export class MatchingService {
@@ -27,6 +29,8 @@ export class MatchingService {
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
+    @InjectModel(Product.name) private productModel: Model<Product>,
+    @InjectModel(Watchlist.name) private watchlistModel: Model<Watchlist>,
     private productMarketService: ProductMarketService,
     private sellerInventoryService: SellerInventoryService,
     private productListingsService: ProductListingsService,
@@ -40,6 +44,112 @@ export class MatchingService {
     private transactionsService: TransactionsService,
     private notificationsService: NotificationsService,
   ) {}
+
+  private async notifyOrderPlaced(order: any) {
+    const recipientModel: 'User' | 'Admin' =
+      ((order.userModel as 'User' | 'Admin') || 'User') === 'Admin'
+        ? 'Admin'
+        : 'User';
+
+    await this.notificationsService.publishSafe({
+      recipientId: order.userId.toString(),
+      recipientModel,
+      title: 'Order Placed',
+      message: `Your order has been placed successfully for ${order.quantity} ${order.symbol}${order.price ? ` @ $${order.price}` : ''}.`,
+      type: NotificationType.SUCCESS,
+      channels: ['in_app', 'push'],
+      metadata: {
+        orderId: order._id.toString(),
+        side: order.side,
+        orderType: order.orderType,
+        symbol: order.symbol,
+        quantity: order.quantity,
+        price: order.price,
+      },
+      push: {
+        title: 'Order Placed',
+        body: `Your order has been placed successfully.`,
+        data: {
+          event: 'order_placed',
+          orderId: order._id.toString(),
+          symbol: order.symbol,
+        },
+      },
+    });
+  }
+
+  private async notifyWatchlistPriceDrop(
+    symbol: string,
+    previousPrice: number | null,
+    currentPrice: number,
+  ) {
+    if (previousPrice === null || currentPrice >= previousPrice) {
+      return;
+    }
+
+    const activeSkuQuery: any = { skuId: symbol };
+    if (Types.ObjectId.isValid(symbol)) {
+      activeSkuQuery.$or = [{ skuId: symbol }, { _id: new Types.ObjectId(symbol) }];
+    }
+
+    const activeSku = await this.activeSkuModel
+      .findOne(activeSkuQuery)
+      .select('_id skuId productId')
+      .lean();
+
+    if (!activeSku?._id) {
+      return;
+    }
+
+    const [watchlists, product] = await Promise.all([
+      this.watchlistModel
+        .find({ skus: activeSku._id })
+        .select('user')
+        .lean(),
+      this.productModel.findById(activeSku.productId).select('name').lean(),
+    ]);
+
+    if (!watchlists.length) {
+      return;
+    }
+
+    const productName = product?.name || symbol;
+    const dropAmount = Number((previousPrice - currentPrice).toFixed(2));
+    const uniqueUsers = Array.from(
+      new Set(watchlists.map((watchlist) => watchlist.user.toString())),
+    );
+
+    await Promise.all(
+      uniqueUsers.map((userId) => ({
+        recipientId: userId,
+        recipientModel: 'User' as const,
+        title: 'Price Dropped',
+        message: `Price dropped for ${productName} from $${previousPrice.toFixed(2)} to $${currentPrice.toFixed(2)}.`,
+        type: NotificationType.INFO,
+        metadata: {
+          skuId: activeSku.skuId,
+          productId: activeSku.productId.toString(),
+          previousPrice,
+          currentPrice,
+          dropAmount,
+        },
+      })).map((payload) =>
+        this.notificationsService.publishSafe({
+          ...payload,
+          channels: ['in_app', 'push'],
+          push: {
+            title: payload.title,
+            body: payload.message,
+            data: {
+              event: 'price_dropped',
+              skuId: activeSku.skuId,
+              productId: activeSku.productId.toString(),
+            },
+          },
+        }),
+      ),
+    );
+  }
 
   async placeOrder(orderDto: CreateOrderDto) {
     console.log('🛎️ New order received:', {
@@ -228,6 +338,8 @@ export class MatchingService {
         error.message,
       );
     }
+
+    await this.notifyOrderPlaced(order);
 
     return order;
   }
@@ -422,6 +534,9 @@ export class MatchingService {
         ),
       });
 
+      const previousPrice = await OrderBookManager.getLastTradedPrice(
+        trade.symbol,
+      );
       await OrderBookManager.setLastTradedPrice(trade.symbol, trade.price);
 
       // Process fund spending for the buyer
@@ -492,14 +607,15 @@ export class MatchingService {
             : 'User';
 
         await Promise.all([
-          this.notificationsService.createSystem({
+          this.notificationsService.publishSafe({
             recipientId: actualBuyOrder.userId.toString(),
             recipientModel: buyerModel,
-            title: 'Trade Executed',
-            message: `Buy order filled: ${quantity} ${trade.symbol} @ $${price} (Total: $${tradeValue.toFixed(
+            title: 'Order Matched',
+            message: `Your order has been matched with a seller for ${quantity} ${trade.symbol} @ $${price} (Total: $${tradeValue.toFixed(
               2,
-            )})`,
+            )}).`,
             type: NotificationType.SUCCESS,
+            channels: ['in_app', 'push'],
             metadata: {
               tradeId: trade._id.toString(),
               orderId: actualBuyOrder._id.toString(),
@@ -509,15 +625,26 @@ export class MatchingService {
               quantity,
               value: tradeValue,
             },
+            push: {
+              title: 'Order Matched',
+              body: `Your order has been matched with a seller.`,
+              data: {
+                event: 'order_matched',
+                tradeId: trade._id.toString(),
+                orderId: actualBuyOrder._id.toString(),
+                side: 'BUY',
+              },
+            },
           }),
-          this.notificationsService.createSystem({
+          this.notificationsService.publishSafe({
             recipientId: actualSellOrder.userId.toString(),
             recipientModel: sellerModel,
-            title: 'Trade Executed',
-            message: `Sell order filled: ${quantity} ${trade.symbol} @ $${price} (Total: $${tradeValue.toFixed(
+            title: 'Order Matched',
+            message: `Your order has been matched with a buyer for ${quantity} ${trade.symbol} @ $${price} (Total: $${tradeValue.toFixed(
               2,
-            )})`,
+            )}).`,
             type: NotificationType.SUCCESS,
+            channels: ['in_app', 'push'],
             metadata: {
               tradeId: trade._id.toString(),
               orderId: actualSellOrder._id.toString(),
@@ -527,8 +654,24 @@ export class MatchingService {
               quantity,
               value: tradeValue,
             },
+            push: {
+              title: 'Order Matched',
+              body: `Your order has been matched with a buyer.`,
+              data: {
+                event: 'order_matched',
+                tradeId: trade._id.toString(),
+                orderId: actualSellOrder._id.toString(),
+                side: 'SELL',
+              },
+            },
           }),
         ]);
+
+        await this.notifyWatchlistPriceDrop(
+          trade.skuId || trade.symbol,
+          previousPrice,
+          trade.price,
+        );
       } catch (error) {
         console.error('Failed to create trade notifications:', error);
       }
@@ -934,6 +1077,38 @@ export class MatchingService {
 
     if (order.status === 'FILLED' || order.status === 'CANCELLED') {
       throw new Error('Cannot cancel order in current status');
+    }
+
+    if (order.status === 'PARTIALLY_FILLED' && (order.filledQuantity || 0) > 0) {
+      const existingFilledSnapshot = await this.orderModel.findOne({
+        parentOrderId: order._id,
+        entryType: 'FILLED_SNAPSHOT',
+      });
+
+      if (!existingFilledSnapshot) {
+        await this.orderModel.create({
+          userId: order.userId,
+          userModel: order.userModel,
+          productId: order.productId,
+          productListingId: order.productListingId,
+          activeSkuId: order.activeSkuId,
+          parentOrderId: order._id,
+          entryType: 'FILLED_SNAPSHOT',
+          symbol: order.symbol,
+          skuId: order.skuId,
+          deliveryAddressId: order.deliveryAddressId,
+          grn: order.grn,
+          retained: order.retained,
+          dispatched: order.dispatched,
+          side: order.side,
+          orderType: order.orderType,
+          price: order.price,
+          quantity: order.filledQuantity,
+          status: 'FILLED',
+          filledQuantity: order.filledQuantity,
+          remainingQuantity: 0,
+        });
+      }
     }
 
     // Remove from orderbook

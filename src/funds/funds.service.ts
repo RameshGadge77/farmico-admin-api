@@ -17,6 +17,8 @@ import {
   ProcessFundRequestDto,
 } from '../users/fund-management.dto';
 import { TransactionsService } from '../transactions/transactions.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 
 export interface FundTransaction {
   ownerId: string;
@@ -41,6 +43,7 @@ export class FundsService {
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Product.name) private productModel: Model<Product>,
     private transactionsService: TransactionsService,
+    private notificationsService: NotificationsService,
   ) {}
 
   // Helper method to validate ObjectId format
@@ -584,9 +587,34 @@ export class FundsService {
     await fundRequest.save();
 
     const requesterName = user ? user.name : admin.name;
+    const requesterModel: 'User' | 'Admin' = user ? 'User' : 'Admin';
     console.log(
       `📝 Fund request created: $${requestFundsDto.amount} for ${requesterName}`,
     );
+
+    await this.notificationsService.publishSafe({
+      recipientId: userId,
+      recipientModel: requesterModel,
+      title: 'Balance Top-Up Requested',
+      message: `Your balance top-up request for $${requestFundsDto.amount.toFixed(2)} has been submitted and is pending approval.`,
+      type: NotificationType.INFO,
+      channels: ['in_app', 'push'],
+      metadata: {
+        fundRequestId: (fundRequest as any)._id?.toString?.(),
+        amount: requestFundsDto.amount,
+        purpose: requestFundsDto.purpose,
+        description: requestFundsDto.description,
+        status: 'PENDING',
+      },
+      push: {
+        title: 'Balance Top-Up Requested',
+        body: `Your top-up request is pending approval.`,
+        data: {
+          event: 'balance_topup_requested',
+          fundRequestId: (fundRequest as any)._id?.toString?.(),
+        },
+      },
+    });
 
     return fundRequest;
   }
@@ -696,8 +724,11 @@ export class FundsService {
 
     // If approved, add funds to user's account using new fund system
     if (processDto.action === 'APPROVED') {
+      const recipientId = (fundRequest.userId as any)._id
+        ? (fundRequest.userId as any)._id.toString()
+        : fundRequest.userId.toString();
       await this.approveFunds(
-        (fundRequest.userId as any)._id.toString(),
+        recipientId,
         fundRequest.requestedAmount,
         adminId,
         `Fund request approved: ${fundRequest.description}`,
@@ -719,6 +750,29 @@ export class FundsService {
       }
 
       console.log(`✅ Fund request approved and funds added to user account`);
+
+      await this.notificationsService.publishSafe({
+        recipientId,
+        recipientModel: 'User',
+        title: 'Balance Top-Up Approved',
+        message: `Your balance top-up request for $${fundRequest.requestedAmount.toFixed(2)} has been approved.`,
+        type: NotificationType.SUCCESS,
+        channels: ['in_app', 'push'],
+        metadata: {
+          fundRequestId: fundRequest._id.toString(),
+          amount: fundRequest.requestedAmount,
+          status: 'APPROVED',
+          adminComments: fundRequest.adminComments,
+        },
+        push: {
+          title: 'Balance Top-Up Approved',
+          body: `Your balance top-up request has been approved.`,
+          data: {
+            event: 'balance_topup_approved',
+            fundRequestId: fundRequest._id.toString(),
+          },
+        },
+      });
     }
 
     console.log(

@@ -9,18 +9,25 @@ import {
   CreateNotificationDto,
   NotificationFilterDto,
 } from './dto/notification.dto';
+import {
+  PublishNotificationInput,
+  PushNotificationJob,
+} from './notifications.types';
+import { NotificationQueueService } from './notification-queue.service';
 
 @Injectable()
 export class NotificationsService {
   constructor(
     @InjectModel(Notification.name)
     private notificationModel: Model<Notification>,
+    private readonly notificationQueueService: NotificationQueueService,
   ) {}
 
   async create(createDto: CreateNotificationDto, adminId: string) {
-    const notification = await this.notificationModel.create(
-      this.buildNotificationPayload(createDto, adminId),
-    );
+    const notification = await this.notificationModel.create({
+      ...this.buildNotificationPayload(createDto),
+      createdBy: new Types.ObjectId(adminId),
+    });
 
     return {
       success: true,
@@ -30,15 +37,71 @@ export class NotificationsService {
   }
 
   async createSystem(createDto: CreateNotificationDto) {
-    const notification = await this.notificationModel.create(
-      this.buildNotificationPayload(createDto),
-    );
+    const result = await this.publish({
+      ...createDto,
+      channels: ['in_app'],
+    });
 
     return {
       success: true,
       message: 'Notification created successfully',
-      data: notification,
+      data: result.notification,
     };
+  }
+
+  async createSystemSafe(createDto: CreateNotificationDto) {
+    try {
+      return await this.createSystem(createDto);
+    } catch (error) {
+      console.error('Failed to create system notification:', error?.message);
+      return null;
+    }
+  }
+
+  async createBulkSystemSafe(createDtos: CreateNotificationDto[]) {
+    return Promise.all(
+      createDtos.map((createDto) => this.createSystemSafe(createDto)),
+    );
+  }
+
+  async publish(input: PublishNotificationInput) {
+    const channels = input.channels?.length ? input.channels : ['in_app'];
+    const notification = await this.notificationModel.create(
+      this.buildNotificationPayload(input),
+    );
+
+    if (channels.includes('push')) {
+      const pushJob: PushNotificationJob = {
+        notificationId: notification._id.toString(),
+        recipientId: input.recipientId,
+        recipientModel: input.recipientModel,
+        title: input.push?.title || input.title,
+        body: input.push?.body || input.message,
+        data: {
+          notificationId: notification._id.toString(),
+          type: input.type || NotificationType.INFO,
+          ...input.metadata,
+          ...input.push?.data,
+        },
+        attemptsMade: 0,
+      };
+
+      await this.notificationQueueService.enqueuePush(pushJob);
+    }
+
+    return {
+      success: true,
+      notification,
+    };
+  }
+
+  async publishSafe(input: PublishNotificationInput) {
+    try {
+      return await this.publish(input);
+    } catch (error) {
+      console.error('Failed to publish notification:', error?.message);
+      return null;
+    }
   }
 
   async getMyNotifications(
@@ -147,10 +210,9 @@ export class NotificationsService {
   }
 
   private buildNotificationPayload(
-    createDto: CreateNotificationDto,
-    adminId?: string,
+    createDto: CreateNotificationDto | PublishNotificationInput,
   ) {
-    const payload: any = {
+    return {
       recipientId: new Types.ObjectId(createDto.recipientId),
       recipientModel: createDto.recipientModel,
       title: createDto.title,
@@ -158,11 +220,5 @@ export class NotificationsService {
       type: createDto.type || NotificationType.INFO,
       metadata: createDto.metadata,
     };
-
-    if (adminId) {
-      payload.createdBy = new Types.ObjectId(adminId);
-    }
-
-    return payload;
   }
 }

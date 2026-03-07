@@ -20,6 +20,16 @@ export class Order extends Document {
   @Prop({ type: Types.ObjectId, ref: 'ActiveSku', required: false })
   activeSkuId?: Types.ObjectId;
 
+  @Prop({ type: Types.ObjectId, ref: 'Order', required: false })
+  parentOrderId?: Types.ObjectId;
+
+  @Prop({
+    type: String,
+    enum: ['PRIMARY', 'FILLED_SNAPSHOT'],
+    default: 'PRIMARY',
+  })
+  entryType: 'PRIMARY' | 'FILLED_SNAPSHOT';
+
   // Trading symbol for this order (currently the listing skuId)
   @Prop({ type: String, required: false })
   symbol?: string;
@@ -77,3 +87,4 @@ export const OrderSchema = SchemaFactory.createForClass(Order);
 OrderSchema.index({ symbol: 1 });
 OrderSchema.index({ skuId: 1 });
 OrderSchema.index({ activeSkuId: 1 });
+OrderSchema.index({ parentOrderId: 1, entryType: 1 });

@@ -39,6 +39,7 @@ import {
 import { Trade, TradeSchema } from '../orderbook/trade.schema';
 import { TransactionsModule } from '../transactions/transactions.module';
 import { Order, OrderSchema } from '../orderbook/order.schema';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { Order, OrderSchema } from '../orderbook/order.schema';
     LicensesModule,
     ProductAttributesModule,
     TransactionsModule,
+    NotificationsModule,
   ],
   controllers: [
     ProductsController,

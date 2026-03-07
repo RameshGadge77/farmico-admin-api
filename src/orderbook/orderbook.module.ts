@@ -32,6 +32,7 @@ import { TransactionsModule } from '../transactions/transactions.module';
 import { ActiveSku, ActiveSkuSchema } from '../products/schemas/active-sku.schema';
 import { UserAddressesModule } from '../user-addresses/user-addresses.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { Watchlist, WatchlistSchema } from '../schemas/watchlist.schema';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: User.name, schema: UserSchema },
       { name: Admin.name, schema: AdminSchema },
       { name: ActiveSku.name, schema: ActiveSkuSchema },
+      { name: Watchlist.name, schema: WatchlistSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
