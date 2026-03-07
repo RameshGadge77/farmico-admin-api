@@ -136,6 +136,7 @@ export class PriceGateway {
         lastTradeAt: (lastTrade as any)?.createdAt ?? null,
       };
 
+      console.log('sku_price_snapshot', payload);
       client.emit('sku_price_snapshot', payload);
       return payload;
     } catch (error) {
