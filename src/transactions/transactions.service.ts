@@ -685,8 +685,7 @@ export class TransactionsService {
       .populate('productListingId')
       .populate('orderId')
       .populate('fundRequestId')
-      .populate('approvedBy', 'name email')
-      .lean();
+      .populate('approvedBy', 'name email');
 
     if (!transaction) {
       throw new NotFoundException('Transaction not found');
