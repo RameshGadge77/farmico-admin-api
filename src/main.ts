@@ -52,8 +52,8 @@ async function bootstrap() {
     credentials: true, // keep true if using cookies / auth headers
   });
 
-  await app.listen(3000, '0.0.0.0');
-  console.log(`Server running on http://localhost:3000`);
+  await app.listen(5000, '0.0.0.0');
+  console.log(`Server running on http://localhost:5000`);
 }
 
 bootstrap();
