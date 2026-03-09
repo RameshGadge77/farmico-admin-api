@@ -52,7 +52,7 @@ async function bootstrap() {
     credentials: true, // keep true if using cookies / auth headers
   });
 
-  await app.listen(3000, '0.0.0.0');
+  await app.listen(process.env.PORT || 3000, '0.0.0.0');
   console.log(`Server running on http://localhost:5000`);
 }
 
