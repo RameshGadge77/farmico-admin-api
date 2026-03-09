@@ -273,7 +273,8 @@ export class UsersService {
     } else if (resolvedAddress) {
       // update-info is used during profile creation; for existing users with
       // addresses, we should not retroactively mark an older default address as personal.
-      const existingAddresses = await this.userAddressesService.listByUser(userId);
+      const existingAddresses =
+        await this.userAddressesService.listByUser(userId);
 
       if (!existingAddresses || existingAddresses.length === 0) {
         // First address becomes default and is considered the "personal" profile address.
@@ -1042,7 +1043,7 @@ export class UsersService {
     profilePictureUrl: string,
   ): Promise<User> {
     const user = await this.userModel.findById(userId);
-    
+
     if (!user) {
       throw new NotFoundException('User not found');
     }
@@ -1271,11 +1272,11 @@ export class UsersService {
       panNumber: !!user.panNumber?.trim(),
       gstNumber: !!user.gstNumber?.trim(),
       companyName: !!user.companyName?.trim(),
-      address:
-        !!user.address &&
-        !!user.address.address?.trim() &&
-        !!user.address.state?.trim() &&
-        !!user.address.pincode?.trim(),
+      // address:
+      //   user.address &&
+      //   user.address.line1?.trim() &&
+      //   user.address.city?.trim() &&
+      //   user.address.country?.trim(),
     };
 
     const detailsCompleted = Object.values(detailFields).filter(Boolean).length;
@@ -1287,9 +1288,9 @@ export class UsersService {
       detailFields.email &&
       detailFields.dateOfBirth &&
       detailFields.designation &&
-      detailFields.companyName 
-      // &&
-      // detailFields.address;
+      detailFields.companyName;
+    // &&
+    // detailFields.address;
 
     // Business details: pan and gst
     const businessDetailsComplete =
