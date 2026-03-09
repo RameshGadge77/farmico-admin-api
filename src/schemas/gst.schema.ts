@@ -64,8 +64,8 @@ export class Gst extends Document {
   @Prop()
   e_kyc: string;
 
-  @Prop()
-  filing_status: string;
+  @Prop({ type: [Object], default: [] })
+  filing_status: Array<Record<string, any>>;
 
   @Prop()
   nature_of_core_business_activities: string;

@@ -89,12 +89,10 @@ export class UsersService {
     }
 
     return {
-      line1: gstRecord.address || '',
-      line2: gstRecord.place || '',
-      city: gstRecord.place || '',
+      address: gstRecord.address || '',
+      place: gstRecord.place || '',
       state: gstRecord.state || '',
-      country: 'India',
-      postalCode: gstRecord.pincode ? String(gstRecord.pincode) : '',
+      pincode: gstRecord.pincode ? String(gstRecord.pincode) : '',
     };
   }
 
@@ -115,6 +113,19 @@ export class UsersService {
     }
 
     return fallbackAddress ?? null;
+  }
+
+  private async syncUserAddressFromGst(userId: string, gstNumber?: string) {
+    if (!gstNumber?.trim()) {
+      return null;
+    }
+
+    const gstAddress = await this.getAddressFromGstRecord(userId, gstNumber);
+    await this.userModel.findByIdAndUpdate(userId, {
+      $set: { address: gstAddress },
+    });
+
+    return gstAddress;
   }
 
   async register(registerUserDto: RegisterUserDto): Promise<User> {
@@ -158,7 +169,12 @@ export class UsersService {
         address,
       );
 
-      if (resolvedAddress) {
+      if (updateData.gstNumber ?? existingUser.gstNumber) {
+        await this.syncUserAddressFromGst(
+          updatedUser._id.toString(),
+          updateData.gstNumber ?? existingUser.gstNumber,
+        );
+      } else if (resolvedAddress) {
         await this.userAddressesService.upsertDefaultAddress(
           updatedUser._id.toString(),
           { ...resolvedAddress, personal: true },
@@ -185,7 +201,12 @@ export class UsersService {
       address,
     );
 
-    if (resolvedAddress) {
+    if (savedUser.gstNumber) {
+      await this.syncUserAddressFromGst(
+        savedUser._id.toString(),
+        savedUser.gstNumber,
+      );
+    } else if (resolvedAddress) {
       await this.userAddressesService.upsertDefaultAddress(
         savedUser._id.toString(),
         { ...resolvedAddress, personal: true },
@@ -244,7 +265,12 @@ export class UsersService {
       address,
     );
 
-    if (resolvedAddress) {
+    if (updateData.gstNumber ?? existingUser.gstNumber) {
+      await this.syncUserAddressFromGst(
+        userId,
+        updateData.gstNumber ?? existingUser.gstNumber,
+      );
+    } else if (resolvedAddress) {
       // update-info is used during profile creation; for existing users with
       // addresses, we should not retroactively mark an older default address as personal.
       const existingAddresses = await this.userAddressesService.listByUser(userId);
@@ -304,7 +330,12 @@ export class UsersService {
       address,
     );
 
-    if (resolvedAddress) {
+    if (savedUser.gstNumber) {
+      await this.syncUserAddressFromGst(
+        savedUser._id.toString(),
+        savedUser.gstNumber,
+      );
+    } else if (resolvedAddress) {
       await this.userAddressesService.upsertDefaultAddress(
         savedUser._id.toString(),
         { ...resolvedAddress, personal: true },
@@ -549,7 +580,12 @@ export class UsersService {
       address,
     );
 
-    if (resolvedAddress) {
+    if (updateUserData.gstNumber ?? user.gstNumber) {
+      await this.syncUserAddressFromGst(
+        user._id.toString(),
+        updateUserData.gstNumber ?? user.gstNumber,
+      );
+    } else if (resolvedAddress) {
       await this.userAddressesService.upsertDefaultAddress(
         user._id.toString(),
         { ...resolvedAddress, personal: true },
@@ -1199,6 +1235,7 @@ export class UsersService {
         role: user.role,
         status: user.status,
         profileCompleted: user.profileCompleted,
+        address: user.address ?? null,
         addresses,
         defaultAddress: addresses.find((addr) => addr.isDefault) || null,
         documents: user.documents,
@@ -1223,9 +1260,6 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    const defaultAddress = await this.userAddressesService.getDefaultByUser(
-      userId,
-    );
 
     // Detail fields (excluding aadhar; fullName used, not name)
     const detailFields = {
@@ -1237,10 +1271,10 @@ export class UsersService {
       gstNumber: !!user.gstNumber?.trim(),
       companyName: !!user.companyName?.trim(),
       address:
-        !!defaultAddress &&
-        !!defaultAddress.line1?.trim() &&
-        !!defaultAddress.city?.trim() &&
-        !!defaultAddress.country?.trim(),
+        !!user.address &&
+        !!user.address.address?.trim() &&
+        !!user.address.state?.trim() &&
+        !!user.address.pincode?.trim(),
     };
 
     const detailsCompleted = Object.values(detailFields).filter(Boolean).length;
@@ -1252,8 +1286,9 @@ export class UsersService {
       detailFields.email &&
       detailFields.dateOfBirth &&
       detailFields.designation &&
-      detailFields.companyName &&
-      detailFields.address;
+      detailFields.companyName 
+      // &&
+      // detailFields.address;
 
     // Business details: pan and gst
     const businessDetailsComplete =

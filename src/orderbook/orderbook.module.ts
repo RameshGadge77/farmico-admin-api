@@ -30,6 +30,7 @@ import { PriceGateway } from './price.gateway';
 import { DispatchModule } from '../dispatch/dispatch.module';
 import { TransactionsModule } from '../transactions/transactions.module';
 import { ActiveSku, ActiveSkuSchema } from '../products/schemas/active-sku.schema';
+import { SKU, SKUSchema } from '../products/schemas/sku.schema';
 import { UserAddressesModule } from '../user-addresses/user-addresses.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { Watchlist, WatchlistSchema } from '../schemas/watchlist.schema';
@@ -45,6 +46,7 @@ import { Watchlist, WatchlistSchema } from '../schemas/watchlist.schema';
       { name: User.name, schema: UserSchema },
       { name: Admin.name, schema: AdminSchema },
       { name: ActiveSku.name, schema: ActiveSkuSchema },
+      { name: SKU.name, schema: SKUSchema },
       { name: Watchlist.name, schema: WatchlistSchema },
     ]),
     JwtModule.registerAsync({

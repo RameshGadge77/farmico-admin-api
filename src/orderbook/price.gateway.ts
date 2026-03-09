@@ -4,6 +4,8 @@ import {
   SubscribeMessage,
   MessageBody,
   ConnectedSocket,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -20,7 +22,7 @@ import { Order } from './order.schema';
   },
   namespace: '/price',
 })
-export class PriceGateway {
+export class PriceGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
@@ -30,10 +32,11 @@ export class PriceGateway {
   constructor(
     @InjectModel(Trade.name) private readonly tradeModel: Model<Trade>,
     @InjectModel(Order.name) private readonly orderModel: Model<Order>,
-  ) {}
+  ) { }
 
   // Called when a new client connects
   handleConnection(client: Socket) {
+    console.log({ client: "client connecting to price gateway" });
     void client;
   }
 
@@ -102,9 +105,9 @@ export class PriceGateway {
 
       const availableQuantity = lowestSellOrder
         ? Number(
-            lowestSellOrder.remainingQuantity ??
-              lowestSellOrder.quantity - (lowestSellOrder.filledQuantity || 0),
-          )
+          lowestSellOrder.remainingQuantity ??
+          lowestSellOrder.quantity - (lowestSellOrder.filledQuantity || 0),
+        )
         : 0;
 
       const listingId = lowestSellOrder?.productListingId

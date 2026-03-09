@@ -47,10 +47,10 @@ export class JwtUserStrategy extends PassportStrategy(Strategy, 'jwt-user') {
     }
 
     // Allow users with any status to access user endpoints (pending, approved, etc.)
-    console.log('✅ User validated successfully with status:', user.status);
+    // console.log('✅ User validated successfully with status:', user.status);
     const userId = user.id ?? user._id?.toString();
     const result = { ...user.toObject(), sub: userId };
-    console.log({ user: result });
+    // console.log({ user: result });
     return result;
   }
 }

@@ -14,7 +14,6 @@ import { VerifyAadharDto } from './dto/verify-aadhar.dto';
 import { VerificationStatus } from './enum/verification-status.enum';
 import { AxiosError } from 'axios';
 import { User } from 'src/users/user.schema';
-import { UserAddressesService } from 'src/user-addresses/user-addresses.service';
 
 @Injectable()
 export class VerificationService {
@@ -26,7 +25,6 @@ export class VerificationService {
     @InjectModel(Pan.name) private panModel: Model<Pan>,
     @InjectModel(Gst.name) private gstModel: Model<Gst>,
     @InjectModel(User.name) private userModel: Model<User>,
-    private readonly userAddressesService: UserAddressesService,
   ) { }
 
   private getHeaders() {
@@ -193,12 +191,11 @@ export class VerificationService {
       // }
 
       const url = `${this.API_BASE}/services/pan?pan_number=${pan_number}`;
-
       const response = await firstValueFrom(
         this.http.get(url, { headers: this.getHeaders() }),
       );
 
-      const data = response.data.data
+      const data = response.data.data;
 
       const saved = await this.panModel.create({
         ...data,
@@ -246,22 +243,18 @@ export class VerificationService {
       await this.userModel.findByIdAndUpdate(userId, {
         $set: {
           gstNumber: gst_number,
+          address: {
+            address: data?.address || '',
+            place: data?.place || '',
+            state: data?.state || '',
+            pincode: data?.pincode ? String(data.pincode) : '',
+          },
           ...(data?.legal_name_of_business?.trim()
             ? { companyName: data.legal_name_of_business.trim() }
             : data?.trade_name?.trim()
               ? { companyName: data.trade_name.trim() }
               : {}),
         },
-      });
-
-      await this.userAddressesService.upsertDefaultAddress(userId.toString(), {
-        line1: data?.address || '',
-        line2: data?.place || '',
-        city: data?.place || '',
-        state: data?.state || '',
-        country: 'India',
-        postalCode: data?.pincode ? String(data.pincode) : '',
-        personal: true,
       });
 
       return { success: true, data: saved };

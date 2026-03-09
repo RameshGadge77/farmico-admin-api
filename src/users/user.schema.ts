@@ -73,13 +73,28 @@ export class User {
   @Prop({ type: Boolean, default: false })
   profileCompleted: boolean;
 
-  // Legacy embedded address shape kept for backward compatibility.
-  // Newer flows use UserAddress records and virtuals.
+  @Prop({
+    type: {
+      address: { type: String },
+      place: { type: String },
+      state: { type: String },
+      pincode: { type: String },
+      line1: { type: String },
+      line2: { type: String },
+      city: { type: String },
+      country: { type: String },
+      postalCode: { type: String },
+    },
+    required: false,
+  })
   address?: {
+    address?: string;
+    place?: string;
+    state?: string;
+    pincode?: string;
     line1?: string;
     line2?: string;
     city?: string;
-    state?: string;
     country?: string;
     postalCode?: string;
   };
