@@ -70,6 +70,53 @@ export class UsersService {
     );
   }
 
+  private async getAddressFromGstRecord(userId: string, gstNumber?: string) {
+    if (!gstNumber?.trim()) {
+      return null;
+    }
+
+    const gstRecord = await this.gstModel
+      .findOne({
+        user: new Types.ObjectId(userId),
+        number: gstNumber.trim(),
+      })
+      .lean();
+
+    if (!gstRecord) {
+      throw new BadRequestException(
+        'GST details must be verified before using GST address for profile creation',
+      );
+    }
+
+    return {
+      line1: gstRecord.address || '',
+      line2: gstRecord.place || '',
+      city: gstRecord.place || '',
+      state: gstRecord.state || '',
+      country: 'India',
+      postalCode: gstRecord.pincode ? String(gstRecord.pincode) : '',
+    };
+  }
+
+  private async resolveProfileAddress(
+    userId: string,
+    gstNumber?: string,
+    fallbackAddress?: {
+      line1?: string;
+      line2?: string;
+      city?: string;
+      state?: string;
+      country?: string;
+      postalCode?: string;
+    },
+  ) {
+    if (gstNumber?.trim()) {
+      return this.getAddressFromGstRecord(userId, gstNumber);
+    }
+
+    return fallbackAddress ?? null;
+  }
+
   async register(registerUserDto: RegisterUserDto): Promise<User> {
     // Check if user already exists
     const existingUser = await this.userModel.findOne({
@@ -105,10 +152,16 @@ export class UsersService {
         { new: true },
       );
 
-      if (address) {
+      const resolvedAddress = await this.resolveProfileAddress(
+        updatedUser._id.toString(),
+        updateData.gstNumber ?? existingUser.gstNumber,
+        address,
+      );
+
+      if (resolvedAddress) {
         await this.userAddressesService.upsertDefaultAddress(
           updatedUser._id.toString(),
-          { ...address, personal: true },
+          { ...resolvedAddress, personal: true },
         );
       }
 
@@ -126,10 +179,16 @@ export class UsersService {
 
     const savedUser = await user.save();
 
-    if (address) {
+    const resolvedAddress = await this.resolveProfileAddress(
+      savedUser._id.toString(),
+      savedUser.gstNumber,
+      address,
+    );
+
+    if (resolvedAddress) {
       await this.userAddressesService.upsertDefaultAddress(
         savedUser._id.toString(),
-        { ...address, personal: true },
+        { ...resolvedAddress, personal: true },
       );
     }
 
@@ -179,7 +238,13 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    if (address) {
+    const resolvedAddress = await this.resolveProfileAddress(
+      userId,
+      updateData.gstNumber ?? existingUser.gstNumber,
+      address,
+    );
+
+    if (resolvedAddress) {
       // update-info is used during profile creation; for existing users with
       // addresses, we should not retroactively mark an older default address as personal.
       const existingAddresses = await this.userAddressesService.listByUser(userId);
@@ -187,13 +252,16 @@ export class UsersService {
       if (!existingAddresses || existingAddresses.length === 0) {
         // First address becomes default and is considered the "personal" profile address.
         await this.userAddressesService.create(userId, {
-          ...address,
+          ...resolvedAddress,
           personal: true,
           isDefault: true,
         });
       } else {
         // If addresses already exist, just upsert default address fields without forcing personal=true.
-        await this.userAddressesService.upsertDefaultAddress(userId, address);
+        await this.userAddressesService.upsertDefaultAddress(
+          userId,
+          resolvedAddress,
+        );
       }
     }
 
@@ -230,10 +298,16 @@ export class UsersService {
 
     const savedUser = await user.save();
 
-    if (address) {
+    const resolvedAddress = await this.resolveProfileAddress(
+      savedUser._id.toString(),
+      savedUser.gstNumber,
+      address,
+    );
+
+    if (resolvedAddress) {
       await this.userAddressesService.upsertDefaultAddress(
         savedUser._id.toString(),
-        { ...address, personal: true },
+        { ...resolvedAddress, personal: true },
       );
     }
 
@@ -469,10 +543,16 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    if (address) {
+    const resolvedAddress = await this.resolveProfileAddress(
+      user._id.toString(),
+      updateUserData.gstNumber ?? user.gstNumber,
+      address,
+    );
+
+    if (resolvedAddress) {
       await this.userAddressesService.upsertDefaultAddress(
         user._id.toString(),
-        { ...address, personal: true },
+        { ...resolvedAddress, personal: true },
       );
     }
 
@@ -1143,6 +1223,9 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    const defaultAddress = await this.userAddressesService.getDefaultByUser(
+      userId,
+    );
 
     // Detail fields (excluding aadhar; fullName used, not name)
     const detailFields = {
@@ -1154,10 +1237,10 @@ export class UsersService {
       gstNumber: !!user.gstNumber?.trim(),
       companyName: !!user.companyName?.trim(),
       address:
-        !!user.address &&
-        !!user.address.line1?.trim() &&
-        !!user.address.city?.trim() &&
-        !!user.address.country?.trim(),
+        !!defaultAddress &&
+        !!defaultAddress.line1?.trim() &&
+        !!defaultAddress.city?.trim() &&
+        !!defaultAddress.country?.trim(),
     };
 
     const detailsCompleted = Object.values(detailFields).filter(Boolean).length;

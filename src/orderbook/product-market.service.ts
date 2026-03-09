@@ -397,6 +397,24 @@ export class ProductMarketService {
         },
       },
       { $unwind: { path: '$storageUnit', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'active_skus',
+          localField: 'activeSkuId',
+          foreignField: '_id',
+          as: 'activeSku',
+        },
+      },
+      { $unwind: { path: '$activeSku', preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: 'skus',
+          localField: 'activeSku.sku',
+          foreignField: '_id',
+          as: 'sku',
+        },
+      },
+      { $unwind: { path: '$sku', preserveNullAndEmptyArrays: true } },
     ];
 
     const pipeline: any[] = [{ $match: baseMatch }, ...lookupPipeline];
@@ -441,6 +459,8 @@ export class ProductMarketService {
           qualityType: { $first: '$qualityType' },
           packagingUnit: { $first: '$packagingUnit' },
           storageUnit: { $first: '$storageUnit' },
+          activeSku: { $first: '$activeSku' },
+          sku: { $first: '$sku' },
         },
       },
       {
@@ -490,6 +510,8 @@ export class ProductMarketService {
           qualityType: 1,
           packagingUnit: 1,
           storageUnit: 1,
+          activeSku: 1,
+          sku: 1,
         },
       },
     );

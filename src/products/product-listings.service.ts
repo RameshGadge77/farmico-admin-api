@@ -991,6 +991,15 @@ export class ProductListingsService {
           },
         ],
       })
+      .populate({
+        path: 'skuDbId',
+        populate: [
+          {
+            path: 'sku',
+            select: 'skuId brandName',
+          },
+        ],
+      })
       .populate('storageUnit');
 
     if (!listing) {

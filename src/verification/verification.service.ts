@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  HttpException,
+  Injectable,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, ObjectId } from 'mongoose';
@@ -8,6 +12,9 @@ import { firstValueFrom } from 'rxjs';
 import { Aadhaar } from 'src/schemas/aadhar.schema';
 import { VerifyAadharDto } from './dto/verify-aadhar.dto';
 import { VerificationStatus } from './enum/verification-status.enum';
+import { AxiosError } from 'axios';
+import { User } from 'src/users/user.schema';
+import { UserAddressesService } from 'src/user-addresses/user-addresses.service';
 
 @Injectable()
 export class VerificationService {
@@ -18,6 +25,8 @@ export class VerificationService {
     @InjectModel(Aadhaar.name) private aadhaarModel: Model<Aadhaar>,
     @InjectModel(Pan.name) private panModel: Model<Pan>,
     @InjectModel(Gst.name) private gstModel: Model<Gst>,
+    @InjectModel(User.name) private userModel: Model<User>,
+    private readonly userAddressesService: UserAddressesService,
   ) { }
 
   private getHeaders() {
@@ -25,6 +34,52 @@ export class VerificationService {
       'API-TOKEN': process.env.VERIFICATION_API_TOKEN,
       'API-SECRET': process.env.VERIFICATION_API_SECRET,
     };
+  }
+
+  private handleVerificationApiError(
+    error: unknown,
+    documentType: 'PAN' | 'GST',
+  ): never {
+    if (error instanceof AxiosError) {
+      const status = error.response?.status ?? 502;
+      const responseData = error.response?.data;
+
+      console.error(
+        `[verification.service] verify${documentType} upstream error ->`,
+        JSON.stringify(
+          {
+            status,
+            data: responseData ?? null,
+            message: error.message,
+          },
+          null,
+          2,
+        ),
+      );
+
+      throw new HttpException(
+        {
+          success: false,
+          message:
+            responseData?.message ||
+            responseData?.description ||
+            error.message ||
+            `${documentType} verification failed`,
+          error: responseData ?? error.message,
+        },
+        status,
+      );
+    }
+
+    if (error instanceof HttpException) {
+      throw error;
+    }
+
+    throw new InternalServerErrorException({
+      success: false,
+      message: `${documentType} verification failed`,
+      error: error instanceof Error ? error.message : 'Unknown error',
+    });
   }
 
   async verifyAadhaar(body: VerifyAadharDto, userId: ObjectId) {
@@ -153,96 +208,65 @@ export class VerificationService {
 
       return { success: true, data: saved };
     } catch (error) {
-      console.log({ error });
-      return {
-        success: false,
-        message: 'Something went wrong!',
-      };
+      this.handleVerificationApiError(error, 'PAN');
     }
   }
 
   async verifyGst(gst_number: string, userId: ObjectId) {
-    const existingRecord = await this.gstModel.findOne({ user: userId });
-    if (existingRecord) {
-      // return {
-      //   success: false,
-      //   data: existingRecord,
-      //   message: 'GST Details already submitted for this user',
-      //   verificationMessage:
-      //     existingRecord.verification_status === VerificationStatus.REJECTED
-      //       ? 'GST verification was rejected'
-      //       : existingRecord.verification_status === VerificationStatus.PENDING
-      //         ? 'Verification is still pending'
-      //         : 'GST already verified',
-      // };
-      await this.gstModel.deleteOne({ user: userId });
+    try {
+      console.log(
+        '[verification.service] verifyGst ->',
+        JSON.stringify({ gst_number }),
+      );
+
+      const existingRecord = await this.gstModel.findOne({ user: userId });
+      if (existingRecord) {
+        await this.gstModel.deleteOne({ user: userId });
+      }
+
+      const url = `${this.API_BASE}/services/gst?gst_number=${gst_number}`;
+
+      const response = await firstValueFrom(
+        this.http.get(url, { headers: this.getHeaders() }),
+      );
+      const data = response.data?.data ?? response.data;
+
+      console.log(
+        '[verification.service] verifyGst response ->',
+        JSON.stringify(data, null, 2),
+      );
+
+      const saved = await this.gstModel.create({
+        ...data,
+        number: data?.number || gst_number,
+        gst_number,
+        user: userId,
+      });
+
+      await this.userModel.findByIdAndUpdate(userId, {
+        $set: {
+          gstNumber: gst_number,
+          ...(data?.legal_name_of_business?.trim()
+            ? { companyName: data.legal_name_of_business.trim() }
+            : data?.trade_name?.trim()
+              ? { companyName: data.trade_name.trim() }
+              : {}),
+        },
+      });
+
+      await this.userAddressesService.upsertDefaultAddress(userId.toString(), {
+        line1: data?.address || '',
+        line2: data?.place || '',
+        city: data?.place || '',
+        state: data?.state || '',
+        country: 'India',
+        postalCode: data?.pincode ? String(data.pincode) : '',
+        personal: true,
+      });
+
+      return { success: true, data: saved };
+    } catch (error) {
+      this.handleVerificationApiError(error, 'GST');
     }
-    // const record = await this.gstModel.findOne({ gst_number });
-    // if (record) {
-    //   return {
-    //     success: false,
-    //     data: record,
-    //     message: 'GST number already used',
-    //     verificationMessage:
-    //       record.verification_status === VerificationStatus.REJECTED
-    //         ? 'GST verification was rejected'
-    //         : record.verification_status === VerificationStatus.PENDING
-    //           ? 'Verification is still pending'
-    //           : 'GST already verified',
-    //   };
-    // }
-
-    const url = `${this.API_BASE}/services/gst?gst_number=${gst_number}`;
-
-    const response = await firstValueFrom(
-      this.http.get(url, { headers: this.getHeaders() }),
-    );
-    const data = response.data;
-
-    // const response = {
-    //   status: 200,
-    //   timestamp: '2009-09-14 11:22:30',
-    //   error_code: 'null',
-    //   description: 'Details Found',
-    //   data: {
-    //     number: '12AAABB1212A1A1',
-    //     status: 'Active',
-    //     legal_name_of_business: 'ABC Communications Private limited',
-    //     date_of_registration: '05-01-2010',
-    //     centre_jurisdiction: 'RANGE-I',
-    //     state_jurisdiction: 'MUMBAI-LTU-4 (Jurisdictional Office)',
-    //     constitution_of_business: 'private limited',
-    //     tax_payer_type: 'Regular',
-    //     date_of_cancellation: '05-01-2012',
-    //     field_visit_conducted: 'Yes',
-    //     nature_of_business_activities: [
-    //       'Office / Sale Office',
-    //       'Recipient of Goods or Services',
-    //     ],
-    //     legal_name: 'HANSRAJ TRIPATHI',
-    //     address: 'A-12/6,GROUND FLOOR, PALAM VIHAR',
-    //     place: 'UTTEM NAGAR',
-    //     state: 'DELHI',
-    //     pincode: 110044,
-    //     sez: 'No',
-    //     aadhaar_validation: null,
-    //     e_kyc: null,
-    //     filing_status: null,
-    //     nature_of_core_business_activities: null,
-    //     principal_place_of_business: null,
-    //     service_details: null,
-    //     trade_name: null,
-    //     good_details: null,
-    //   },
-    // };
-
-    // const data = response.data;
-    const saved = await this.gstModel.create({
-      ...data,
-      gst_number,
-      user: userId,
-    });
-
-    return { success: true, data: saved };
   }
 }

@@ -5,6 +5,9 @@ import { VerificationStatus } from 'src/verification/enum/verification-status.en
 @Schema({ timestamps: true })
 export class Gst extends Document {
   @Prop()
+  gst_number: string;
+
+  @Prop()
   number: string;
 
   @Prop()
