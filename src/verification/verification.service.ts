@@ -139,19 +139,27 @@ export class VerificationService {
 
       const url = `${this.API_BASE}/services/pan?pan_number=${pan_number}`;
 
-      const response = await firstValueFrom(
-        this.http.get(url, { headers: this.getHeaders() }),
-      );
+      try {
+        const response = await firstValueFrom(
+          this.http.get(url, { headers: this.getHeaders() }),
+        );
 
-      const data = response.data.data
+        const data = response.data.data
 
-      const saved = await this.panModel.create({
-        ...data,
-        pan_number,
-        user: userId,
-      });
+        const saved = await this.panModel.create({
+          ...data,
+          pan_number,
+          user: userId,
+        });
 
-      return { success: true, data: saved };
+        return { success: true, data: saved };
+      } catch (error) {
+        return {
+          success: false,
+          message: error.response?.data?.message || 'Something went wrong!',
+        };
+      }
+
     } catch (error) {
       console.log({ error });
       return {
@@ -194,10 +202,26 @@ export class VerificationService {
 
     const url = `${this.API_BASE}/services/gst?gst_number=${gst_number}`;
 
-    const response = await firstValueFrom(
-      this.http.get(url, { headers: this.getHeaders() }),
-    );
-    const data = response.data;
+    try {
+      const response = await firstValueFrom(
+        this.http.get(url, { headers: this.getHeaders() }),
+      );
+      const data = response.data;
+      const saved = await this.gstModel.create({
+        ...data,
+        gst_number,
+        user: userId,
+      });
+
+      return { success: true, data: saved };
+    } catch (error) {
+      console.log({ error })
+      return {
+        success: false,
+        message: error.response?.data?.message || 'Something went wrong!',
+      };
+    }
+
 
     // const response = {
     //   status: 200,
@@ -237,12 +261,6 @@ export class VerificationService {
     // };
 
     // const data = response.data;
-    const saved = await this.gstModel.create({
-      ...data,
-      gst_number,
-      user: userId,
-    });
 
-    return { success: true, data: saved };
   }
 }

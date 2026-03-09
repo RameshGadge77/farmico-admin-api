@@ -1153,11 +1153,11 @@ export class UsersService {
       panNumber: !!user.panNumber?.trim(),
       gstNumber: !!user.gstNumber?.trim(),
       companyName: !!user.companyName?.trim(),
-      address:
-        !!user.address &&
-        !!user.address.line1?.trim() &&
-        !!user.address.city?.trim() &&
-        !!user.address.country?.trim(),
+      // address:
+      //   !!user.address &&
+      //   !!user.address.line1?.trim() &&
+      //   !!user.address.city?.trim() &&
+      //   !!user.address.country?.trim(),
     };
 
     const detailsCompleted = Object.values(detailFields).filter(Boolean).length;
@@ -1169,8 +1169,9 @@ export class UsersService {
       detailFields.email &&
       detailFields.dateOfBirth &&
       detailFields.designation &&
-      detailFields.companyName &&
-      detailFields.address;
+      detailFields.companyName 
+      // &&
+      // detailFields.address;
 
     // Business details: pan and gst
     const businessDetailsComplete =

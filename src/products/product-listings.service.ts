@@ -49,7 +49,7 @@ export class ProductListingsService {
     private sellerInventoryService: SellerInventoryService,
     private transactionsService: TransactionsService,
     private notificationsService: NotificationsService,
-  ) {}
+  ) { }
 
   private maskTransactionId(id: string): string {
     if (!id || id.length < 8) return 'XXXX';
@@ -106,13 +106,13 @@ export class ProductListingsService {
   private async getActiveLicenseValidation(userId: string): Promise<{
     isValid: boolean;
     reason:
-      | 'VALID'
-      | 'USER_NOT_FOUND'
-      | 'NO_ACTIVE_LICENSE'
-      | 'LICENSE_EXPIRED'
-      | 'LICENSE_STATUS_NOT_ACTIVE'
-      | 'LICENSE_USER_MISMATCH'
-      | 'LICENSE_CHECK_ERROR';
+    | 'VALID'
+    | 'USER_NOT_FOUND'
+    | 'NO_ACTIVE_LICENSE'
+    | 'LICENSE_EXPIRED'
+    | 'LICENSE_STATUS_NOT_ACTIVE'
+    | 'LICENSE_USER_MISMATCH'
+    | 'LICENSE_CHECK_ERROR';
     user?: any;
     license?: any;
     error?: string;
@@ -1577,6 +1577,7 @@ export class ProductListingsService {
         updatedAt: Date | string | null;
       } | null;
       skuId: string;
+      sku: Record<string, unknown> | null;
       listId: string;
       transactionId: string | null;
       dateTime: string;
@@ -1788,17 +1789,17 @@ export class ProductListingsService {
         },
         packaging: packaging
           ? {
-              _id: packaging._id?.toString?.() ?? null,
-              name: packaging.name ?? '',
-              value: packaging.value ?? '',
-              type: packaging.type ?? 'packaging',
-              isActive: packaging.isActive ?? true,
-              defaultQuantity: packaging.defaultQuantity ?? null,
-              createdBy: packaging.createdBy?.toString?.() ?? null,
-              updatedBy: packaging.updatedBy?.toString?.() ?? null,
-              createdAt: packaging.createdAt ?? null,
-              updatedAt: packaging.updatedAt ?? null,
-            }
+            _id: packaging._id?.toString?.() ?? null,
+            name: packaging.name ?? '',
+            value: packaging.value ?? '',
+            type: packaging.type ?? 'packaging',
+            isActive: packaging.isActive ?? true,
+            defaultQuantity: packaging.defaultQuantity ?? null,
+            createdBy: packaging.createdBy?.toString?.() ?? null,
+            updatedBy: packaging.updatedBy?.toString?.() ?? null,
+            createdAt: packaging.createdAt ?? null,
+            updatedAt: packaging.updatedAt ?? null,
+          }
           : null,
         skuId: t.skuId ?? '',
         listId: t.listId ?? '',
@@ -1813,10 +1814,24 @@ export class ProductListingsService {
       };
     });
 
+    const skuIds = [
+      ...new Set(orders.map((o) => o.skuId).filter((id): id is string => !!id)),
+    ];
+    const skus = skuIds.length
+      ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+      : [];
+    const skuMap = new Map(
+      (skus as Array<{ skuId: string }>).map((s) => [s.skuId, s]),
+    );
+    const ordersWithSku = orders.map((o) => ({
+      ...o,
+      sku: o.skuId ? skuMap.get(o.skuId) ?? null : null,
+    }));
+
     return {
       totalSaleQuantity,
       totalSaleAmount,
-      orders,
+      orders: ordersWithSku,
     };
   }
 
@@ -1848,6 +1863,7 @@ export class ProductListingsService {
         updatedAt: Date | string | null;
       } | null;
       skuId: string;
+      sku: Record<string, unknown> | null;
       listId: string;
       dateTime: string;
       warehouse: string;
@@ -2006,17 +2022,17 @@ export class ProductListingsService {
         remainingAmount: price * remainingQty,
         packaging: packaging
           ? {
-              _id: packaging._id?.toString?.() ?? null,
-              name: packaging.name ?? '',
-              value: packaging.value ?? '',
-              type: packaging.type ?? 'packaging',
-              isActive: packaging.isActive ?? true,
-              defaultQuantity: packaging.defaultQuantity ?? null,
-              createdBy: packaging.createdBy?.toString?.() ?? null,
-              updatedBy: packaging.updatedBy?.toString?.() ?? null,
-              createdAt: packaging.createdAt ?? null,
-              updatedAt: packaging.updatedAt ?? null,
-            }
+            _id: packaging._id?.toString?.() ?? null,
+            name: packaging.name ?? '',
+            value: packaging.value ?? '',
+            type: packaging.type ?? 'packaging',
+            isActive: packaging.isActive ?? true,
+            defaultQuantity: packaging.defaultQuantity ?? null,
+            createdBy: packaging.createdBy?.toString?.() ?? null,
+            updatedBy: packaging.updatedBy?.toString?.() ?? null,
+            createdAt: packaging.createdAt ?? null,
+            updatedAt: packaging.updatedAt ?? null,
+          }
           : null,
         skuId: o.skuId ?? '',
         listId: o.listId ?? '',
@@ -2027,8 +2043,22 @@ export class ProductListingsService {
       };
     });
 
+    const skuIds = [
+      ...new Set(orders.map((o) => o.skuId).filter((id): id is string => !!id)),
+    ];
+    const skus = skuIds.length
+      ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+      : [];
+    const skuMap = new Map(
+      (skus as Array<{ skuId: string }>).map((s) => [s.skuId, s]),
+    );
+    const ordersWithSku = orders.map((o) => ({
+      ...o,
+      sku: o.skuId ? skuMap.get(o.skuId) ?? null : null,
+    }));
+
     return {
-      orders,
+      orders: ordersWithSku,
     };
   }
 
@@ -2073,10 +2103,10 @@ export class ProductListingsService {
       listingIds.length === 0
         ? []
         : await this.tradeModel
-            .find({ productListingId: { $in: listingIds } })
-            .select('price quantity')
-            .lean()
-            .exec();
+          .find({ productListingId: { $in: listingIds } })
+          .select('price quantity')
+          .lean()
+          .exec();
 
     const totalSale = trades.reduce(
       (sum, t) => sum + (t.price || 0) * (t.quantity || 0),
@@ -2168,13 +2198,13 @@ export class ProductListingsService {
       sellerSellOrderIds.length === 0
         ? []
         : await this.tradeModel
-            .find({
-              sellOrderId: { $in: sellerSellOrderIds },
-              createdAt: { $gte: todayStart, $lte: todayEnd },
-            })
-            .select('price quantity')
-            .lean()
-            .exec();
+          .find({
+            sellOrderId: { $in: sellerSellOrderIds },
+            createdAt: { $gte: todayStart, $lte: todayEnd },
+          })
+          .select('price quantity')
+          .lean()
+          .exec();
 
     const completedTotalOrders = todaysTrades.length;
     const completedTotalAmount = todaysTrades.reduce(
@@ -3136,24 +3166,24 @@ export class ProductListingsService {
             now: new Date().toISOString(),
             user: user
               ? {
-                  id: user?._id?.toString?.() ?? user?._id,
-                  role: user?.role,
-                  status: user?.status,
-                  activeLicenseId:
-                    user?.activeLicense?._id?.toString?.() ??
-                    user?.activeLicense?.toString?.() ??
-                    user?.activeLicense,
-                }
+                id: user?._id?.toString?.() ?? user?._id,
+                role: user?.role,
+                status: user?.status,
+                activeLicenseId:
+                  user?.activeLicense?._id?.toString?.() ??
+                  user?.activeLicense?.toString?.() ??
+                  user?.activeLicense,
+              }
               : null,
             activeLicense: license
               ? {
-                  id: license?._id?.toString?.() ?? license?._id,
-                  userId: license?.userId?.toString?.() ?? license?.userId,
-                  type: license?.type,
-                  status: license?.status,
-                  issueDate: license?.issueDate,
-                  expiryDate: license?.expiryDate,
-                }
+                id: license?._id?.toString?.() ?? license?._id,
+                userId: license?.userId?.toString?.() ?? license?.userId,
+                type: license?.type,
+                status: license?.status,
+                issueDate: license?.issueDate,
+                expiryDate: license?.expiryDate,
+              }
               : null,
           }),
         );
@@ -3916,9 +3946,9 @@ export class ProductListingsService {
     const fallbackQuantity =
       totalAvailableUnits === 0
         ? await this.sellerInventoryService.getAvailableQuantity(
-            userId,
-            productId,
-          )
+          userId,
+          productId,
+        )
         : totalAvailableUnits;
 
     return {
@@ -3994,3 +4024,5 @@ export class ProductListingsService {
     );
   }
 }
+
+

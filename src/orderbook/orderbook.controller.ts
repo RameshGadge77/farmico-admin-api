@@ -23,6 +23,7 @@ import { OrderBookManager } from './orderbook.manager';
 import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { Product } from '../products/schemas/product.schema';
 import { ProductListing } from '../products/schemas/product-listing.schema';
+import { SKU } from '../products/schemas/sku.schema';
 import { OrderbookGateway } from './orderbook.gateway';
 import { PriceGateway } from './price.gateway';
 import { DispatchService } from '../dispatch/dispatch.service';
@@ -40,6 +41,7 @@ export class OrderbookController {
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(ProductListing.name)
     private listingModel: Model<ProductListing>,
+    @InjectModel(SKU.name) private skuModel: Model<SKU>,
     private readonly orderbookGateway: OrderbookGateway,
     private readonly priceGateway: PriceGateway,
     private readonly dispatchService: DispatchService,
@@ -174,8 +176,27 @@ export class OrderbookController {
           ],
         })
         .sort({ createdAt: -1 })
+        .lean()
         .exec();
-      return orders;
+
+      const skuIds = [
+        ...new Set(
+          orders
+            .map((o: any) => o.skuId || o.symbol)
+            .filter((id): id is string => !!id),
+        ),
+      ];
+      const skus = skuIds.length
+        ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+        : [];
+      const skuMap = new Map(skus.map((s: any) => [s.skuId, s]));
+
+      return orders.map((order: any) => ({
+        ...order,
+        sku: order.skuId || order.symbol
+          ? skuMap.get(order.skuId || order.symbol) ?? null
+          : null,
+      }));
     } catch (error) {
       throw new BadRequestException(
         `Failed to get buyer orders: ${error.message}`,
@@ -206,12 +227,27 @@ export class OrderbookController {
           ],
         })
         .sort({ createdAt: -1 })
+        .lean()
         .exec();
-      return orders;
-      // await this.orderModel.updateMany(
-      //   { retained: { $exists: false } },
-      //   { $set: { retained: false } }
-      // )
+
+      const skuIds = [
+        ...new Set(
+          orders
+            .map((o: any) => o.skuId || o.symbol)
+            .filter((id): id is string => !!id),
+        ),
+      ];
+      const skus = skuIds.length
+        ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+        : [];
+      const skuMap = new Map(skus.map((s: any) => [s.skuId, s]));
+
+      return orders.map((order: any) => ({
+        ...order,
+        sku: order.skuId || order.symbol
+          ? skuMap.get(order.skuId || order.symbol) ?? null
+          : null,
+      }));
     } catch (error) {
       throw new BadRequestException(
         `Failed to get buyer orders: ${error.message}`,
@@ -242,12 +278,27 @@ export class OrderbookController {
           ],
         })
         .sort({ createdAt: -1 })
+        .lean()
         .exec();
-      return orders;
-      // await this.orderModel.updateMany(
-      //   { retained: { $exists: false } },
-      //   { $set: { retained: false } }
-      // )
+
+      const skuIds = [
+        ...new Set(
+          orders
+            .map((o: any) => o.skuId || o.symbol)
+            .filter((id): id is string => !!id),
+        ),
+      ];
+      const skus = skuIds.length
+        ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+        : [];
+      const skuMap = new Map(skus.map((s: any) => [s.skuId, s]));
+
+      return orders.map((order: any) => ({
+        ...order,
+        sku: order.skuId || order.symbol
+          ? skuMap.get(order.skuId || order.symbol) ?? null
+          : null,
+      }));
     } catch (error) {
       throw new BadRequestException(
         `Failed to get buyer orders: ${error.message}`,
@@ -3081,6 +3132,7 @@ export class OrderbookController {
       const buyOrders = await this.orderModel.find({
         userId: buyerObjectId,
         side: 'BUY',
+        status: { $in: ['FILLED', 'PARTIALLY_FILLED'] },
         entryType: { $ne: 'FILLED_SNAPSHOT' },
       });
 
@@ -3252,32 +3304,22 @@ export class OrderbookController {
         };
       }
 
-      const buyOrderIds = buyOrders.map((o) => o._id);
-
-      // Only fetch trades within our precomputed window
-      const earliestStart = buckets[0].start;
-      const tradeFilter: any = {
-        buyOrderId: { $in: buyOrderIds },
-        createdAt: { $gte: earliestStart },
-      };
-      const trades = await this.tradeModel.find(tradeFilter).exec();
-
-      // Fill buckets from trades
+      // Fill buckets from orders: totalQuantity = sum of order.filledQuantity per bucket (by order createdAt)
       const bucketOrderCounts = new Map<number, Set<string>>();
       buckets.forEach((_, idx) => bucketOrderCounts.set(idx, new Set()));
 
-      trades.forEach((trade) => {
-        const tradeDate = new Date((trade as any).createdAt);
-        const qty = Number(trade.quantity) || 0;
-        const value = Number(trade.price) * qty;
+      buyOrders.forEach((order) => {
+        const orderDate = new Date((order as any).createdAt);
+        const filledQty = Number((order as any).filledQuantity) || 0;
+        const orderValue = filledQty * (Number((order as any).price) || 0);
         const bucketIdx = buckets.findIndex(
-          (b) => tradeDate >= b.start && tradeDate <= b.end,
+          (b) => orderDate >= b.start && orderDate <= b.end,
         );
         if (bucketIdx !== -1) {
           const bucket = buckets[bucketIdx];
-          bucket.totalQuantity += qty;
-          bucket.totalValue += value;
-          bucketOrderCounts.get(bucketIdx).add(trade.buyOrderId.toString());
+          bucket.totalQuantity += filledQty;
+          bucket.totalValue += orderValue;
+          bucketOrderCounts.get(bucketIdx).add(order._id.toString());
         }
       });
 
@@ -3285,13 +3327,11 @@ export class OrderbookController {
         bucket.orders = bucketOrderCounts.get(idx).size;
       });
 
-      const allOrderIds = new Set<string>();
-      trades.forEach((trade) => allOrderIds.add(trade.buyOrderId.toString()));
       const totals = buckets.reduce(
         (acc, b) => {
           acc.totalQuantity += b.totalQuantity;
           acc.totalValue += b.totalValue;
-          acc.orders = allOrderIds.size;
+          acc.orders += b.orders;
           return acc;
         },
         { totalQuantity: 0, totalValue: 0, orders: 0 },

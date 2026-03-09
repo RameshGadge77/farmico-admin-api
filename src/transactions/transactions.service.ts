@@ -8,6 +8,7 @@ import {
 } from './dto/transaction.dto';
 import { User, UserDocument } from 'src/users/user.schema';
 import { Order } from 'src/orderbook/order.schema';
+import { SKU } from '../products/schemas/sku.schema';
 
 // Helper function to convert UTC date to IST
 function convertToIST(date: Date | string): string {
@@ -104,6 +105,8 @@ export class TransactionsService {
     private userModel: Model<UserDocument>,
     @InjectModel(Order.name)
     private orderModel: Model<Order>,
+    @InjectModel(SKU.name)
+    private skuModel: Model<SKU>,
   ) { }
 
   // Create a new transaction
@@ -518,7 +521,7 @@ export class TransactionsService {
         .populate({
           path: 'orderId',
           select:
-            'symbol side orderType price quantity status filledQuantity remainingQuantity createdAt',
+            'symbol skuId side orderType price quantity status filledQuantity remainingQuantity createdAt',
         })
         .populate({
           path: 'productListingId',
@@ -549,10 +552,31 @@ export class TransactionsService {
       }),
     }));
 
+    const skuIds = [
+      ...new Set(
+        transactionsWithIST
+          .map((txn: any) => txn.orderId?.skuId || txn.orderId?.symbol)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    const skus = skuIds.length
+      ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+      : [];
+    const skuMap = new Map(
+      (skus as Array<{ skuId: string }>).map((s) => [s.skuId, s]),
+    );
+    const transactionsWithSku = transactionsWithIST.map((txn: any) => ({
+      ...txn,
+      sku:
+        txn.orderId?.skuId || txn.orderId?.symbol
+          ? skuMap.get(txn.orderId?.skuId || txn.orderId?.symbol) ?? null
+          : null,
+    }));
+
     const totalPages = Math.ceil(totalTransactions / limit);
 
     return {
-      transactions: transactionsWithIST,
+      transactions: transactionsWithSku,
       pagination: {
         currentPage: page,
         totalPages,
@@ -616,7 +640,7 @@ export class TransactionsService {
         .populate({
           path: 'orderId',
           select:
-            'symbol side orderType price quantity status filledQuantity remainingQuantity createdAt',
+            'symbol skuId side orderType price quantity status filledQuantity remainingQuantity createdAt',
         })
         .populate({
           path: 'fundRequestId',
@@ -649,10 +673,31 @@ export class TransactionsService {
       }),
     }));
 
+    const skuIds = [
+      ...new Set(
+        transactionsWithIST
+          .map((txn: any) => txn.orderId?.skuId || txn.orderId?.symbol)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    const skus = skuIds.length
+      ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+      : [];
+    const skuMap = new Map(
+      (skus as Array<{ skuId: string }>).map((s) => [s.skuId, s]),
+    );
+    const transactionsWithSku = transactionsWithIST.map((txn: any) => ({
+      ...txn,
+      sku:
+        txn.orderId?.skuId || txn.orderId?.symbol
+          ? skuMap.get(txn.orderId?.skuId || txn.orderId?.symbol) ?? null
+          : null,
+    }));
+
     const totalPages = Math.ceil(totalTransactions / limit);
 
     return {
-      transactions: transactionsWithIST,
+      transactions: transactionsWithSku,
       pagination: {
         currentPage: page,
         totalPages,
