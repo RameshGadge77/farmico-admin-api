@@ -84,6 +84,7 @@ export class S3Service {
       return `https://${this.bucket}.s3.${this.region}.amazonaws.com/${key}`;
     } catch (error) {
       this.logger.error('Failed to upload file', error);
+      console.log('Failed to upload file', error);
       if (error instanceof S3ServiceException) {
         throw new InternalServerErrorException(
           `S3 upload failed: ${error.message}`,

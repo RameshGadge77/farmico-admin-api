@@ -926,6 +926,7 @@ export class UsersService {
     profilePictureUrl: string,
   ): Promise<User> {
     const user = await this.userModel.findById(userId);
+    
     if (!user) {
       throw new NotFoundException('User not found');
     }
