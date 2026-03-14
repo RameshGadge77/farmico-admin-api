@@ -484,7 +484,7 @@ export class TransactionsService {
     userId: string,
     page: number = 1,
     limit: number = 50,
-    filter?: 'today' | 'week' | 'month' | 'custom',
+    filter?: 'today' | 'yesterday' | 'week' | 'month' | 'custom',
     startDate?: Date,
     endDate?: Date,
   ) {
@@ -601,7 +601,7 @@ export class TransactionsService {
     userId: string,
     page: number = 1,
     limit: number = 50,
-    filter?: 'today' | 'week' | 'month' | 'custom',
+    filter?: 'today' | 'yesterday' | 'week' | 'month' | 'custom',
     startDate?: Date,
     endDate?: Date,
   ) {

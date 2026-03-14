@@ -75,7 +75,7 @@ export class TransactionsController {
     @Request() req,
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '50',
-    @Query('filter') filter?: 'today' | 'week' | 'month' | 'custom',
+    @Query('filter') filter?: 'today' | 'yesterday' | 'week' | 'month' | 'custom',
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
@@ -100,11 +100,12 @@ export class TransactionsController {
     @Request() req,
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '50',
-    @Query('filter') filter?: 'today' | 'week' | 'month' | 'custom',
+    @Query('filter') filter?: 'today' | 'yesterday' | 'week' | 'month' | 'custom',
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
     const userId = req.user._id || req.user.sub;
+    console.log({ filter })
 
     const start = startDate ? new Date(startDate) : undefined;
     const end = endDate ? new Date(endDate) : undefined;
