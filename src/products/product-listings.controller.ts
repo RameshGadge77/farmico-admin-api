@@ -13,6 +13,7 @@ import {
   ForbiddenException,
   UseInterceptors,
   UploadedFiles,
+  BadRequestException,
 } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ProductListingsService } from './product-listings.service';
@@ -37,6 +38,69 @@ import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 
+const MAX_LISTING_IMAGES = 8;
+const MAX_LISTING_VIDEOS = 4;
+const MAX_LISTING_DOCUMENTS = 10;
+
+const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
+const MAX_VIDEO_SIZE = 100 * 1024 * 1024; // 100MB
+const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024; // 10MB
+
+const LISTING_MEDIA_FIELDS = [
+  { name: 'images', maxCount: MAX_LISTING_IMAGES },
+  { name: 'videos', maxCount: MAX_LISTING_VIDEOS },
+  { name: 'documents', maxCount: MAX_LISTING_DOCUMENTS },
+] as const;
+
+const LISTING_MEDIA_INTERCEPTOR_OPTIONS = {
+  fileFilter: (_req, file, callback) => {
+    const isImageField = file.fieldname === 'images';
+    const isVideoField = file.fieldname === 'videos';
+    const isDocumentField = file.fieldname === 'documents';
+
+    if (isImageField && !file.mimetype.startsWith('image/')) {
+      return callback(
+        new BadRequestException('Only image files are allowed in images'),
+        false,
+      );
+    }
+
+    if (isVideoField && !file.mimetype.startsWith('video/')) {
+      return callback(
+        new BadRequestException('Only video files are allowed in videos'),
+        false,
+      );
+    }
+
+    if (
+      isDocumentField &&
+      ![
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'text/plain',
+        'image/jpeg',
+        'image/png',
+      ].includes(file.mimetype)
+    ) {
+      return callback(
+        new BadRequestException(
+          'Only PDF, Word, Excel, text, JPEG, or PNG files are allowed in documents',
+        ),
+        false,
+      );
+    }
+
+    callback(null, true);
+  },
+  limits: {
+    fileSize: Math.max(MAX_IMAGE_SIZE, MAX_VIDEO_SIZE, MAX_DOCUMENT_SIZE),
+    files: MAX_LISTING_IMAGES + MAX_LISTING_VIDEOS + MAX_LISTING_DOCUMENTS,
+  },
+} as const;
+
 @Controller('product-listings')
 export class ProductListingsController {
   constructor(private readonly listingsService: ProductListingsService) {}
@@ -45,11 +109,10 @@ export class ProductListingsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   @UseInterceptors(
-    FileFieldsInterceptor([
-      { name: 'images', maxCount: 8 },
-      { name: 'videos', maxCount: 4 },
-      { name: 'documents', maxCount: 10 },
-    ]),
+    FileFieldsInterceptor(
+      [...LISTING_MEDIA_FIELDS],
+      LISTING_MEDIA_INTERCEPTOR_OPTIONS,
+    ),
   )
   async create(
     @UploadedFiles()
@@ -308,11 +371,10 @@ export class ProductListingsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   @UseInterceptors(
-    FileFieldsInterceptor([
-      { name: 'images', maxCount: 8 },
-      { name: 'videos', maxCount: 4 },
-      { name: 'documents', maxCount: 10 },
-    ]),
+    FileFieldsInterceptor(
+      [...LISTING_MEDIA_FIELDS],
+      LISTING_MEDIA_INTERCEPTOR_OPTIONS,
+    ),
   )
   async update(
     @Param('id') id: string,
@@ -337,11 +399,10 @@ export class ProductListingsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   @UseInterceptors(
-    FileFieldsInterceptor([
-      { name: 'images', maxCount: 8 },
-      { name: 'videos', maxCount: 4 },
-      { name: 'documents', maxCount: 10 },
-    ]),
+    FileFieldsInterceptor(
+      [...LISTING_MEDIA_FIELDS],
+      LISTING_MEDIA_INTERCEPTOR_OPTIONS,
+    ),
   )
   async uploadMedia(
     @Param('id') id: string,
@@ -504,11 +565,10 @@ export class ProductListingsController {
   @UseGuards(JwtAuthGuard)
   // @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
   @UseInterceptors(
-    FileFieldsInterceptor([
-      { name: 'images', maxCount: 8 },
-      { name: 'videos', maxCount: 4 },
-      { name: 'documents', maxCount: 10 },
-    ]),
+    FileFieldsInterceptor(
+      [...LISTING_MEDIA_FIELDS],
+      LISTING_MEDIA_INTERCEPTOR_OPTIONS,
+    ),
   )
   async uploadListingMedia(
     @Param('id') id: string,
