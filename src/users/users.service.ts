@@ -21,7 +21,6 @@ import { PaginatedResponse } from '../common/pagination.dto';
 import * as bcrypt from 'bcrypt';
 import * as csv from 'csv-parser';
 import { Readable } from 'stream';
-import * as twilio from 'twilio';
 import * as nodemailer from 'nodemailer';
 import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
 import { JwtService } from '@nestjs/jwt';
@@ -42,7 +41,6 @@ import { UserAddressesService } from '../user-addresses/user-addresses.service';
 @Injectable()
 export class UsersService {
   private transporter: nodemailer.Transporter;
-  private twilioClient: twilio.Twilio;
   constructor(
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(Aadhaar.name) private aadhaarModel: Model<Aadhaar>,
@@ -63,11 +61,6 @@ export class UsersService {
         pass: process.env.EMAIL_PASS,
       },
     });
-
-    this.twilioClient = twilio(
-      process.env.TWILIO_SID,
-      process.env.TWILIO_AUTH_TOKEN,
-    );
   }
 
   private async getAddressFromGstRecord(userId: string, gstNumber?: string) {
@@ -816,6 +809,66 @@ export class UsersService {
     );
   }
 
+  private async sendPhoneOtpViaMsg91(target: string, otp: string) {
+    const authKey = process.env.MSG91_AUTH_KEY;
+    if (!authKey) {
+      throw new Error('MSG91_AUTH_KEY is not configured');
+    }
+
+    const otpMessage = `Your OTP is ${otp}. It expires in 5 minutes.`;
+    const mobile = `91${target}`;
+    const templateId = process.env.MSG91_TEMPLATE_ID;
+
+    if (templateId) {
+      const url = `https://control.msg91.com/api/v5/otp?template_id=${encodeURIComponent(
+        templateId,
+      )}&mobile=${encodeURIComponent(mobile)}&otp=${encodeURIComponent(otp)}`;
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          authkey: authKey,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text();
+        throw new Error(
+          `MSG91 OTP API failed with status ${response.status}: ${errorBody}`,
+        );
+      }
+
+      return;
+    }
+
+    const response = await fetch('https://api.msg91.com/api/v2/sendsms', {
+      method: 'POST',
+      headers: {
+        authkey: authKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        sender: process.env.MSG91_SENDER_ID || 'FARMCO',
+        route: process.env.MSG91_ROUTE || '4',
+        country: '91',
+        sms: [
+          {
+            message: otpMessage,
+            to: [target],
+          },
+        ],
+      }),
+    });
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      throw new Error(
+        `MSG91 send SMS API failed with status ${response.status}: ${errorBody}`,
+      );
+    }
+  }
+
   // send OTP (email or phone)
   async sendOtp(target: string, type: 'email' | 'phone') {
     console.log('📨 sendOtp called with:', { target, type });
@@ -850,11 +903,7 @@ export class UsersService {
       });
       console.log(`OTP sent to email: ${target}`);
     } else if (type === 'phone') {
-      await this.twilioClient.messages.create({
-        body: `Your OTP is ${otp}. It expires in 5 minutes.`,
-        from: process.env.TWILIO_PHONE,
-        to: `+91${target}`,
-      });
+      await this.sendPhoneOtpViaMsg91(target, otp);
       console.log(`OTP sent to phone: ${target}`);
     }
 
@@ -885,11 +934,7 @@ export class UsersService {
       });
       console.log(`OTP sent to email: ${target}`);
     } else if (type === 'phone') {
-      await this.twilioClient.messages.create({
-        body: `Your OTP is ${otp}. It expires in 5 minutes.`,
-        from: process.env.TWILIO_PHONE,
-        to: `+91${target}`,
-      });
+      await this.sendPhoneOtpViaMsg91(target, otp);
       console.log(`OTP sent to phone: ${target}`);
     }
 
@@ -907,11 +952,7 @@ export class UsersService {
   async sendOtpForReceipt(target: string, type = 'phone') {
     const otp = this.generateOtp(6);
     console.log('sending otp to ', target);
-    await this.twilioClient.messages.create({
-      body: `Your OTP is ${otp}. It expires in 5 minutes.`,
-      from: process.env.TWILIO_PHONE,
-      to: `+91${target}`,
-    });
+    await this.sendPhoneOtpViaMsg91(target, otp);
     console.log('otp sent to ', target);
     console.log('OTP:', otp);
     return otp;
