@@ -25,6 +25,7 @@ import { TransactionsModule } from './transactions/transactions.module';
 import { UserAddressesModule } from './user-addresses/user-addresses.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { SupportModule } from './support/support.module';
+import { BenchmarkSuiteModule } from './benchmark-suite/benchmark-suite.module';
 
 @Module({
   imports: [
@@ -58,6 +59,7 @@ import { SupportModule } from './support/support.module';
     UserAddressesModule,
     NotificationsModule,
     SupportModule,
+    BenchmarkSuiteModule,
   ],
   controllers: [AppController],
   providers: [

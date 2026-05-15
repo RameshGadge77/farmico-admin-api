@@ -49,7 +49,7 @@ export class ProductListingsService {
     private sellerInventoryService: SellerInventoryService,
     private transactionsService: TransactionsService,
     private notificationsService: NotificationsService,
-  ) { }
+  ) {}
 
   private maskTransactionId(id: string): string {
     if (!id || id.length < 8) return 'XXXX';
@@ -106,20 +106,19 @@ export class ProductListingsService {
   private async getActiveLicenseValidation(userId: string): Promise<{
     isValid: boolean;
     reason:
-    | 'VALID'
-    | 'USER_NOT_FOUND'
-    | 'NO_ACTIVE_LICENSE'
-    | 'LICENSE_EXPIRED'
-    | 'LICENSE_STATUS_NOT_ACTIVE'
-    | 'LICENSE_USER_MISMATCH'
-    | 'LICENSE_CHECK_ERROR';
+      | 'VALID'
+      | 'USER_NOT_FOUND'
+      | 'NO_ACTIVE_LICENSE'
+      | 'LICENSE_EXPIRED'
+      | 'LICENSE_STATUS_NOT_ACTIVE'
+      | 'LICENSE_USER_MISMATCH'
+      | 'LICENSE_CHECK_ERROR';
     user?: any;
     license?: any;
     error?: string;
   }> {
     try {
-      const normalizedUserId =
-        (userId as any)?.toString?.() ?? String(userId);
+      const normalizedUserId = (userId as any)?.toString?.() ?? String(userId);
 
       const user = await this.userModel
         .findById(normalizedUserId)
@@ -864,6 +863,115 @@ export class ProductListingsService {
           { path: 'category', select: 'name value' },
           { path: 'qualityType', select: 'name value' },
           { path: 'packagingType', select: 'name value' },
+        ],
+      })
+      .populate({
+        path: 'storageUnit',
+        select: 'address city state country',
+      })
+      .skip(skip)
+      .limit(limit)
+      .sort({ createdAt: -1 });
+
+    const [listings, total] = await Promise.all([
+      listingsQuery.exec(),
+      this.listingModel.countDocuments(query),
+    ]);
+
+    const populatedListings = await Promise.all(
+      listings.map(async (listing) => {
+        const listingObj = listing.toObject();
+        await this.populateSeller(listingObj);
+        await this.populateCreatedBy(listingObj);
+        return listingObj;
+      }),
+    );
+
+    return new PaginatedResponse<ProductListing>(
+      populatedListings,
+      total,
+      page,
+      limit,
+    );
+  }
+  async findAllV2(
+    filters: ProductListingFilterDto,
+  ): Promise<PaginatedResponse<ProductListing>> {
+    const {
+      page = 1,
+      limit = 10,
+      search,
+      commodity,
+      category,
+      grade,
+      location,
+      packagingType,
+      minPrice,
+      maxPrice,
+      productId,
+      seller,
+      status = 'active',
+      approvalStatus,
+    } = filters;
+    const skip = (page - 1) * limit;
+
+    const query: any = { status };
+
+    // Filter by approval status if provided
+    if (approvalStatus) {
+      query.approvalStatus = approvalStatus;
+    }
+
+    // Handle text search - loose match across multiple fields
+    if (search) {
+      const searchRegex = new RegExp(search, 'i'); // Case-insensitive
+      query.$or = [
+        { 'productId.sku': searchRegex },
+        { 'productId.name': searchRegex },
+      ];
+    }
+
+    // Filter by specific fields
+    if (productId) query.productId = new Types.ObjectId(productId);
+    if (seller) query.seller = new Types.ObjectId(seller);
+    if (commodity) query['productId.commodity'] = new Types.ObjectId(commodity);
+    if (category) query['productId.category'] = new Types.ObjectId(category);
+    if (grade) query['productId.qualityType'] = new Types.ObjectId(grade);
+    // if (packagingType)
+    //   query['productId.packagingType'] = new Types.ObjectId(packagingType);
+
+    // Price range filter
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      query.pricePerUnit = {};
+      if (minPrice !== undefined) query.pricePerUnit.$gte = minPrice;
+      if (maxPrice !== undefined) query.pricePerUnit.$lte = maxPrice;
+    }
+
+    // Warehouse location filter - search in storage unit location
+    if (location) {
+      const locationRegex = new RegExp(location, 'i');
+      if (query.$or) {
+        query.$or.push({ 'storageUnit.address.city': locationRegex });
+        query.$or.push({ 'storageUnit.address.state': locationRegex });
+      } else {
+        query.$or = [
+          { 'storageUnit.address.city': locationRegex },
+          { 'storageUnit.address.state': locationRegex },
+        ];
+      }
+    }
+
+    // Fetch listings with proper population
+    let listingsQuery = this.listingModel
+      .find(query)
+      .populate({
+        path: 'productId',
+        select: 'sku name category commodity qualityType packagingType',
+        populate: [
+          { path: 'commodity', select: 'name' },
+          { path: 'category', select: 'name value' },
+          { path: 'qualityType', select: 'name value' },
+          // { path: 'packagingType', select: 'name value' },
         ],
       })
       .populate({
@@ -1798,17 +1906,17 @@ export class ProductListingsService {
         },
         packaging: packaging
           ? {
-            _id: packaging._id?.toString?.() ?? null,
-            name: packaging.name ?? '',
-            value: packaging.value ?? '',
-            type: packaging.type ?? 'packaging',
-            isActive: packaging.isActive ?? true,
-            defaultQuantity: packaging.defaultQuantity ?? null,
-            createdBy: packaging.createdBy?.toString?.() ?? null,
-            updatedBy: packaging.updatedBy?.toString?.() ?? null,
-            createdAt: packaging.createdAt ?? null,
-            updatedAt: packaging.updatedAt ?? null,
-          }
+              _id: packaging._id?.toString?.() ?? null,
+              name: packaging.name ?? '',
+              value: packaging.value ?? '',
+              type: packaging.type ?? 'packaging',
+              isActive: packaging.isActive ?? true,
+              defaultQuantity: packaging.defaultQuantity ?? null,
+              createdBy: packaging.createdBy?.toString?.() ?? null,
+              updatedBy: packaging.updatedBy?.toString?.() ?? null,
+              createdAt: packaging.createdAt ?? null,
+              updatedAt: packaging.updatedAt ?? null,
+            }
           : null,
         skuId: t.skuId ?? '',
         listId: t.listId ?? '',
@@ -1827,14 +1935,17 @@ export class ProductListingsService {
       ...new Set(orders.map((o) => o.skuId).filter((id): id is string => !!id)),
     ];
     const skus = skuIds.length
-      ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+      ? await this.skuModel
+          .find({ skuId: { $in: skuIds } })
+          .lean()
+          .exec()
       : [];
     const skuMap = new Map(
       (skus as Array<{ skuId: string }>).map((s) => [s.skuId, s]),
     );
     const ordersWithSku = orders.map((o) => ({
       ...o,
-      sku: o.skuId ? skuMap.get(o.skuId) ?? null : null,
+      sku: o.skuId ? (skuMap.get(o.skuId) ?? null) : null,
     }));
 
     return {
@@ -2031,17 +2142,17 @@ export class ProductListingsService {
         remainingAmount: price * remainingQty,
         packaging: packaging
           ? {
-            _id: packaging._id?.toString?.() ?? null,
-            name: packaging.name ?? '',
-            value: packaging.value ?? '',
-            type: packaging.type ?? 'packaging',
-            isActive: packaging.isActive ?? true,
-            defaultQuantity: packaging.defaultQuantity ?? null,
-            createdBy: packaging.createdBy?.toString?.() ?? null,
-            updatedBy: packaging.updatedBy?.toString?.() ?? null,
-            createdAt: packaging.createdAt ?? null,
-            updatedAt: packaging.updatedAt ?? null,
-          }
+              _id: packaging._id?.toString?.() ?? null,
+              name: packaging.name ?? '',
+              value: packaging.value ?? '',
+              type: packaging.type ?? 'packaging',
+              isActive: packaging.isActive ?? true,
+              defaultQuantity: packaging.defaultQuantity ?? null,
+              createdBy: packaging.createdBy?.toString?.() ?? null,
+              updatedBy: packaging.updatedBy?.toString?.() ?? null,
+              createdAt: packaging.createdAt ?? null,
+              updatedAt: packaging.updatedAt ?? null,
+            }
           : null,
         skuId: o.skuId ?? '',
         listId: o.listId ?? '',
@@ -2056,14 +2167,17 @@ export class ProductListingsService {
       ...new Set(orders.map((o) => o.skuId).filter((id): id is string => !!id)),
     ];
     const skus = skuIds.length
-      ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+      ? await this.skuModel
+          .find({ skuId: { $in: skuIds } })
+          .lean()
+          .exec()
       : [];
     const skuMap = new Map(
       (skus as Array<{ skuId: string }>).map((s) => [s.skuId, s]),
     );
     const ordersWithSku = orders.map((o) => ({
       ...o,
-      sku: o.skuId ? skuMap.get(o.skuId) ?? null : null,
+      sku: o.skuId ? (skuMap.get(o.skuId) ?? null) : null,
     }));
 
     return {
@@ -2112,10 +2226,10 @@ export class ProductListingsService {
       listingIds.length === 0
         ? []
         : await this.tradeModel
-          .find({ productListingId: { $in: listingIds } })
-          .select('price quantity')
-          .lean()
-          .exec();
+            .find({ productListingId: { $in: listingIds } })
+            .select('price quantity')
+            .lean()
+            .exec();
 
     const totalSale = trades.reduce(
       (sum, t) => sum + (t.price || 0) * (t.quantity || 0),
@@ -2136,9 +2250,7 @@ export class ProductListingsService {
    * Today's stats: listed (approved_stage2), traded (sell orders placed today), completed (sold orders today).
    * Each bucket has totalAmount and totalOrders.
    */
-  async getTodayListedTradedCompletedStats(
-    sellerId: string,
-  ): Promise<{
+  async getTodayListedTradedCompletedStats(sellerId: string): Promise<{
     listed: { totalAmount: number; totalOrders: number };
     traded: { totalAmount: number; totalOrders: number };
     completed: { totalAmount: number; totalOrders: number };
@@ -2207,13 +2319,13 @@ export class ProductListingsService {
       sellerSellOrderIds.length === 0
         ? []
         : await this.tradeModel
-          .find({
-            sellOrderId: { $in: sellerSellOrderIds },
-            createdAt: { $gte: todayStart, $lte: todayEnd },
-          })
-          .select('price quantity')
-          .lean()
-          .exec();
+            .find({
+              sellOrderId: { $in: sellerSellOrderIds },
+              createdAt: { $gte: todayStart, $lte: todayEnd },
+            })
+            .select('price quantity')
+            .lean()
+            .exec();
 
     const completedTotalOrders = todaysTrades.length;
     const completedTotalAmount = todaysTrades.reduce(
@@ -3175,24 +3287,24 @@ export class ProductListingsService {
             now: new Date().toISOString(),
             user: user
               ? {
-                id: user?._id?.toString?.() ?? user?._id,
-                role: user?.role,
-                status: user?.status,
-                activeLicenseId:
-                  user?.activeLicense?._id?.toString?.() ??
-                  user?.activeLicense?.toString?.() ??
-                  user?.activeLicense,
-              }
+                  id: user?._id?.toString?.() ?? user?._id,
+                  role: user?.role,
+                  status: user?.status,
+                  activeLicenseId:
+                    user?.activeLicense?._id?.toString?.() ??
+                    user?.activeLicense?.toString?.() ??
+                    user?.activeLicense,
+                }
               : null,
             activeLicense: license
               ? {
-                id: license?._id?.toString?.() ?? license?._id,
-                userId: license?.userId?.toString?.() ?? license?.userId,
-                type: license?.type,
-                status: license?.status,
-                issueDate: license?.issueDate,
-                expiryDate: license?.expiryDate,
-              }
+                  id: license?._id?.toString?.() ?? license?._id,
+                  userId: license?.userId?.toString?.() ?? license?.userId,
+                  type: license?.type,
+                  status: license?.status,
+                  issueDate: license?.issueDate,
+                  expiryDate: license?.expiryDate,
+                }
               : null,
           }),
         );
@@ -3955,9 +4067,9 @@ export class ProductListingsService {
     const fallbackQuantity =
       totalAvailableUnits === 0
         ? await this.sellerInventoryService.getAvailableQuantity(
-          userId,
-          productId,
-        )
+            userId,
+            productId,
+          )
         : totalAvailableUnits;
 
     return {
@@ -4033,5 +4145,3 @@ export class ProductListingsService {
     );
   }
 }
-
-

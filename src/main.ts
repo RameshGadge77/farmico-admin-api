@@ -5,8 +5,7 @@ import * as dns from 'node:dns';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const configuredDnsServers = process.env.DNS_SERVERS
-    ?.split(',')
+  const configuredDnsServers = process.env.DNS_SERVERS?.split(',')
     .map((server) => server.trim())
     .filter(Boolean);
 
@@ -52,7 +51,7 @@ async function bootstrap() {
     credentials: true, // keep true if using cookies / auth headers
   });
 
-  await app.listen(process.env.PORT || 3000, '0.0.0.0');
+  await app.listen(process.env.PORT || 5100, '0.0.0.0');
   console.log(`Server running on http://localhost:5000`);
 }
 

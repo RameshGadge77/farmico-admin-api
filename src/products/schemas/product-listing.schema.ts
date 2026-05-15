@@ -128,6 +128,21 @@ export class ProductListing extends Document {
   @Prop({ type: [String], default: [], required: false })
   documents?: string[];
 
+  // Link to latest AI quality assessment for this listing (Benchmark Suite)
+  @Prop({ type: Types.ObjectId, ref: 'ProductListingQualityAssessment', required: false })
+  qualityAssessmentId?: Types.ObjectId;
+
+  // Latest computed quality score (0-100)
+  @Prop({ type: Number, required: false, min: 0, max: 100 })
+  qualityScore?: number;
+
+  // Latest confidence (0-100)
+  @Prop({ type: Number, required: false, min: 0, max: 100 })
+  benchmarkConfidence?: number;
+
+  @Prop({ type: Date, required: false })
+  lastQualityTestedAt?: Date;
+
   // Flag to track if all quantity is listed on marketplace
   @Prop({ type: Boolean, default: false })
   fullyListed: boolean;

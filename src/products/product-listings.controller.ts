@@ -171,6 +171,11 @@ export class ProductListingsController {
   async findAll(@Query() filters: ProductListingFilterDto) {
     return this.listingsService.findAll(filters);
   }
+  @Get('v2')
+  async findAllV2(@Query() filters: ProductListingFilterDto) {
+    console.log('FINDING LISSSTINGSSS');
+    return this.listingsService.findAllV2(filters);
+  }
 
   @Get('me')
   @UseGuards(JwtAuthGuard)
@@ -228,9 +233,7 @@ export class ProductListingsController {
    */
   @Get('sold/v2')
   @UseGuards(JwtUserAuthGuard)
-  async getSoldListingsV2(
-    @Request() req,
-  ) {
+  async getSoldListingsV2(@Request() req) {
     return this.listingsService.getSoldListingsV2(req.user._id);
   }
 
@@ -240,9 +243,7 @@ export class ProductListingsController {
    */
   @Get('listingsv2')
   @UseGuards(JwtUserAuthGuard)
-  async getListingsV2(
-    @Request() req,
-  ) {
+  async getListingsV2(@Request() req) {
     return this.listingsService.getListingsV2(req.user._id);
   }
 
@@ -675,5 +676,4 @@ export class ProductListingsController {
   async syncSingleListingInventory(@Param('id') id: string, @Request() req) {
     return this.listingsService.syncSingleListingInventory(id, req.user._id);
   }
-
 }
