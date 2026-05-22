@@ -30,7 +30,6 @@ import { S3Service } from '../s3/s3.service';
 import { TransactionsService } from '../transactions/transactions.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
-
 @Injectable()
 export class ProductListingsService {
   constructor(
@@ -125,6 +124,9 @@ export class ProductListingsService {
         .select('_id role status activeLicense')
         .populate('activeLicense');
 
+      console.log({
+        user,
+      });
       if (!user || !user.activeLicense) {
         return {
           isValid: false,
@@ -205,7 +207,7 @@ export class ProductListingsService {
   private async findUserOrAdmin(userId: Types.ObjectId): Promise<any> {
     let userData: any = await this.adminModel
       .findById(userId)
-      .select('name email role')
+      .select('name email role fullName phone profilePicture companyName')
       .exec();
 
     if (userData) {
@@ -214,7 +216,7 @@ export class ProductListingsService {
 
     userData = await this.userModel
       .findById(userId)
-      .select('name email role')
+      .select('name email role fullName phone profilePicture companyName')
       .exec();
 
     if (userData) {
@@ -1029,6 +1031,7 @@ export class ProductListingsService {
           );
           listingObj.createdBy = createdByData || listingObj.createdBy;
         }
+
 
         return listingObj;
       }),
@@ -3143,6 +3146,7 @@ export class ProductListingsService {
 
     return listingObj;
   }
+
 
   async remove(id: string, userId: string): Promise<void> {
     // Check if user is an admin - admins don't need license validation

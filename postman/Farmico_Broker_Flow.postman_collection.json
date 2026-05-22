@@ -1,0 +1,1958 @@
+{
+  "info": {
+    "_postman_id": "farmico-broker-flow-order-first-2026-05-22",
+    "name": "Farmico - Broker Flow (Order First E2E)",
+    "description": "Order-first broker/deal-room test collection. No scenario directly creates a deal room. Each scenario places BUY/SELL orders, optionally assigns brokers to orders, then matches orders so the deal room is created by the backend flow.\n\nScenarios:\n1. Both seller and buyer have broker\n2. Seller has broker\n3. Buyer has broker\n4. No one has broker\n\nImportant: the scenario folders use /orders/emergency-stop-matching, /orders/enable-matching, and /orders/debug/force-match/:symbol so broker assignment can happen before matching.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5100"
+    },
+    {
+      "key": "sellerEmail",
+      "value": "seller@example.com"
+    },
+    {
+      "key": "sellerPassword",
+      "value": "password123"
+    },
+    {
+      "key": "buyerEmail",
+      "value": "buyer@example.com"
+    },
+    {
+      "key": "buyerPassword",
+      "value": "password123"
+    },
+    {
+      "key": "sellerBrokerEmail",
+      "value": "seller-broker@example.com"
+    },
+    {
+      "key": "sellerBrokerPassword",
+      "value": "password123"
+    },
+    {
+      "key": "buyerBrokerEmail",
+      "value": "buyer-broker@example.com"
+    },
+    {
+      "key": "buyerBrokerPassword",
+      "value": "password123"
+    },
+    {
+      "key": "sellerToken",
+      "value": ""
+    },
+    {
+      "key": "buyerToken",
+      "value": ""
+    },
+    {
+      "key": "sellerBrokerToken",
+      "value": ""
+    },
+    {
+      "key": "buyerBrokerToken",
+      "value": ""
+    },
+    {
+      "key": "sellerUserId",
+      "value": ""
+    },
+    {
+      "key": "buyerUserId",
+      "value": ""
+    },
+    {
+      "key": "sellerBrokerUserId",
+      "value": ""
+    },
+    {
+      "key": "buyerBrokerUserId",
+      "value": ""
+    },
+    {
+      "key": "productId",
+      "value": ""
+    },
+    {
+      "key": "productListingId",
+      "value": ""
+    },
+    {
+      "key": "deliveryAddressId",
+      "value": ""
+    },
+    {
+      "key": "symbol",
+      "value": ""
+    },
+    {
+      "key": "sellOrderId",
+      "value": ""
+    },
+    {
+      "key": "buyOrderId",
+      "value": ""
+    },
+    {
+      "key": "dealRoomId",
+      "value": ""
+    },
+    {
+      "key": "dealCode",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Auth - all users",
+      "item": [
+        {
+          "name": "Login - Seller",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/users/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{sellerEmail}}\",\n  \"password\": \"{{sellerPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const token = j.accessToken || j.token || j.data?.accessToken;",
+                  "if (token) pm.collectionVariables.set('sellerToken', token);",
+                  "const userId = j.user?._id || j.user?.id || j.data?.user?._id || j.data?.user?.id;",
+                  "if (userId) pm.collectionVariables.set('sellerUserId', userId);",
+                  "pm.test('Login OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Buyer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/users/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{buyerEmail}}\",\n  \"password\": \"{{buyerPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const token = j.accessToken || j.token || j.data?.accessToken;",
+                  "if (token) pm.collectionVariables.set('buyerToken', token);",
+                  "const userId = j.user?._id || j.user?.id || j.data?.user?._id || j.data?.user?.id;",
+                  "if (userId) pm.collectionVariables.set('buyerUserId', userId);",
+                  "pm.test('Login OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Seller-side broker",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/users/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{sellerBrokerEmail}}\",\n  \"password\": \"{{sellerBrokerPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const token = j.accessToken || j.token || j.data?.accessToken;",
+                  "if (token) pm.collectionVariables.set('sellerBrokerToken', token);",
+                  "const userId = j.user?._id || j.user?.id || j.data?.user?._id || j.data?.user?.id;",
+                  "if (userId) pm.collectionVariables.set('sellerBrokerUserId', userId);",
+                  "pm.test('Login OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Buyer-side broker",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/users/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{buyerBrokerEmail}}\",\n  \"password\": \"{{buyerBrokerPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const token = j.accessToken || j.token || j.data?.accessToken;",
+                  "if (token) pm.collectionVariables.set('buyerBrokerToken', token);",
+                  "const userId = j.user?._id || j.user?.id || j.data?.user?._id || j.data?.user?.id;",
+                  "if (userId) pm.collectionVariables.set('buyerBrokerUserId', userId);",
+                  "pm.test('Login OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Broker setup and GET APIs",
+      "item": [
+        {
+          "name": "GET broker profile field schema",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/broker/profile-field-schema"
+          }
+        },
+        {
+          "name": "GET seller broker license",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/me/license"
+          }
+        },
+        {
+          "name": "GET seller broker licenses",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/me/licenses"
+          }
+        },
+        {
+          "name": "GET seller broker profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/me/profile"
+          }
+        },
+        {
+          "name": "GET seller broker profile completion",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/me/profile-completion"
+          }
+        },
+        {
+          "name": "PATCH seller broker profile commission 0.35%",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/me/profile",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isAvailable\": true,\n  \"defaultCommissionRatePercent\": 0.35\n}"
+            }
+          }
+        },
+        {
+          "name": "PATCH buyer broker profile commission 0.45%",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{buyerBrokerToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/me/profile",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isAvailable\": true,\n  \"defaultCommissionRatePercent\": 0.45\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Broker operations GET APIs",
+      "item": [
+        {
+          "name": "GET overview today",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/overview?period=today"
+          }
+        },
+        {
+          "name": "GET overview week",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/overview?period=week"
+          }
+        },
+        {
+          "name": "GET assigned deals pending acceptance",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/assigned-deals?filter=pending_acceptance"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const rows = j.data || j.deals || j.items || j.results || [];",
+                  "const first = Array.isArray(rows) ? rows[0] : rows;",
+                  "const id = first?.dealRoomId || first?._id || first?.id;",
+                  "if (id) pm.collectionVariables.set('dealRoomId', id);",
+                  "if (first?.dealCode) pm.collectionVariables.set('dealCode', first.dealCode);",
+                  "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET assigned deals active",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/assigned-deals?filter=active"
+          }
+        },
+        {
+          "name": "GET deal history completed",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/deal-history?filter=completed&page=1&limit=20"
+          }
+        },
+        {
+          "name": "GET deal history commission pending",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/deal-history?filter=commission_pending&page=1&limit=20"
+          }
+        },
+        {
+          "name": "GET commission dashboard",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/commission"
+          }
+        },
+        {
+          "name": "GET alerts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/alerts"
+          }
+        },
+        {
+          "name": "GET broker deal detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}"
+          }
+        },
+        {
+          "name": "GET broker assigned orders",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerBrokerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders/broker/me?page=1&limit=20"
+          }
+        },
+        {
+          "name": "GET seller orders with assigned broker",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders/me/broker-assigned?page=1&limit=20"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Scenarios - run one folder from top to bottom",
+      "item": [
+        {
+          "name": "Scenario 1 - Both seller and buyer have broker",
+          "description": "Order-first flow: stop matcher, place both orders, assign both brokers, force match, accept invites, checklist, delivery completion, commission payments.",
+          "item": [
+            {
+              "name": "01 Stop matching engine",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/emergency-stop-matching"
+              }
+            },
+            {
+              "name": "02 Seller places SELL order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"productListingId\": \"{{productListingId}}\",\n  \"side\": \"SELL\",\n  \"orderType\": \"LIMIT\",\n  \"price\": 2500,\n  \"quantity\": 10\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "const id = data._id || data.id || data.orderId;",
+                      "if (id) pm.collectionVariables.set('sellOrderId', id);",
+                      "const symbol = data.symbol || data.skuId || data.productSymbol;",
+                      "if (symbol) pm.collectionVariables.set('symbol', symbol);",
+                      "pm.test('Order placed', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "03 Buyer places BUY order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders",
+                "body": {
+                  "mode": "raw",
+                "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"productListingId\": \"{{productListingId}}\",\n  \"side\": \"BUY\",\n  \"orderType\": \"LIMIT\",\n  \"price\": 2500,\n  \"quantity\": 10\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "const id = data._id || data.id || data.orderId;",
+                      "if (id) pm.collectionVariables.set('buyOrderId', id);",
+                      "const symbol = data.symbol || data.skuId || data.productSymbol;",
+                      "if (symbol) pm.collectionVariables.set('symbol', symbol);",
+                      "pm.test('Order placed', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "04 Seller assigns seller-side broker to SELL order",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders/{{sellOrderId}}/assign-broker",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"brokerId\": \"{{sellerBrokerUserId}}\"\n}"
+                }
+              }
+            },
+            {
+              "name": "05 Buyer assigns buyer-side broker to BUY order",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders/{{buyOrderId}}/assign-broker",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"brokerId\": \"{{buyerBrokerUserId}}\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Enable matching engine",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/enable-matching"
+              }
+            },
+            {
+              "name": "Force match symbol",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/debug/force-match/{{symbol}}"
+              }
+            },
+            {
+              "name": "Buyer deal rooms - save latest dealRoomId",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/buyer"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const rows = j.data || j.deals || j.items || j.results || [];",
+                      "const first = Array.isArray(rows) ? rows[0] : rows;",
+                      "const id = first?.dealRoomId || first?._id || first?.id;",
+                      "if (id) pm.collectionVariables.set('dealRoomId', id);",
+                      "if (first?.dealCode) pm.collectionVariables.set('dealCode', first.dealCode);",
+                      "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Get deal room detail",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "if (data?._id || data?.id) pm.collectionVariables.set('dealRoomId', data._id || data.id);",
+                      "if (data?.dealCode) pm.collectionVariables.set('dealCode', data.dealCode);",
+                      "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Seller broker accepts deal invite",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/accept",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"notes\": \"Seller-side broker accepted.\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer broker accepts deal invite",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/accept",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"notes\": \"Buyer-side broker accepted.\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Seller broker marks seller_contacted done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/checklist/seller_contacted",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer broker marks buyer_contacted done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/checklist/buyer_contacted",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer marks payment_terms_discussed done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/payment_terms_discussed",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Seller marks documents_shared done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/documents_shared",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Dispatch coordinated done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/checklist/dispatch_coordinated",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer confirms delivery received - deal completed",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/delivery_confirmed",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Verify completed deal room",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}"
+              }
+            },
+            {
+              "name": "Seller marks seller broker commission paid",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/commission/payment",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"side\": \"seller_broker\",\n  \"paymentStatus\": \"paid\",\n  \"notes\": \"Seller-side broker paid.\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer marks buyer broker commission paid",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/commission/payment",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"side\": \"buyer_broker\",\n  \"paymentStatus\": \"paid\",\n  \"notes\": \"Buyer-side broker paid.\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Seller broker commission dashboard",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerBrokerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/commission"
+              }
+            },
+            {
+              "name": "Buyer broker commission dashboard",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerBrokerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/commission"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Scenario 2 - Seller has broker",
+          "description": "Order-first flow with only seller-side broker assigned before match.",
+          "item": [
+            {
+              "name": "01 Stop matching engine",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/emergency-stop-matching"
+              }
+            },
+            {
+              "name": "02 Seller places SELL order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"productListingId\": \"{{productListingId}}\",\n  \"side\": \"SELL\",\n  \"orderType\": \"LIMIT\",\n  \"price\": 2500,\n  \"quantity\": 10\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "const id = data._id || data.id || data.orderId;",
+                      "if (id) pm.collectionVariables.set('sellOrderId', id);",
+                      "const symbol = data.symbol || data.skuId || data.productSymbol;",
+                      "if (symbol) pm.collectionVariables.set('symbol', symbol);",
+                      "pm.test('Order placed', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "03 Buyer places BUY order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders",
+                "body": {
+                  "mode": "raw",
+                "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"productListingId\": \"{{productListingId}}\",\n  \"side\": \"BUY\",\n  \"orderType\": \"LIMIT\",\n  \"price\": 2500,\n  \"quantity\": 10\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "const id = data._id || data.id || data.orderId;",
+                      "if (id) pm.collectionVariables.set('buyOrderId', id);",
+                      "const symbol = data.symbol || data.skuId || data.productSymbol;",
+                      "if (symbol) pm.collectionVariables.set('symbol', symbol);",
+                      "pm.test('Order placed', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "04 Seller assigns seller-side broker to SELL order",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders/{{sellOrderId}}/assign-broker",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"brokerId\": \"{{sellerBrokerUserId}}\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Enable matching engine",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/enable-matching"
+              }
+            },
+            {
+              "name": "Force match symbol",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/debug/force-match/{{symbol}}"
+              }
+            },
+            {
+              "name": "Buyer deal rooms - save latest dealRoomId",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/buyer"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const rows = j.data || j.deals || j.items || j.results || [];",
+                      "const first = Array.isArray(rows) ? rows[0] : rows;",
+                      "const id = first?.dealRoomId || first?._id || first?.id;",
+                      "if (id) pm.collectionVariables.set('dealRoomId', id);",
+                      "if (first?.dealCode) pm.collectionVariables.set('dealCode', first.dealCode);",
+                      "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Get deal room detail",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "if (data?._id || data?.id) pm.collectionVariables.set('dealRoomId', data._id || data.id);",
+                      "if (data?.dealCode) pm.collectionVariables.set('dealCode', data.dealCode);",
+                      "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Seller broker accepts deal invite",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/accept",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"notes\": \"Seller-side broker accepted.\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Seller broker marks seller_contacted done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/checklist/seller_contacted",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer marks payment_terms_discussed done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/payment_terms_discussed",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Seller marks documents_shared done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/documents_shared",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Dispatch coordinated done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/checklist/dispatch_coordinated",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer confirms delivery received - deal completed",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/delivery_confirmed",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Verify completed deal room",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}"
+              }
+            },
+            {
+              "name": "Seller marks seller broker commission paid",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/commission/payment",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"side\": \"seller_broker\",\n  \"paymentStatus\": \"paid\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Seller broker commission dashboard",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerBrokerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/commission"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Scenario 3 - Buyer has broker",
+          "description": "Order-first flow with only buyer-side broker assigned before match.",
+          "item": [
+            {
+              "name": "01 Stop matching engine",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/emergency-stop-matching"
+              }
+            },
+            {
+              "name": "02 Seller places SELL order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"productListingId\": \"{{productListingId}}\",\n  \"side\": \"SELL\",\n  \"orderType\": \"LIMIT\",\n  \"price\": 2500,\n  \"quantity\": 10\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "const id = data._id || data.id || data.orderId;",
+                      "if (id) pm.collectionVariables.set('sellOrderId', id);",
+                      "const symbol = data.symbol || data.skuId || data.productSymbol;",
+                      "if (symbol) pm.collectionVariables.set('symbol', symbol);",
+                      "pm.test('Order placed', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "03 Buyer places BUY order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders",
+                "body": {
+                  "mode": "raw",
+                "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"productListingId\": \"{{productListingId}}\",\n  \"side\": \"BUY\",\n  \"orderType\": \"LIMIT\",\n  \"price\": 2500,\n  \"quantity\": 10\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "const id = data._id || data.id || data.orderId;",
+                      "if (id) pm.collectionVariables.set('buyOrderId', id);",
+                      "const symbol = data.symbol || data.skuId || data.productSymbol;",
+                      "if (symbol) pm.collectionVariables.set('symbol', symbol);",
+                      "pm.test('Order placed', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "04 Buyer assigns buyer-side broker to BUY order",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders/{{buyOrderId}}/assign-broker",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"brokerId\": \"{{buyerBrokerUserId}}\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Enable matching engine",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/enable-matching"
+              }
+            },
+            {
+              "name": "Force match symbol",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/debug/force-match/{{symbol}}"
+              }
+            },
+            {
+              "name": "Buyer deal rooms - save latest dealRoomId",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/buyer"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const rows = j.data || j.deals || j.items || j.results || [];",
+                      "const first = Array.isArray(rows) ? rows[0] : rows;",
+                      "const id = first?.dealRoomId || first?._id || first?.id;",
+                      "if (id) pm.collectionVariables.set('dealRoomId', id);",
+                      "if (first?.dealCode) pm.collectionVariables.set('dealCode', first.dealCode);",
+                      "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Get deal room detail",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "if (data?._id || data?.id) pm.collectionVariables.set('dealRoomId', data._id || data.id);",
+                      "if (data?.dealCode) pm.collectionVariables.set('dealCode', data.dealCode);",
+                      "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Buyer broker accepts deal invite",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/accept",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"notes\": \"Buyer-side broker accepted.\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer broker marks buyer_contacted done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerBrokerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/deals/{{dealRoomId}}/checklist/buyer_contacted",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer marks payment_terms_discussed done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/payment_terms_discussed",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Seller marks documents_shared done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/documents_shared",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Dispatch coordinated done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/dispatch_coordinated",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer confirms delivery received - deal completed",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/delivery_confirmed",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Verify completed deal room",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}"
+              }
+            },
+            {
+              "name": "Buyer marks buyer broker commission paid",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/commission/payment",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"side\": \"buyer_broker\",\n  \"paymentStatus\": \"paid\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer broker commission dashboard",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerBrokerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/broker/operations/commission"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Scenario 4 - No one has broker",
+          "description": "Order-first direct flow. No broker assignment, no broker accept, no commission payment. Buyer delivery confirmation completes deal.",
+          "item": [
+            {
+              "name": "01 Stop matching engine",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/emergency-stop-matching"
+              }
+            },
+            {
+              "name": "02 Seller places SELL order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"productListingId\": \"{{productListingId}}\",\n  \"side\": \"SELL\",\n  \"orderType\": \"LIMIT\",\n  \"price\": 2500,\n  \"quantity\": 10\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "const id = data._id || data.id || data.orderId;",
+                      "if (id) pm.collectionVariables.set('sellOrderId', id);",
+                      "const symbol = data.symbol || data.skuId || data.productSymbol;",
+                      "if (symbol) pm.collectionVariables.set('symbol', symbol);",
+                      "pm.test('Order placed', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "03 Buyer places BUY order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/orders",
+                "body": {
+                  "mode": "raw",
+                "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"productListingId\": \"{{productListingId}}\",\n  \"side\": \"BUY\",\n  \"orderType\": \"LIMIT\",\n  \"price\": 2500,\n  \"quantity\": 10\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "const id = data._id || data.id || data.orderId;",
+                      "if (id) pm.collectionVariables.set('buyOrderId', id);",
+                      "const symbol = data.symbol || data.skuId || data.productSymbol;",
+                      "if (symbol) pm.collectionVariables.set('symbol', symbol);",
+                      "pm.test('Order placed', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Enable matching engine",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/enable-matching"
+              }
+            },
+            {
+              "name": "Force match symbol",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{baseUrl}}/orders/debug/force-match/{{symbol}}"
+              }
+            },
+            {
+              "name": "Buyer deal rooms - save latest dealRoomId",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/buyer"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const rows = j.data || j.deals || j.items || j.results || [];",
+                      "const first = Array.isArray(rows) ? rows[0] : rows;",
+                      "const id = first?.dealRoomId || first?._id || first?.id;",
+                      "if (id) pm.collectionVariables.set('dealRoomId', id);",
+                      "if (first?.dealCode) pm.collectionVariables.set('dealCode', first.dealCode);",
+                      "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Get deal room detail",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const data = j.data || j;",
+                      "if (data?._id || data?.id) pm.collectionVariables.set('dealRoomId', data._id || data.id);",
+                      "if (data?.dealCode) pm.collectionVariables.set('dealCode', data.dealCode);",
+                      "pm.test('Response OK', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Buyer marks payment_terms_discussed done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/payment_terms_discussed",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Seller marks documents_shared done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/documents_shared",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Dispatch coordinated done",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{sellerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/dispatch_coordinated",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Buyer confirms delivery received - deal completed",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}/checklist/delivery_confirmed",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"done\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Verify completed deal room",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{buyerToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/deal-rooms/{{dealRoomId}}"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

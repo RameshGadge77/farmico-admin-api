@@ -20,6 +20,8 @@ import { UserAddressesService } from '../user-addresses/user-addresses.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
 import { Watchlist } from '../schemas/watchlist.schema';
+import { DealRoomService } from '../deal-room/deal-room.service';
+import { OrderBrokerService } from './order-broker.service';
 
 @Injectable()
 export class MatchingService {
@@ -43,6 +45,8 @@ export class MatchingService {
     private orderbookGateway: OrderbookGateway,
     private transactionsService: TransactionsService,
     private notificationsService: NotificationsService,
+    private dealRoomService: DealRoomService,
+    private orderBrokerService: OrderBrokerService,
   ) {}
 
   private async notifyOrderPlaced(order: any) {
@@ -89,7 +93,10 @@ export class MatchingService {
 
     const activeSkuQuery: any = { skuId: symbol };
     if (Types.ObjectId.isValid(symbol)) {
-      activeSkuQuery.$or = [{ skuId: symbol }, { _id: new Types.ObjectId(symbol) }];
+      activeSkuQuery.$or = [
+        { skuId: symbol },
+        { _id: new Types.ObjectId(symbol) },
+      ];
     }
 
     const activeSku = await this.activeSkuModel
@@ -102,10 +109,7 @@ export class MatchingService {
     }
 
     const [watchlists, product] = await Promise.all([
-      this.watchlistModel
-        .find({ skus: activeSku._id })
-        .select('user')
-        .lean(),
+      this.watchlistModel.find({ skus: activeSku._id }).select('user').lean(),
       this.productModel.findById(activeSku.productId).select('name').lean(),
     ]);
 
@@ -120,34 +124,36 @@ export class MatchingService {
     );
 
     await Promise.all(
-      uniqueUsers.map((userId) => ({
-        recipientId: userId,
-        recipientModel: 'User' as const,
-        title: 'Price Dropped',
-        message: `Price dropped for ${productName} from $${previousPrice.toFixed(2)} to $${currentPrice.toFixed(2)}.`,
-        type: NotificationType.INFO,
-        metadata: {
-          skuId: activeSku.skuId,
-          productId: activeSku.productId.toString(),
-          previousPrice,
-          currentPrice,
-          dropAmount,
-        },
-      })).map((payload) =>
-        this.notificationsService.publishSafe({
-          ...payload,
-          channels: ['in_app', 'push'],
-          push: {
-            title: payload.title,
-            body: payload.message,
-            data: {
-              event: 'price_dropped',
-              skuId: activeSku.skuId,
-              productId: activeSku.productId.toString(),
-            },
+      uniqueUsers
+        .map((userId) => ({
+          recipientId: userId,
+          recipientModel: 'User' as const,
+          title: 'Price Dropped',
+          message: `Price dropped for ${productName} from $${previousPrice.toFixed(2)} to $${currentPrice.toFixed(2)}.`,
+          type: NotificationType.INFO,
+          metadata: {
+            skuId: activeSku.skuId,
+            productId: activeSku.productId.toString(),
+            previousPrice,
+            currentPrice,
+            dropAmount,
           },
-        }),
-      ),
+        }))
+        .map((payload) =>
+          this.notificationsService.publishSafe({
+            ...payload,
+            channels: ['in_app', 'push'],
+            push: {
+              title: payload.title,
+              body: payload.message,
+              data: {
+                event: 'price_dropped',
+                skuId: activeSku.skuId,
+                productId: activeSku.productId.toString(),
+              },
+            },
+          }),
+        ),
     );
   }
 
@@ -234,8 +240,6 @@ export class MatchingService {
         orderDto.deliveryAddressId,
       );
     }
-
- 
 
     // Prepare order object (listing-based: symbol, skuId, activeSkuId; transaction logging; both inventory flows)
     const orderData: any = {
@@ -574,12 +578,15 @@ export class MatchingService {
         await this.transactionsService.logOrderFilled({
           tradeId: trade._id.toString(),
           sellerId: actualSellOrder.userId.toString(),
-          sellerModel: (actualSellOrder.userModel as 'User' | 'Admin') || 'User',
+          sellerModel:
+            (actualSellOrder.userModel as 'User' | 'Admin') || 'User',
           buyerId: actualBuyOrder.userId.toString(),
           buyerModel: (actualBuyOrder.userModel as 'User' | 'Admin') || 'User',
           sellOrderId: actualSellOrder._id.toString(),
           buyOrderId: actualBuyOrder._id.toString(),
-          productId: (actualSellOrder.productId || actualBuyOrder.productId).toString(),
+          productId: (
+            actualSellOrder.productId || actualBuyOrder.productId
+          ).toString(),
           productListingId: actualSellOrder.productListingId?.toString(),
           orderSide: 'SELL',
           orderType: actualSellOrder.orderType,
@@ -596,8 +603,7 @@ export class MatchingService {
       try {
         const tradeValue = price * quantity;
         const buyerModel =
-          ((actualBuyOrder.userModel as 'User' | 'Admin') || 'User') ===
-          'Admin'
+          ((actualBuyOrder.userModel as 'User' | 'Admin') || 'User') === 'Admin'
             ? 'Admin'
             : 'User';
         const sellerModel =
@@ -676,6 +682,33 @@ export class MatchingService {
         console.error('Failed to create trade notifications:', error);
       }
 
+      try {
+        const [buyOrderDoc, sellOrderDoc] = await Promise.all([
+          this.orderModel.findById(actualBuyOrder._id).exec(),
+          this.orderModel.findById(actualSellOrder._id).exec(),
+        ]);
+
+        await this.dealRoomService.createFromMatchedTrade({
+          tradeId: trade._id.toString(),
+          buyOrderId: actualBuyOrder._id.toString(),
+          sellOrderId: actualSellOrder._id.toString(),
+          buyerId: actualBuyOrder.userId.toString(),
+          sellerId: actualSellOrder.userId.toString(),
+          productId: trade.productId?.toString(),
+          productListingId: trade.productListingId?.toString(),
+          symbol: trade.symbol,
+          skuId: trade.skuId,
+          quantity: trade.quantity,
+          price: trade.price,
+          buyerBrokerId:
+            this.orderBrokerService.getBrokerIdFromOrder(buyOrderDoc),
+          sellerBrokerId:
+            this.orderBrokerService.getBrokerIdFromOrder(sellOrderDoc),
+        });
+      } catch (error) {
+        console.error('Failed to create deal room for matched trade:', error);
+      }
+
       // Confirm the sale: listing-based (onOrderFilled) or legacy (confirmSale)
       let storageAllocations: any[] = [];
       try {
@@ -692,10 +725,9 @@ export class MatchingService {
             actualSellOrder.productListingId.toString(),
             quantity,
           );
-          const listing =
-            await this.productListingsService.getListingById(
-              actualSellOrder.productListingId.toString(),
-            );
+          const listing = await this.productListingsService.getListingById(
+            actualSellOrder.productListingId.toString(),
+          );
           if (listing?.storageUnit) {
             storageAllocations = [
               {
@@ -809,11 +841,11 @@ export class MatchingService {
           console.warn(
             '⚠️ No storage allocations found, attempting to find default storage...',
           );
-          
+
           const storageUnitId =
             actualSellOrder.productListingId?.toString() || 'default';
           let storageUnit;
-          
+
           try {
             storageUnit = await this.storageUnitService.findOne(storageUnitId);
           } catch (error) {
@@ -1079,7 +1111,10 @@ export class MatchingService {
       throw new Error('Cannot cancel order in current status');
     }
 
-    if (order.status === 'PARTIALLY_FILLED' && (order.filledQuantity || 0) > 0) {
+    if (
+      order.status === 'PARTIALLY_FILLED' &&
+      (order.filledQuantity || 0) > 0
+    ) {
       const existingFilledSnapshot = await this.orderModel.findOne({
         parentOrderId: order._id,
         entryType: 'FILLED_SNAPSHOT',

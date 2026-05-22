@@ -13,6 +13,7 @@ import { Gst, GstSchema } from 'src/schemas/gst.schema';
 import { Trade, TradeSchema } from '../orderbook/trade.schema';
 import { Order, OrderSchema } from '../orderbook/order.schema';
 import { UserAddressesModule } from '../user-addresses/user-addresses.module';
+import { BrokerModule } from '../broker/broker.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { UserAddressesModule } from '../user-addresses/user-addresses.module';
       inject: [ConfigService],
     }),
     UserAddressesModule,
+    BrokerModule,
   ],
   controllers: [UsersController],
   providers: [UsersService, S3Service],

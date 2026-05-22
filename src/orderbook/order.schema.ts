@@ -1,5 +1,31 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
+import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
+
+@Schema({ _id: false })
+export class OrderBrokerAssignmentHistory {
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
+  brokerId: Types.ObjectId;
+
+  @Prop({
+    type: String,
+    enum: Object.values(OrderBrokerAssignedStatus),
+    required: true,
+  })
+  status: OrderBrokerAssignedStatus;
+
+  @Prop({ type: Types.ObjectId, ref: 'User' })
+  assignedBy?: Types.ObjectId;
+
+  @Prop({ type: Date, default: Date.now })
+  assignedAt: Date;
+
+  @Prop({ type: Date })
+  respondedAt?: Date;
+
+  @Prop({ type: String })
+  notes?: string;
+}
 
 @Schema({ timestamps: true })
 export class Order extends Document {
@@ -79,6 +105,29 @@ export class Order extends Document {
   // Removed timeInForce for now - will be added later
   // @Prop({ enum: ['GTC', 'IOC', 'FOK'], default: 'GTC' })
   // timeInForce: string;
+
+  /** Optional broker representing the order owner (buyer or seller). */
+  @Prop({
+    type: String,
+    enum: OrderBrokerAssignedStatus,
+    default: OrderBrokerAssignedStatus.NONE,
+  })
+  brokerAssigned: OrderBrokerAssignedStatus;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', required: false })
+  brokerId?: Types.ObjectId;
+
+  @Prop({ type: Date, required: false })
+  brokerAssignedAt?: Date;
+
+  @Prop({ type: Date, required: false })
+  brokerRespondedAt?: Date;
+
+  @Prop({ type: String, required: false })
+  brokerResponseNotes?: string;
+
+  @Prop({ type: [OrderBrokerAssignmentHistory], default: [] })
+  brokerAssignmentHistory: OrderBrokerAssignmentHistory[];
 }
 
 export const OrderSchema = SchemaFactory.createForClass(Order);
@@ -88,3 +137,7 @@ OrderSchema.index({ symbol: 1 });
 OrderSchema.index({ skuId: 1 });
 OrderSchema.index({ activeSkuId: 1 });
 OrderSchema.index({ parentOrderId: 1, entryType: 1 });
+OrderSchema.index({ brokerId: 1 });
+OrderSchema.index({ brokerAssigned: 1, brokerId: 1 });
+OrderSchema.index({ userId: 1, brokerAssigned: 1 });
+OrderSchema.index({ 'brokerAssignmentHistory.brokerId': 1 });

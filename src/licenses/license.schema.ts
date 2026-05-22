@@ -5,6 +5,7 @@ export enum LicenseType {
   BASIC = 'basic',
   PREMIUM = 'premium',
   ENTERPRISE = 'enterprise',
+  BROKER = 'broker',
 }
 
 export enum LicenseStatus {

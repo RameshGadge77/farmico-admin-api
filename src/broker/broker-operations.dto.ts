@@ -1,0 +1,66 @@
+import {
+  IsEnum,
+  IsMongoId,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
+import { DealRoomStatus } from '../deal-room/schemas/deal-room.schema';
+
+export class BrokerDealActionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class BrokerAssignedDealsQueryDto {
+  @IsOptional()
+  @IsEnum(['today', 'week', 'active', 'matched', 'pending_acceptance'])
+  filter?: 'today' | 'week' | 'active' | 'matched' | 'pending_acceptance';
+
+  @IsOptional()
+  @IsEnum(DealRoomStatus)
+  status?: DealRoomStatus;
+}
+
+export class BrokerDealHistoryQueryDto {
+  @IsOptional()
+  @IsEnum([
+    'completed',
+    'cancelled',
+    'reverted',
+    'commission_paid',
+    'commission_pending',
+    'commission_manual_approval',
+  ])
+  filter?:
+    | 'completed'
+    | 'cancelled'
+    | 'reverted'
+    | 'commission_paid'
+    | 'commission_pending'
+    | 'commission_manual_approval';
+
+  @IsOptional()
+  page?: number;
+
+  @IsOptional()
+  limit?: number;
+}
+
+export class BrokerOperationsOverviewQueryDto {
+  @IsOptional()
+  @IsEnum(['today', 'week'])
+  period?: 'today' | 'week';
+}
+
+export class BrokerChecklistUpdateDto {
+  @IsEnum(['pending', 'active', 'done'])
+  status: 'pending' | 'active' | 'done';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  assigneeLabel?: string;
+}

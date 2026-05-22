@@ -37,6 +37,7 @@ import { VerificationStatus } from 'src/verification/enum/verification-status.en
 import { Trade } from '../orderbook/trade.schema';
 import { Order } from '../orderbook/order.schema';
 import { UserAddressesService } from '../user-addresses/user-addresses.service';
+import { BrokerService } from '../broker/broker.service';
 
 @Injectable()
 export class UsersService {
@@ -51,6 +52,7 @@ export class UsersService {
     @InjectModel(Order.name) private orderModel: Model<Order>,
     private jwtService: JwtService,
     private userAddressesService: UserAddressesService,
+    private brokerService: BrokerService,
   ) {
     this.transporter = nodemailer.createTransport({
       host: 'smtp.gmail.com',
@@ -1295,7 +1297,8 @@ export class UsersService {
 
   /**
    * Get profile completion progress percentage.
-   * Includes: details (fullName, email, dateOfBirth, designation, panNumber, gstNumber, companyName, address) and license.
+   * Includes: details (fullName, email, dateOfBirth, designation, panNumber, gstNumber, companyName),
+   * any active license, and — when the user has an active broker license — broker onboarding checklist slots.
    * Excludes: aadhar.
    */
   async getProfileCompletionProgress(userId: string) {
@@ -1345,19 +1348,34 @@ export class UsersService {
     });
     const hasActiveLicense = !!activeLicense;
 
+    const brokerCompletion =
+      await this.brokerService.getBrokerProfileCompletion(userId);
+
     // Sections that are not completed
     const incompleteSections: (
       | 'profileDetails'
       | 'businessDetails'
       | 'license'
+      | 'brokerProfile'
     )[] = [];
     if (!profileDetailsComplete) incompleteSections.push('profileDetails');
     if (!businessDetailsComplete) incompleteSections.push('businessDetails');
     if (!hasActiveLicense) incompleteSections.push('license');
+    if (
+      brokerCompletion.hasActiveBrokerLicense &&
+      !brokerCompletion.brokerProfileComplete
+    ) {
+      incompleteSections.push('brokerProfile');
+    }
 
-    // Total: 8 detail fields + 1 license = 9
-    const totalSlots = detailsTotal + 1;
-    const completedSlots = detailsCompleted + (hasActiveLicense ? 1 : 0);
+    // Base: 8 detail fields + 1 license slot; add broker checklist slots when broker license is active
+    let totalSlots = detailsTotal + 1;
+    let completedSlots = detailsCompleted + (hasActiveLicense ? 1 : 0);
+    if (brokerCompletion.hasActiveBrokerLicense) {
+      totalSlots += brokerCompletion.details.total;
+      completedSlots += brokerCompletion.details.completed;
+    }
+
     const progressPercentage = Math.round((completedSlots / totalSlots) * 100);
 
     return {
@@ -1375,12 +1393,19 @@ export class UsersService {
       },
       incompleteSections,
       adminApproved: user.status === 'approved',
+      broker: {
+        hasActiveBrokerLicense: brokerCompletion.hasActiveBrokerLicense,
+        progressPercentage: brokerCompletion.progressPercentage,
+        details: brokerCompletion.details,
+        incompleteSections: brokerCompletion.incompleteSections,
+        brokerProfileComplete: brokerCompletion.brokerProfileComplete,
+      },
     };
   }
 
   async getUserLicenseType(userId: string): Promise<{
     success: boolean;
-    licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'NO LICENSE';
+    licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'BROKER' | 'NO LICENSE';
     license?: {
       type: string;
       status: string;
@@ -1408,7 +1433,7 @@ export class UsersService {
     }
 
     // Map license type to role
-    let licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'NO LICENSE';
+    let licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'BROKER' | 'NO LICENSE';
     switch (activeLicense.type) {
       case LicenseType.BASIC:
         licenseType = 'BUYER';
@@ -1418,6 +1443,9 @@ export class UsersService {
         break;
       case LicenseType.ENTERPRISE:
         licenseType = 'BUYERSELLER';
+        break;
+      case LicenseType.BROKER:
+        licenseType = 'BROKER';
         break;
       default:
         // This should never happen, but if it does, return NO LICENSE

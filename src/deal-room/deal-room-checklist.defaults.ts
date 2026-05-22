@@ -1,0 +1,233 @@
+import {
+  BrokerAssignmentMode,
+  CoordinationAssigneeRole,
+  CoordinationChecklistItem,
+  CoordinationChecklistStatus,
+} from './schemas/deal-room.schema';
+
+/** Full broker-assisted checklist (both sides have brokers). */
+export const BROKER_BOTH_SIDES_CHECKLIST: CoordinationChecklistItem[] = [
+  {
+    key: 'buyer_contacted',
+    label: 'Buyer contacted',
+    assigneeRole: CoordinationAssigneeRole.BUYER_BROKER,
+    assigneeLabel: 'Buyer broker',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'seller_contacted',
+    label: 'Seller contacted',
+    assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
+    assigneeLabel: 'Seller broker',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'payment_terms_discussed',
+    label: 'Payment terms discussed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: 'Buyer',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'documents_shared',
+    label: 'Documents shared',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: 'Seller',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'dispatch_coordinated',
+    label: 'Dispatch coordinated',
+    assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
+    assigneeLabel: 'Seller broker',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'delivery_confirmed',
+    label: 'Delivery confirmed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: 'Buyer',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'deal_completed',
+    label: 'Deal completed',
+    assigneeRole: CoordinationAssigneeRole.ADMIN,
+    assigneeLabel: 'Admin',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+];
+
+/** Direct trade — buyer & seller only (no broker coordination steps). */
+export const DIRECT_TRADE_CHECKLIST: CoordinationChecklistItem[] = [
+  {
+    key: 'payment_terms_discussed',
+    label: 'Payment terms discussed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: 'Buyer',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'documents_shared',
+    label: 'Documents shared',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: 'Seller',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'dispatch_coordinated',
+    label: 'Dispatch coordinated',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: 'Seller',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'delivery_confirmed',
+    label: 'Delivery confirmed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: 'Buyer',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'deal_completed',
+    label: 'Deal completed',
+    assigneeRole: CoordinationAssigneeRole.ADMIN,
+    assigneeLabel: 'Admin',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+];
+
+/** Only buyer-side broker assigned. */
+export const BUYER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
+  {
+    key: 'buyer_contacted',
+    label: 'Buyer contacted',
+    assigneeRole: CoordinationAssigneeRole.BUYER_BROKER,
+    assigneeLabel: 'Buyer broker',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'payment_terms_discussed',
+    label: 'Payment terms discussed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: 'Buyer',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'documents_shared',
+    label: 'Documents shared',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: 'Seller',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'dispatch_coordinated',
+    label: 'Dispatch coordinated',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: 'Seller',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'delivery_confirmed',
+    label: 'Delivery confirmed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: 'Buyer',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'deal_completed',
+    label: 'Deal completed',
+    assigneeRole: CoordinationAssigneeRole.ADMIN,
+    assigneeLabel: 'Admin',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+];
+
+/** Only seller-side broker assigned. */
+export const SELLER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
+  {
+    key: 'seller_contacted',
+    label: 'Seller contacted',
+    assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
+    assigneeLabel: 'Seller broker',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'payment_terms_discussed',
+    label: 'Payment terms discussed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: 'Buyer',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'documents_shared',
+    label: 'Documents shared',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: 'Seller',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'dispatch_coordinated',
+    label: 'Dispatch coordinated',
+    assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
+    assigneeLabel: 'Seller broker',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'delivery_confirmed',
+    label: 'Delivery confirmed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: 'Buyer',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    key: 'deal_completed',
+    label: 'Deal completed',
+    assigneeRole: CoordinationAssigneeRole.ADMIN,
+    assigneeLabel: 'Admin',
+    status: CoordinationChecklistStatus.PENDING,
+  },
+];
+
+/** @deprecated Use buildCoordinationChecklist — kept for imports that expect full list. */
+export const DEFAULT_COORDINATION_CHECKLIST = BROKER_BOTH_SIDES_CHECKLIST;
+
+export function buildCoordinationChecklist(
+  assignmentMode: BrokerAssignmentMode,
+): CoordinationChecklistItem[] {
+  switch (assignmentMode) {
+    case BrokerAssignmentMode.DIRECT:
+      return DIRECT_TRADE_CHECKLIST.map((item) => ({ ...item }));
+    case BrokerAssignmentMode.BUYER_SIDE:
+      return BUYER_SIDE_BROKER_CHECKLIST.map((item) => ({ ...item }));
+    case BrokerAssignmentMode.SELLER_SIDE:
+      return SELLER_SIDE_BROKER_CHECKLIST.map((item) => ({ ...item }));
+    case BrokerAssignmentMode.BOTH_SIDES:
+    case BrokerAssignmentMode.COMMON_INTRODUCING:
+      return BROKER_BOTH_SIDES_CHECKLIST.map((item) => ({ ...item }));
+    default:
+      return DIRECT_TRADE_CHECKLIST.map((item) => ({ ...item }));
+  }
+}
+
+export function mergeChecklistPreservingProgress(
+  previous: CoordinationChecklistItem[] | undefined,
+  next: CoordinationChecklistItem[],
+): CoordinationChecklistItem[] {
+  const prevMap = new Map((previous ?? []).map((i) => [i.key, i]));
+  return next.map((item) => {
+    const old = prevMap.get(item.key);
+    if (!old) return { ...item };
+    return {
+      ...item,
+      status: old.status,
+      assigneeLabel: old.assigneeLabel ?? item.assigneeLabel,
+      updatedAt: old.updatedAt,
+    };
+  });
+}
+
+export function buildDealCode(tradeId: string): string {
+  const suffix = tradeId.replace(/\D/g, '').slice(-4).padStart(4, '0');
+  return `D-${suffix}`;
+}

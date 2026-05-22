@@ -26,6 +26,8 @@ import { UserAddressesModule } from './user-addresses/user-addresses.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { SupportModule } from './support/support.module';
 import { BenchmarkSuiteModule } from './benchmark-suite/benchmark-suite.module';
+import { BrokerModule } from './broker/broker.module';
+import { DealRoomModule } from './deal-room/deal-room.module';
 
 @Module({
   imports: [
@@ -60,6 +62,8 @@ import { BenchmarkSuiteModule } from './benchmark-suite/benchmark-suite.module';
     NotificationsModule,
     SupportModule,
     BenchmarkSuiteModule,
+    BrokerModule,
+    DealRoomModule,
   ],
   controllers: [AppController],
   providers: [

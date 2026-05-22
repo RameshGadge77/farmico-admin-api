@@ -34,6 +34,9 @@ import { SKU, SKUSchema } from '../products/schemas/sku.schema';
 import { UserAddressesModule } from '../user-addresses/user-addresses.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { Watchlist, WatchlistSchema } from '../schemas/watchlist.schema';
+import { BrokerModule } from '../broker/broker.module';
+import { DealRoomModule } from '../deal-room/deal-room.module';
+import { OrderBrokerService } from './order-broker.service';
 
 @Module({
   imports: [
@@ -67,9 +70,23 @@ import { Watchlist, WatchlistSchema } from '../schemas/watchlist.schema';
     DispatchModule, // Import DispatchModule to access DispatchService
     TransactionsModule, // Import TransactionsModule to log order transactions
     NotificationsModule,
+    BrokerModule,
+    DealRoomModule,
   ],
-  providers: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
+  providers: [
+    MatchingService,
+    ProductMarketService,
+    OrderbookGateway,
+    PriceGateway,
+    OrderBrokerService,
+  ],
   controllers: [OrderbookController, MarketplaceController],
-  exports: [MatchingService, ProductMarketService, OrderbookGateway, PriceGateway],
+  exports: [
+    MatchingService,
+    ProductMarketService,
+    OrderbookGateway,
+    PriceGateway,
+    OrderBrokerService,
+  ],
 })
 export class OrderbookModule {}

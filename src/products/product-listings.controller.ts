@@ -676,4 +676,5 @@ export class ProductListingsController {
   async syncSingleListingInventory(@Param('id') id: string, @Request() req) {
     return this.listingsService.syncSingleListingInventory(id, req.user._id);
   }
+
 }

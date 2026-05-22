@@ -5,6 +5,7 @@ import {
   Param,
   Post,
   Put,
+  Patch,
   Delete,
   Query,
   BadRequestException,
@@ -30,11 +31,14 @@ import { DispatchService } from '../dispatch/dispatch.service';
 import { User } from '../users/user.schema';
 import { NotFoundException } from '@nestjs/common';
 import { UserAddressesService } from '../user-addresses/user-addresses.service';
+import { OrderBrokerService } from './order-broker.service';
+import { AssignOrderBrokerDto } from './dto/assign-order-broker.dto';
 
 @Controller('orders')
 export class OrderbookController {
   constructor(
     private readonly matchingService: MatchingService,
+    private readonly orderBrokerService: OrderBrokerService,
     private readonly productMarketService: ProductMarketService,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
@@ -83,6 +87,65 @@ export class OrderbookController {
       console.error('Error placing order:', error.message);
       throw new BadRequestException(`Failed to place order: ${error.message}`);
     }
+  }
+
+  @Patch(':orderId/assign-broker')
+  @UseGuards(JwtAuthGuard)
+  assignBrokerToOrder(
+    @Param('orderId') orderId: string,
+    @Body() dto: AssignOrderBrokerDto,
+    @Request() req,
+  ) {
+    const userId =
+      req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+    return this.orderBrokerService.assignBrokerToOrder(
+      orderId,
+      userId.toString(),
+      dto,
+    );
+  }
+
+  @Patch(':orderId/unassign-broker')
+  @UseGuards(JwtAuthGuard)
+  unassignBrokerFromOrder(@Param('orderId') orderId: string, @Request() req) {
+    const userId =
+      req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+    return this.orderBrokerService.unassignBrokerFromOrder(
+      orderId,
+      userId.toString(),
+    );
+  }
+
+  @Get('broker/me')
+  @UseGuards(JwtUserAuthGuard)
+  getBrokerAssignedOrders(
+    @Request() req,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('status') status?: string,
+  ) {
+    return this.orderBrokerService.findOrdersForAssignedBroker(
+      req.user._id.toString(),
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 20,
+      status,
+    );
+  }
+
+  @Get('me/broker-assigned')
+  @UseGuards(JwtUserAuthGuard)
+  getMyOrdersWithBrokerAssigned(
+    @Request() req,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('brokerId') brokerId?: string,
+  ) {
+    return this.orderBrokerService.findUserOrdersWithBrokerAssigned(
+      req.user._id.toString(),
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 20,
+      brokerId,
+    );
   }
 
   @Get('markets')

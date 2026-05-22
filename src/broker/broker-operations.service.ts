@@ -1,0 +1,973 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { DealRoomService } from '../deal-room/deal-room.service';
+import {
+  isSideChecklistComplete,
+  resolveBrokerCommissionTrigger,
+  getBrokerPartySideFromRoom,
+  getSideCompletion,
+} from '../deal-room/deal-room-coordination.helper';
+import {
+  BrokerCommissionPaymentStatus,
+  BrokerCommissionTrigger,
+  BrokerCoordinationStatus,
+  DealRoom,
+  DealRoomParticipantRole,
+  DealRoomParticipantStatus,
+  DealRoomStatus,
+} from '../deal-room/schemas/deal-room.schema';
+import { BrokerService } from './broker.service';
+import { BrokerProfile } from './broker-profile.schema';
+import { User } from '../users/user.schema';
+import { Product } from '../products/schemas/product.schema';
+import { Order } from '../orderbook/order.schema';
+import { OrderBrokerAssignedStatus } from '../orderbook/order-broker-assignment.enum';
+import {
+  BrokerAssignedDealsQueryDto,
+  BrokerDealHistoryQueryDto,
+  BrokerOperationsOverviewQueryDto,
+} from './broker-operations.dto';
+
+const USER_SELECT = 'name fullName email phone companyName profilePicture';
+
+@Injectable()
+export class BrokerOperationsService {
+  constructor(
+    @InjectModel(DealRoom.name) private dealRoomModel: Model<DealRoom>,
+    @InjectModel(Order.name) private orderModel: Model<Order>,
+    @InjectModel(BrokerProfile.name)
+    private brokerProfileModel: Model<BrokerProfile>,
+    @InjectModel(User.name) private userModel: Model<User>,
+    @InjectModel(Product.name) private productModel: Model<Product>,
+    private readonly brokerService: BrokerService,
+    private readonly dealRoomService: DealRoomService,
+  ) {}
+
+  private async assertBroker(userId: string) {
+    const license = await this.brokerService.findActiveBrokerLicense(userId);
+    if (!license) {
+      throw new ForbiddenException(
+        'An active broker license is required for broker operations',
+      );
+    }
+  }
+
+  private brokerRoomFilter(brokerUserId: string) {
+    const oid = new Types.ObjectId(brokerUserId);
+    return {
+      $or: [
+        { buyerBrokerId: oid },
+        { sellerBrokerId: oid },
+        { invitedBuyerBrokerId: oid },
+        { invitedSellerBrokerId: oid },
+        { invitedCommonBrokerId: oid },
+        { commonBrokerId: oid },
+        {
+          participants: {
+            $elemMatch: {
+              userId: oid,
+              role: {
+                $in: [
+                  DealRoomParticipantRole.BUYER_BROKER,
+                  DealRoomParticipantRole.SELLER_BROKER,
+                  DealRoomParticipantRole.COMMON_BROKER,
+                ],
+              },
+            },
+          },
+        },
+      ],
+    };
+  }
+
+  private brokerOrderFilter(
+    brokerUserId: string,
+    statuses: OrderBrokerAssignedStatus[] = [
+      OrderBrokerAssignedStatus.ASSIGNED,
+      OrderBrokerAssignedStatus.ACCEPTED,
+    ],
+  ) {
+    return {
+      brokerId: new Types.ObjectId(brokerUserId),
+      brokerAssigned: { $in: statuses },
+      status: { $ne: 'CANCELLED' },
+    };
+  }
+
+  private getParticipant(room: DealRoom, brokerUserId: string) {
+    return room.participants?.find((p) => p.userId.toString() === brokerUserId);
+  }
+
+  private getBrokerInviteStatus(room: DealRoom, brokerUserId: string) {
+    const participant = this.getParticipant(room, brokerUserId);
+    if (participant?.status) return participant.status;
+
+    if (
+      room.invitedBuyerBrokerId?.toString() === brokerUserId ||
+      room.invitedSellerBrokerId?.toString() === brokerUserId ||
+      room.invitedCommonBrokerId?.toString() === brokerUserId
+    ) {
+      return DealRoomParticipantStatus.INVITED;
+    }
+    if (
+      room.buyerBrokerId?.toString() === brokerUserId ||
+      room.sellerBrokerId?.toString() === brokerUserId ||
+      room.commonBrokerId?.toString() === brokerUserId
+    ) {
+      return DealRoomParticipantStatus.ACCEPTED;
+    }
+
+    return undefined;
+  }
+
+  private getBrokerParticipantRole(
+    room: DealRoom,
+    brokerUserId: string,
+  ): DealRoomParticipantRole | undefined {
+    const participant = this.getParticipant(room, brokerUserId);
+    if (participant?.role) return participant.role;
+
+    const side = this.dealRoomService.getBrokerSideForUser(room, brokerUserId);
+    if (side === 'buyer_broker') return DealRoomParticipantRole.BUYER_BROKER;
+    if (side === 'seller_broker') return DealRoomParticipantRole.SELLER_BROKER;
+    if (side === 'common_broker') return DealRoomParticipantRole.COMMON_BROKER;
+
+    return undefined;
+  }
+
+  private brokerSideLabel(room: DealRoom, brokerUserId: string) {
+    const side = this.dealRoomService.getBrokerSideForUser(room, brokerUserId);
+    if (side === 'buyer_broker') return 'Buyer-side';
+    if (side === 'seller_broker') return 'Seller-side';
+    if (side === 'common_broker') return 'Common broker';
+    const role = this.getBrokerParticipantRole(room, brokerUserId);
+    if (role === DealRoomParticipantRole.BUYER_BROKER) return 'Buyer-side';
+    if (role === DealRoomParticipantRole.SELLER_BROKER) return 'Seller-side';
+    if (role === DealRoomParticipantRole.COMMON_BROKER) return 'Common broker';
+    return 'Broker';
+  }
+
+  private dealValue(room: DealRoom) {
+    return (room.price ?? 0) * (room.quantity ?? 0);
+  }
+
+  private isBrokerAcceptedOnRoom(room: DealRoom, brokerUserId: string) {
+    return (
+      room.buyerBrokerId?.toString() === brokerUserId ||
+      room.sellerBrokerId?.toString() === brokerUserId
+    );
+  }
+
+  private resolveCommissionForBroker(
+    room: DealRoom,
+    brokerUserId: string,
+    defaultRatePercent: number,
+  ) {
+    const participantStatus = this.getBrokerInviteStatus(room, brokerUserId);
+    const side = getBrokerPartySideFromRoom(room, brokerUserId);
+    const brokerAccepted = this.isBrokerAcceptedOnRoom(room, brokerUserId);
+    const tradeValue = this.dealValue(room);
+
+    let stored =
+      side === 'buyer'
+        ? room.buyerBrokerCommission
+        : side === 'seller'
+          ? room.sellerBrokerCommission
+          : (room.buyerBrokerCommission ?? room.sellerBrokerCommission);
+
+    const ratePercent = stored?.ratePercent ?? defaultRatePercent;
+    const amount =
+      stored?.amount ?? Math.round((tradeValue * ratePercent) / 100);
+
+    if (!stored) {
+      stored = {
+        ratePercent,
+        amount,
+        currency: 'INR',
+        paymentStatus: BrokerCommissionPaymentStatus.PENDING,
+        trigger: BrokerCommissionTrigger.DEAL_ONGOING,
+      };
+    }
+
+    const trigger = side
+      ? resolveBrokerCommissionTrigger(
+          participantStatus,
+          brokerAccepted,
+          isSideChecklistComplete(room, side),
+          stored,
+        )
+      : BrokerCommissionTrigger.PENDING_ACCEPTANCE;
+
+    return {
+      ratePercent,
+      amount,
+      paymentStatus: brokerAccepted
+        ? stored.paymentStatus
+        : BrokerCommissionPaymentStatus.PENDING,
+      trigger,
+      brokerAccepted,
+      sideCompletion: side
+        ? getSideCompletion(room, side, participantStatus)
+        : null,
+    };
+  }
+
+  private mapDealCard(room: DealRoom, brokerUserId: string) {
+    const brokerInviteStatus = this.getBrokerInviteStatus(room, brokerUserId);
+    const tradeValue = this.dealValue(room);
+    const commission = this.resolveCommissionForBroker(room, brokerUserId, 0.2);
+    const product = room.productId as unknown as { name?: string };
+    const buyer = room.buyerId as unknown as {
+      fullName?: string;
+      name?: string;
+      companyName?: string;
+    };
+    const seller = room.sellerId as unknown as {
+      fullName?: string;
+      name?: string;
+      companyName?: string;
+    };
+
+    let dealUiStatus = 'matched';
+    if (brokerInviteStatus === DealRoomParticipantStatus.INVITED) {
+      dealUiStatus = 'matched';
+    } else if (brokerInviteStatus === DealRoomParticipantStatus.REJECTED) {
+      dealUiStatus = 'broker_rejected';
+    } else if (
+      room.brokerCoordinationStatus ===
+      BrokerCoordinationStatus.COORDINATION_COMPLETE
+    ) {
+      dealUiStatus = 'coordination_complete';
+    } else if (
+      brokerInviteStatus === DealRoomParticipantStatus.ACCEPTED &&
+      [
+        DealRoomStatus.OPEN,
+        DealRoomStatus.IN_NEGOTIATION,
+        DealRoomStatus.AGREEMENT_PENDING,
+      ].includes(room.status)
+    ) {
+      dealUiStatus = 'broker_coordination';
+    } else if (
+      [DealRoomStatus.COMPLETED, DealRoomStatus.AGREED].includes(room.status)
+    ) {
+      dealUiStatus = 'completed';
+    } else if (room.status === DealRoomStatus.CANCELLED) {
+      dealUiStatus = 'cancelled';
+    }
+
+    return {
+      dealRoomId: room._id,
+      tradeId: room.tradeId,
+      dealCode: room.dealCode ?? `D-${room._id.toString().slice(-4)}`,
+      commodity: product?.name ?? room.symbol ?? '—',
+      quantity: room.quantity,
+      quantityLabel: room.quantity ? `${room.quantity} units` : undefined,
+      brokerSide: this.brokerSideLabel(room, brokerUserId),
+      parties: `${seller?.companyName || seller?.fullName || seller?.name || 'Seller'} / ${buyer?.companyName || buyer?.fullName || buyer?.name || 'Buyer'}`,
+      buyerName: buyer?.fullName || buyer?.name,
+      sellerName: seller?.fullName || seller?.name,
+      matchedPrice: room.price,
+      matchedValue: tradeValue,
+      matchedValueLabel: this.formatInr(tradeValue),
+      symbol: room.symbol,
+      status: room.status,
+      brokerCoordinationStatus: room.brokerCoordinationStatus,
+      brokerInviteStatus: brokerInviteStatus ?? 'invited',
+      dealUiStatus,
+      commission: {
+        ratePercent: commission.ratePercent,
+        amount: commission.amount,
+        paymentStatus: commission.paymentStatus,
+        trigger: commission.trigger,
+      },
+      sideCompletion: commission.sideCompletion,
+      closedAt: room.closedAt,
+      updatedAt: (room as DealRoom & { updatedAt?: Date }).updatedAt,
+      createdAt: (room as DealRoom & { createdAt?: Date }).createdAt,
+    };
+  }
+
+  private formatInr(amount: number) {
+    if (amount >= 100000) {
+      return `Rs ${(amount / 100000).toFixed(1)}L`;
+    }
+    if (amount >= 1000) {
+      return `Rs ${(amount / 1000).toFixed(1)}K`;
+    }
+    return `Rs ${amount}`;
+  }
+
+  private orderBrokerInviteStatus(order: Order) {
+    if (order.brokerAssigned === OrderBrokerAssignedStatus.ASSIGNED) {
+      return DealRoomParticipantStatus.INVITED;
+    }
+    if (order.brokerAssigned === OrderBrokerAssignedStatus.ACCEPTED) {
+      return DealRoomParticipantStatus.ACCEPTED;
+    }
+    if (order.brokerAssigned === OrderBrokerAssignedStatus.REJECTED) {
+      return DealRoomParticipantStatus.REJECTED;
+    }
+    return undefined;
+  }
+
+  private mapOrderAssignmentCard(order: Order) {
+    const orderObj =
+      typeof order.toObject === 'function' ? order.toObject() : order;
+    const product = orderObj.productId as unknown as { name?: string };
+    const owner = orderObj.userId as unknown as {
+      fullName?: string;
+      name?: string;
+      companyName?: string;
+    };
+    const orderValue = (orderObj.price ?? 0) * (orderObj.quantity ?? 0);
+    const brokerInviteStatus = this.orderBrokerInviteStatus(order);
+
+    return {
+      entityType: 'order',
+      orderId: orderObj._id,
+      dealRoomId: null,
+      tradeId: null,
+      dealCode: `O-${orderObj._id.toString().slice(-4)}`,
+      commodity: product?.name ?? orderObj.symbol ?? '—',
+      quantity: orderObj.quantity,
+      quantityLabel: orderObj.quantity
+        ? `${orderObj.quantity} units`
+        : undefined,
+      brokerSide: orderObj.side === 'BUY' ? 'Buyer-side' : 'Seller-side',
+      parties: `${owner?.companyName || owner?.fullName || owner?.name || 'Order owner'} / Pending match`,
+      buyerName:
+        orderObj.side === 'BUY' ? owner?.fullName || owner?.name : undefined,
+      sellerName:
+        orderObj.side === 'SELL' ? owner?.fullName || owner?.name : undefined,
+      matchedPrice: undefined,
+      matchedValue: orderValue,
+      matchedValueLabel: this.formatInr(orderValue),
+      symbol: orderObj.symbol,
+      status: orderObj.status,
+      orderStatus: orderObj.status,
+      brokerCoordinationStatus: null,
+      brokerInviteStatus: brokerInviteStatus ?? 'invited',
+      dealUiStatus:
+        brokerInviteStatus === DealRoomParticipantStatus.REJECTED
+          ? 'broker_rejected'
+          : 'order_pending_match',
+      commission: null,
+      sideCompletion: null,
+      closedAt: undefined,
+      updatedAt: (orderObj as { updatedAt?: Date }).updatedAt,
+      createdAt: (orderObj as { createdAt?: Date }).createdAt,
+    };
+  }
+
+  private startOfPeriod(period: 'today' | 'week') {
+    const d = new Date();
+    if (period === 'today') {
+      d.setHours(0, 0, 0, 0);
+      return d;
+    }
+    d.setDate(d.getDate() - 7);
+    return d;
+  }
+
+  async getOverview(
+    brokerUserId: string,
+    query: BrokerOperationsOverviewQueryDto,
+  ) {
+    await this.assertBroker(brokerUserId);
+    const base = this.brokerRoomFilter(brokerUserId);
+    const periodStart = this.startOfPeriod(query.period ?? 'today');
+
+    const rooms = await this.dealRoomModel.find(base).lean().exec();
+
+    const profile = await this.brokerProfileModel
+      .findOne({ userId: new Types.ObjectId(brokerUserId) })
+      .lean()
+      .exec();
+    const defaultRate = profile?.defaultCommissionRatePercent ?? 0.2;
+
+    let activeDeals = 0;
+    let newMatchedDeals = 0;
+    let completedDeals = 0;
+    let pendingCommissionTotal = 0;
+
+    for (const room of rooms) {
+      const brokerInviteStatus = this.getBrokerInviteStatus(
+        room as DealRoom,
+        brokerUserId,
+      );
+      if (brokerInviteStatus === DealRoomParticipantStatus.REJECTED) continue;
+
+      const row = this.resolveCommissionForBroker(
+        room as DealRoom,
+        brokerUserId,
+        defaultRate,
+      );
+      if (
+        row.brokerAccepted &&
+        row.trigger !== BrokerCommissionTrigger.DEAL_COMPLETED &&
+        row.paymentStatus === BrokerCommissionPaymentStatus.PENDING
+      ) {
+        pendingCommissionTotal += row.amount ?? 0;
+      }
+
+      if (
+        [DealRoomStatus.COMPLETED, DealRoomStatus.AGREED].includes(room.status)
+      ) {
+        completedDeals += 1;
+      } else if (
+        brokerInviteStatus === DealRoomParticipantStatus.ACCEPTED &&
+        ![DealRoomStatus.CANCELLED].includes(room.status)
+      ) {
+        activeDeals += 1;
+      }
+
+      const createdAt = (room as { createdAt?: Date }).createdAt;
+      if (
+        brokerInviteStatus === DealRoomParticipantStatus.INVITED &&
+        createdAt &&
+        createdAt >= periodStart
+      ) {
+        newMatchedDeals += 1;
+      }
+    }
+
+    const orderAssignments = await this.orderModel
+      .find(this.brokerOrderFilter(brokerUserId))
+      .select('brokerAssigned createdAt status')
+      .lean()
+      .exec();
+    for (const order of orderAssignments) {
+      if (order.brokerAssigned === OrderBrokerAssignedStatus.ACCEPTED) {
+        activeDeals += 1;
+      }
+      const createdAt = (order as { createdAt?: Date }).createdAt;
+      if (
+        order.brokerAssigned === OrderBrokerAssignedStatus.ASSIGNED &&
+        createdAt &&
+        createdAt >= periodStart
+      ) {
+        newMatchedDeals += 1;
+      }
+    }
+
+    const user = await this.userModel
+      .findById(brokerUserId)
+      .select(USER_SELECT)
+      .lean()
+      .exec();
+
+    const cities = profile?.taggedCities ?? [];
+    const commodities = profile?.commoditySpecializations ?? [];
+    const locationSpecialization =
+      cities.length || commodities.length
+        ? `${cities[0] ?? ''}${cities[0] && commodities.length ? ' - ' : ''}${commodities.slice(0, 3).join(', ')}`
+        : undefined;
+
+    return {
+      success: true,
+      profile: {
+        name: user?.fullName || user?.name,
+        locationSpecialization,
+        isAvailable: profile?.isAvailable ?? true,
+        isVerified: true,
+        defaultCommissionRatePercent:
+          profile?.defaultCommissionRatePercent ?? 0.2,
+      },
+      stats: {
+        activeDeals,
+        completedDeals,
+        pendingCommission: pendingCommissionTotal,
+        newMatchedDeals,
+      },
+    };
+  }
+
+  async getAssignedDeals(
+    brokerUserId: string,
+    query: BrokerAssignedDealsQueryDto,
+  ) {
+    await this.assertBroker(brokerUserId);
+    const filter: Record<string, unknown> = {
+      ...this.brokerRoomFilter(brokerUserId),
+    };
+
+    if (query.status) filter.status = query.status;
+
+    const activeStatuses = [
+      DealRoomStatus.OPEN,
+      DealRoomStatus.IN_NEGOTIATION,
+      DealRoomStatus.AGREEMENT_PENDING,
+      DealRoomStatus.AGREED,
+    ];
+
+    if (query.filter === 'active') {
+      filter.status = { $in: activeStatuses };
+    } else if (query.filter === 'today') {
+      const start = this.startOfPeriod('today');
+      filter.createdAt = { $gte: start };
+    } else if (query.filter === 'week') {
+      const start = this.startOfPeriod('week');
+      filter.createdAt = { $gte: start };
+    }
+
+    const rooms = await this.dealRoomModel
+      .find(filter)
+      .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
+      .populate('buyerId', USER_SELECT)
+      .populate('sellerId', USER_SELECT)
+      .populate('productId', 'name category')
+      .sort({ updatedAt: -1 })
+      .lean()
+      .exec();
+
+    let data: any[] = rooms.map((r) =>
+      this.mapDealCard(r as DealRoom, brokerUserId),
+    );
+    const roomOrderIds = new Set<string>();
+    for (const room of rooms) {
+      if (room.buyOrderId) roomOrderIds.add(room.buyOrderId.toString());
+      if (room.sellOrderId) roomOrderIds.add(room.sellOrderId.toString());
+    }
+
+    const orderStatuses =
+      query.filter === 'pending_acceptance'
+        ? [OrderBrokerAssignedStatus.ASSIGNED]
+        : query.filter === 'active'
+          ? [OrderBrokerAssignedStatus.ACCEPTED]
+          : [
+              OrderBrokerAssignedStatus.ASSIGNED,
+              OrderBrokerAssignedStatus.ACCEPTED,
+            ];
+    const orderFilter: Record<string, unknown> = this.brokerOrderFilter(
+      brokerUserId,
+      orderStatuses,
+    );
+    if (query.filter === 'today') {
+      const start = this.startOfPeriod('today');
+      orderFilter.createdAt = { $gte: start };
+    } else if (query.filter === 'week') {
+      const start = this.startOfPeriod('week');
+      orderFilter.createdAt = { $gte: start };
+    }
+    const orderAssignments = await this.orderModel
+      .find(orderFilter)
+      .populate('userId', USER_SELECT)
+      .populate('productId', 'name category')
+      .sort({ updatedAt: -1 })
+      .lean()
+      .exec();
+
+    const orderCards = orderAssignments
+      .filter((order) => !roomOrderIds.has(order._id.toString()))
+      .map((order) => this.mapOrderAssignmentCard(order as Order));
+
+    if (query.filter === 'pending_acceptance') {
+      data = data.filter(
+        (d) => d.brokerInviteStatus === DealRoomParticipantStatus.INVITED,
+      );
+    } else if (query.filter === 'matched') {
+      data = data.filter((d) => d.dealUiStatus === 'matched');
+    } else if (query.filter === 'active') {
+      data = data.filter(
+        (d) =>
+          d.brokerInviteStatus === DealRoomParticipantStatus.ACCEPTED &&
+          activeStatuses.includes(d.status as DealRoomStatus),
+      );
+    }
+
+    data = [...data, ...orderCards].sort((a, b) => {
+      const aTime = new Date(a.updatedAt ?? a.createdAt ?? 0).getTime();
+      const bTime = new Date(b.updatedAt ?? b.createdAt ?? 0).getTime();
+      return bTime - aTime;
+    });
+
+    return { success: true, data };
+  }
+
+  async getDealHistory(brokerUserId: string, query: BrokerDealHistoryQueryDto) {
+    await this.assertBroker(brokerUserId);
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(Math.max(1, query.limit ?? 20), 100);
+    const skip = (page - 1) * limit;
+
+    const filter: Record<string, unknown> = {
+      ...this.brokerRoomFilter(brokerUserId),
+    };
+
+    if (query.filter === 'completed') {
+      filter.status = {
+        $in: [DealRoomStatus.COMPLETED, DealRoomStatus.AGREED],
+      };
+    } else if (query.filter === 'cancelled') {
+      filter.status = DealRoomStatus.CANCELLED;
+    } else if (query.filter === 'reverted') {
+      filter.status = DealRoomStatus.DISPUTED;
+    }
+
+    const rooms = await this.dealRoomModel
+      .find(filter)
+      .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
+      .populate('buyerId', USER_SELECT)
+      .populate('sellerId', USER_SELECT)
+      .populate('productId', 'name category')
+      .sort({ closedAt: -1, updatedAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean()
+      .exec();
+
+    let data = rooms.map((r) => {
+      const card = this.mapDealCard(r as DealRoom, brokerUserId);
+      return {
+        ...card,
+        closedDate: r.closedAt ?? (r as { updatedAt?: Date }).updatedAt,
+        dealStatusLabel:
+          r.status === DealRoomStatus.CANCELLED
+            ? 'Cancelled'
+            : r.status === DealRoomStatus.DISPUTED
+              ? 'Reverted'
+              : 'Completed',
+      };
+    });
+
+    if (query.filter === 'commission_paid') {
+      data = data.filter(
+        (d) =>
+          d.commission?.paymentStatus === BrokerCommissionPaymentStatus.PAID,
+      );
+    } else if (query.filter === 'commission_pending') {
+      data = data.filter(
+        (d) =>
+          d.commission?.paymentStatus === BrokerCommissionPaymentStatus.PENDING,
+      );
+    } else if (query.filter === 'commission_manual_approval') {
+      data = data.filter(
+        (d) =>
+          d.commission?.paymentStatus ===
+          BrokerCommissionPaymentStatus.MANUAL_APPROVAL,
+      );
+    }
+
+    const total = await this.dealRoomModel.countDocuments(filter);
+
+    return {
+      success: true,
+      data,
+      pagination: {
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+        total,
+        hasNext: page * limit < total,
+        hasPrev: page > 1,
+      },
+    };
+  }
+
+  async getCommissionDashboard(brokerUserId: string) {
+    await this.assertBroker(brokerUserId);
+    const rooms = await this.dealRoomModel
+      .find(this.brokerRoomFilter(brokerUserId))
+      .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
+      .populate('productId', 'name')
+      .sort({ updatedAt: -1 })
+      .lean()
+      .exec();
+
+    let totalEarned = 0;
+    let pendingCommission = 0;
+    let paidCommission = 0;
+    const profile = await this.brokerProfileModel
+      .findOne({ userId: new Types.ObjectId(brokerUserId) })
+      .select('defaultCommissionRatePercent')
+      .lean()
+      .exec();
+    const rate = profile?.defaultCommissionRatePercent ?? 0.2;
+
+    const deals = rooms.map((room) => {
+      const row = this.resolveCommissionForBroker(
+        room as DealRoom,
+        brokerUserId,
+        rate,
+      );
+      const amount = row.amount;
+      const tradeValue = this.dealValue(room as DealRoom);
+
+      if (
+        row.brokerAccepted &&
+        row.trigger === BrokerCommissionTrigger.DEAL_COMPLETED &&
+        row.paymentStatus === BrokerCommissionPaymentStatus.PAID
+      ) {
+        paidCommission += amount;
+        totalEarned += amount;
+      } else if (
+        row.brokerAccepted &&
+        (row.trigger === BrokerCommissionTrigger.DEAL_ONGOING ||
+          row.trigger === BrokerCommissionTrigger.MANUAL_APPROVAL ||
+          row.trigger === BrokerCommissionTrigger.PENDING_ACCEPTANCE)
+      ) {
+        if (
+          row.paymentStatus === BrokerCommissionPaymentStatus.PENDING ||
+          row.paymentStatus === BrokerCommissionPaymentStatus.MANUAL_APPROVAL
+        ) {
+          pendingCommission += amount;
+        }
+      }
+
+      const product = room.productId as unknown as { name?: string };
+      return {
+        dealRoomId: room._id,
+        tradeId: room.tradeId,
+        dealCode: room.dealCode,
+        commodity: product?.name ?? room.symbol,
+        matchedValue: tradeValue,
+        matchedValueLabel: this.formatInr(tradeValue),
+        commissionAmount: amount,
+        commissionAmountLabel: this.formatInr(amount),
+        ratePercent: row.ratePercent,
+        paymentStatus: row.paymentStatus,
+        trigger: row.trigger,
+        brokerSide: this.brokerSideLabel(room as DealRoom, brokerUserId),
+        brokerInviteStatus: this.getBrokerInviteStatus(
+          room as DealRoom,
+          brokerUserId,
+        ),
+        sideCompletion: row.sideCompletion,
+        checklistComplete: row.sideCompletion?.checklistComplete ?? false,
+      };
+    });
+
+    return {
+      success: true,
+      summary: {
+        totalEarned,
+        totalEarnedLabel: this.formatInr(totalEarned),
+        pendingCommission,
+        pendingCommissionLabel: this.formatInr(pendingCommission),
+        paidCommission,
+        paidCommissionLabel: this.formatInr(paidCommission),
+        commissionRatePercent: rate,
+      },
+      deals,
+    };
+  }
+
+  async getAlerts(brokerUserId: string) {
+    await this.assertBroker(brokerUserId);
+    const rooms = await this.dealRoomModel
+      .find({
+        ...this.brokerRoomFilter(brokerUserId),
+        status: {
+          $in: [
+            DealRoomStatus.OPEN,
+            DealRoomStatus.IN_NEGOTIATION,
+            DealRoomStatus.DISPUTED,
+          ],
+        },
+      })
+      .sort({ updatedAt: -1 })
+      .limit(20)
+      .lean()
+      .exec();
+
+    const alerts: Array<{
+      type: string;
+      dealCode: string;
+      dealRoomId: string;
+      message: string;
+      severity: 'info' | 'warning' | 'critical';
+    }> = [];
+
+    for (const room of rooms) {
+      const code = room.dealCode ?? room._id.toString();
+      const brokerInviteStatus = this.getBrokerInviteStatus(
+        room as DealRoom,
+        brokerUserId,
+      );
+
+      if (brokerInviteStatus === DealRoomParticipantStatus.INVITED) {
+        alerts.push({
+          type: 'pending_acceptance',
+          dealCode: code,
+          dealRoomId: room._id.toString(),
+          message: `${code} is awaiting your accept or reject decision.`,
+          severity: 'warning',
+        });
+      }
+
+      const row = this.resolveCommissionForBroker(
+        room as DealRoom,
+        brokerUserId,
+        0.2,
+      );
+      if (
+        row.brokerAccepted &&
+        row.trigger === BrokerCommissionTrigger.DEAL_ONGOING &&
+        row.paymentStatus === BrokerCommissionPaymentStatus.PENDING &&
+        row.sideCompletion?.checklistComplete &&
+        [DealRoomStatus.COMPLETED, DealRoomStatus.AGREED].includes(room.status)
+      ) {
+        alerts.push({
+          type: 'commission_pending',
+          dealCode: code,
+          dealRoomId: room._id.toString(),
+          message: `${code} commission is pending payment confirmation from the party.`,
+          severity: 'info',
+        });
+      }
+
+      if (room.status === DealRoomStatus.DISPUTED) {
+        alerts.push({
+          type: 'cancellation_review',
+          dealCode: code,
+          dealRoomId: room._id.toString(),
+          message: `${code} requires coordination — deal is in dispute.`,
+          severity: 'critical',
+        });
+      }
+
+      const dispatchItem = room.coordinationChecklist?.find(
+        (i) => i.key === 'dispatch_coordinated' && i.status === 'pending',
+      );
+      if (
+        dispatchItem &&
+        brokerInviteStatus === DealRoomParticipantStatus.ACCEPTED
+      ) {
+        alerts.push({
+          type: 'dispatch_pending',
+          dealCode: code,
+          dealRoomId: room._id.toString(),
+          message: `${code} needs dispatch coordination.`,
+          severity: 'warning',
+        });
+      }
+    }
+
+    const pendingOrders = await this.orderModel
+      .find(
+        this.brokerOrderFilter(brokerUserId, [
+          OrderBrokerAssignedStatus.ASSIGNED,
+        ]),
+      )
+      .select('_id symbol side')
+      .sort({ updatedAt: -1 })
+      .limit(10)
+      .lean()
+      .exec();
+
+    for (const order of pendingOrders) {
+      const code = `O-${order._id.toString().slice(-4)}`;
+      alerts.push({
+        type: 'pending_acceptance',
+        dealCode: code,
+        dealRoomId: '',
+        message: `${code} ${order.side === 'BUY' ? 'buyer-side' : 'seller-side'} order assignment is awaiting your accept or reject decision.`,
+        severity: 'warning',
+      });
+    }
+
+    return { success: true, data: alerts.slice(0, 10) };
+  }
+
+  async respondToOrderAssignment(
+    brokerUserId: string,
+    orderId: string,
+    status:
+      | OrderBrokerAssignedStatus.ACCEPTED
+      | OrderBrokerAssignedStatus.REJECTED,
+    notes?: string,
+  ) {
+    await this.assertBroker(brokerUserId);
+    if (!Types.ObjectId.isValid(orderId)) {
+      throw new BadRequestException('Invalid order id');
+    }
+
+    const order = await this.orderModel.findById(orderId).exec();
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.brokerId?.toString() !== brokerUserId) {
+      throw new ForbiddenException('You are not assigned to this order');
+    }
+    if (order.brokerAssigned !== OrderBrokerAssignedStatus.ASSIGNED) {
+      throw new BadRequestException(
+        'This order broker assignment has already been accepted or rejected',
+      );
+    }
+
+    const respondedAt = new Date();
+    order.brokerAssigned = status;
+    order.brokerRespondedAt = respondedAt;
+    order.brokerResponseNotes = notes;
+    order.brokerAssignmentHistory ??= [];
+    order.brokerAssignmentHistory.push({
+      brokerId: new Types.ObjectId(brokerUserId),
+      status,
+      respondedAt,
+      notes,
+      assignedAt: order.brokerAssignedAt ?? respondedAt,
+    });
+    await order.save();
+
+    const dealRoomSync =
+      await this.dealRoomService.syncDealRoomBrokersFromOrder(orderId);
+
+    const populated = await order.populate([
+      { path: 'userId', select: USER_SELECT },
+      { path: 'productId', select: 'name category' },
+    ]);
+
+    return {
+      success: true,
+      message:
+        status === OrderBrokerAssignedStatus.ACCEPTED
+          ? 'Order broker assignment accepted'
+          : 'Order broker assignment rejected',
+      data: this.mapOrderAssignmentCard(populated),
+      dealRoomSync,
+    };
+  }
+
+  async acceptOrderAssignment(
+    brokerUserId: string,
+    orderId: string,
+    notes?: string,
+  ) {
+    console.log({ orderId, brokerUserId, notes });
+    return this.respondToOrderAssignment(
+      brokerUserId,
+      orderId,
+      OrderBrokerAssignedStatus.ACCEPTED,
+      notes,
+    );
+  }
+
+  async rejectOrderAssignment(
+    brokerUserId: string,
+    orderId: string,
+    notes?: string,
+  ) {
+    return this.respondToOrderAssignment(
+      brokerUserId,
+      orderId,
+      OrderBrokerAssignedStatus.REJECTED,
+      notes,
+    );
+  }
+
+  async getDealRoomDetail(brokerUserId: string, dealRoomId: string) {
+    await this.assertBroker(brokerUserId);
+    const room = await this.dealRoomModel.findById(dealRoomId).exec();
+    if (!room) throw new NotFoundException('Deal room not found');
+
+    const brokerRole = this.getBrokerParticipantRole(room, brokerUserId);
+    if (!brokerRole) {
+      throw new ForbiddenException('You are not assigned to this deal');
+    }
+
+    return this.dealRoomService.findOne(dealRoomId, brokerUserId);
+  }
+}
