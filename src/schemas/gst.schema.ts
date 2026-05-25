@@ -77,6 +77,9 @@ export class Gst extends Document {
   service_details: string;
 
   @Prop()
+  source: string;
+
+  @Prop()
   trade_name: string;
 
   @Prop()
