@@ -1,6 +1,16 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
 
+export enum ListingTradeAssistanceMode {
+  DIRECT = 'direct',
+  BROKER_ASSISTED = 'broker_assisted',
+}
+
+export enum ListingBrokerSource {
+  MY_BROKER = 'my_broker',
+  FARMICO_BROKER = 'farmico_broker',
+}
+
 @Schema({ timestamps: true })
 export class ProductListing extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
@@ -129,7 +139,11 @@ export class ProductListing extends Document {
   documents?: string[];
 
   // Link to latest AI quality assessment for this listing (Benchmark Suite)
-  @Prop({ type: Types.ObjectId, ref: 'ProductListingQualityAssessment', required: false })
+  @Prop({
+    type: Types.ObjectId,
+    ref: 'ProductListingQualityAssessment',
+    required: false,
+  })
   qualityAssessmentId?: Types.ObjectId;
 
   // Latest computed quality score (0-100)
@@ -150,6 +164,26 @@ export class ProductListing extends Document {
   // Date when fully listed
   @Prop({ type: Date, required: false })
   fullyListedAt?: Date;
+
+  @Prop({
+    type: String,
+    enum: Object.values(ListingTradeAssistanceMode),
+    default: ListingTradeAssistanceMode.DIRECT,
+  })
+  tradeAssistanceMode?: ListingTradeAssistanceMode;
+
+  @Prop({
+    type: String,
+    enum: Object.values(ListingBrokerSource),
+    required: false,
+  })
+  brokerSource?: ListingBrokerSource;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', required: false })
+  preferredBrokerId?: Types.ObjectId;
+
+  @Prop({ type: Date, required: false })
+  tradeAssistanceUpdatedAt?: Date;
 }
 
 export const ProductListingSchema =
@@ -165,3 +199,4 @@ ProductListingSchema.index({ status: 1 });
 ProductListingSchema.index({ fullyListed: 1 });
 ProductListingSchema.index({ approvalStatus: 1 }); // Filter by approval status (legacy)
 ProductListingSchema.index({ approvalStage: 1 }); // Filter by approval stage (two-stage)
+ProductListingSchema.index({ preferredBrokerId: 1 });

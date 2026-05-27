@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Patch,
+  Query,
   Request,
   UseGuards,
 } from '@nestjs/common';
@@ -32,6 +33,24 @@ export class BrokerController {
     return this.brokerService.listMyBrokerLicenses(req.user._id.toString());
   }
 
+  @Get('available')
+  @UseGuards(JwtUserAuthGuard)
+  listAvailableBrokers(
+    @Query('search') search?: string,
+    @Query('city') city?: string,
+    @Query('commodity') commodity?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.brokerService.listAvailableBrokers({
+      search,
+      city,
+      commodity,
+      page,
+      limit,
+    });
+  }
+
   @Get('me/profile')
   @UseGuards(JwtUserAuthGuard)
   getBrokerProfile(@Request() req: { user: { _id: string } }) {
@@ -52,9 +71,6 @@ export class BrokerController {
     @Request() req: { user: { _id: string } },
     @Body() dto: UpdateBrokerProfileDto,
   ) {
-    return this.brokerService.updateBrokerProfile(
-      req.user._id.toString(),
-      dto,
-    );
+    return this.brokerService.updateBrokerProfile(req.user._id.toString(), dto);
   }
 }

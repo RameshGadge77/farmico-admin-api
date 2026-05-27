@@ -8,10 +8,7 @@ import { SellerInventoryService } from './seller-inventory.service';
 import { CommodityService } from './commodity.service';
 import { CommodityController } from './commodity.controller';
 import { Product, ProductSchema } from './schemas/product.schema';
-import {
-  Commodity,
-  CommoditySchema,
-} from './schemas/commodity.schema';
+import { Commodity, CommoditySchema } from './schemas/commodity.schema';
 import {
   ProductListing,
   ProductListingSchema,
@@ -40,6 +37,7 @@ import { Trade, TradeSchema } from '../orderbook/trade.schema';
 import { TransactionsModule } from '../transactions/transactions.module';
 import { Order, OrderSchema } from '../orderbook/order.schema';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { License, LicenseSchema } from '../licenses/license.schema';
 
 @Module({
   imports: [
@@ -57,6 +55,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: StorageUnit.name, schema: StorageUnitSchema },
       { name: Trade.name, schema: TradeSchema },
       { name: Order.name, schema: OrderSchema },
+      { name: License.name, schema: LicenseSchema },
     ]),
     S3Module,
     LicensesModule,

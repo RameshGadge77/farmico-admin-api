@@ -9,6 +9,10 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { ProductListing } from './schemas/product-listing.schema';
+import {
+  ListingBrokerSource,
+  ListingTradeAssistanceMode,
+} from './schemas/product-listing.schema';
 import { Product } from './schemas/product.schema';
 import { Admin } from '../auth/admin.schema';
 import { User } from '../users/user.schema';
@@ -24,12 +28,18 @@ import {
   ProductListingFilterDto,
   CreateListingFromReceiptDto,
   CreateListingFromReceiptDto2,
+  UpdateListingTradeAssistanceDto,
 } from './dto/product-listing.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
 import { TransactionsService } from '../transactions/transactions.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
+import {
+  License,
+  LicenseStatus,
+  LicenseType,
+} from '../licenses/license.schema';
 @Injectable()
 export class ProductListingsService {
   constructor(
@@ -43,12 +53,26 @@ export class ProductListingsService {
     @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
+    @InjectModel(License.name) private licenseModel: Model<License>,
     private s3Service: S3Service,
     @Inject(forwardRef(() => SellerInventoryService))
     private sellerInventoryService: SellerInventoryService,
     private transactionsService: TransactionsService,
     private notificationsService: NotificationsService,
   ) {}
+
+  private activeBrokerLicenseFilter(userId: string) {
+    return {
+      userId: new Types.ObjectId(userId),
+      type: LicenseType.BROKER,
+      status: LicenseStatus.ACTIVE,
+      $or: [
+        { expiryDate: { $exists: false } },
+        { expiryDate: null },
+        { expiryDate: { $gt: new Date() } },
+      ],
+    };
+  }
 
   private maskTransactionId(id: string): string {
     if (!id || id.length < 8) return 'XXXX';
@@ -1031,7 +1055,6 @@ export class ProductListingsService {
           );
           listingObj.createdBy = createdByData || listingObj.createdBy;
         }
-
 
         return listingObj;
       }),
@@ -2749,6 +2772,94 @@ export class ProductListingsService {
     return this.listingModel.findById(id).select('storageUnit').exec();
   }
 
+  async getListingTradeAssistance(listingId: string) {
+    return this.listingModel
+      .findById(listingId)
+      .select(
+        'tradeAssistanceMode brokerSource preferredBrokerId seller approvalStage status',
+      )
+      .lean()
+      .exec();
+  }
+
+  async updateTradeAssistance(
+    listingId: string,
+    sellerId: string,
+    dto: UpdateListingTradeAssistanceDto,
+  ): Promise<ProductListing> {
+    if (!Types.ObjectId.isValid(listingId)) {
+      throw new BadRequestException('Invalid listing id');
+    }
+
+    const listing = await this.listingModel.findById(listingId);
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+    if (listing.seller.toString() !== sellerId.toString()) {
+      throw new ForbiddenException(
+        'You can only update trade assistance for your own listings',
+      );
+    }
+
+    if (dto.tradeAssistanceMode === ListingTradeAssistanceMode.DIRECT) {
+      listing.tradeAssistanceMode = ListingTradeAssistanceMode.DIRECT;
+      listing.brokerSource = undefined;
+      listing.preferredBrokerId = undefined;
+    } else {
+      if (!dto.brokerSource) {
+        throw new BadRequestException(
+          'brokerSource is required for broker-assisted listings',
+        );
+      }
+      if (
+        dto.brokerSource === ListingBrokerSource.MY_BROKER &&
+        !dto.preferredBrokerId
+      ) {
+        throw new BadRequestException(
+          'preferredBrokerId is required when selecting my broker',
+        );
+      }
+
+      let preferredBrokerId: Types.ObjectId | undefined;
+      if (dto.preferredBrokerId) {
+        if (!Types.ObjectId.isValid(dto.preferredBrokerId)) {
+          throw new BadRequestException('Invalid preferred broker id');
+        }
+        if (dto.preferredBrokerId === sellerId.toString()) {
+          throw new BadRequestException(
+            'You cannot select yourself as broker for your own listing',
+          );
+        }
+        const [brokerUser, brokerLicense] = await Promise.all([
+          this.userModel.findById(dto.preferredBrokerId).select('_id').lean(),
+          this.licenseModel
+            .findOne(this.activeBrokerLicenseFilter(dto.preferredBrokerId))
+            .lean(),
+        ]);
+        if (!brokerUser || !brokerLicense) {
+          throw new BadRequestException(
+            'Selected broker must be a user with an active broker license',
+          );
+        }
+        preferredBrokerId = new Types.ObjectId(dto.preferredBrokerId);
+      }
+
+      listing.tradeAssistanceMode = ListingTradeAssistanceMode.BROKER_ASSISTED;
+      listing.brokerSource = dto.brokerSource;
+      listing.preferredBrokerId = preferredBrokerId;
+    }
+
+    listing.tradeAssistanceUpdatedAt = new Date();
+    const updatedListing = await listing.save();
+
+    return this.listingModel
+      .findById(updatedListing._id)
+      .populate('productId', 'name category qualityType packagingUnit')
+      .populate('storageUnit', 'name location address')
+      .populate('preferredBrokerId', 'name fullName email phone companyName')
+      .exec();
+  }
+
   /**
    * Mark a listing as fully listed and update receipt accordingly
    * When all quantity from a receipt is listed on marketplace, update SKU status
@@ -3146,7 +3257,6 @@ export class ProductListingsService {
 
     return listingObj;
   }
-
 
   async remove(id: string, userId: string): Promise<void> {
     // Check if user is an admin - admins don't need license validation

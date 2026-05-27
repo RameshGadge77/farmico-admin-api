@@ -8,6 +8,7 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { ProductMarketService } from './product-market.service';
 import { SellerInventoryService } from '../products/seller-inventory.service';
 import { ProductListingsService } from '../products/product-listings.service';
+import { ListingTradeAssistanceMode } from '../products/schemas/product-listing.schema';
 import { FundsService } from '../funds/funds.service';
 import { OrderbookGateway } from './orderbook.gateway';
 import { AtomicOrderService } from '../atomic-orders/atomic-order.service';
@@ -22,6 +23,7 @@ import { NotificationType } from '../notifications/schemas/notification.schema';
 import { Watchlist } from '../schemas/watchlist.schema';
 import { DealRoomService } from '../deal-room/deal-room.service';
 import { OrderBrokerService } from './order-broker.service';
+import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
 
 @Injectable()
 export class MatchingService {
@@ -257,6 +259,32 @@ export class MatchingService {
       filledQuantity: 0,
       remainingQuantity: orderDto.quantity,
     };
+
+    if (orderDto.side === 'SELL' && orderDto.productListingId) {
+      const assistance =
+        await this.productListingsService.getListingTradeAssistance(
+          orderDto.productListingId,
+        );
+      const preferredBrokerId = assistance?.preferredBrokerId?.toString();
+      if (
+        assistance?.tradeAssistanceMode ===
+          ListingTradeAssistanceMode.BROKER_ASSISTED &&
+        preferredBrokerId
+      ) {
+        orderData.brokerId = new Types.ObjectId(preferredBrokerId);
+        orderData.brokerAssigned = OrderBrokerAssignedStatus.ASSIGNED;
+        orderData.brokerAssignedAt = new Date();
+        orderData.brokerAssignmentHistory = [
+          {
+            brokerId: new Types.ObjectId(preferredBrokerId),
+            status: OrderBrokerAssignedStatus.ASSIGNED,
+            assignedBy: new Types.ObjectId(orderDto.userId),
+            assignedAt: orderData.brokerAssignedAt,
+            notes: 'Assigned from listing trade assistance preference.',
+          },
+        ];
+      }
+    }
 
     // Attach ActiveSku when we have a listing/symbol
     if (orderDto.productListingId && orderDto.symbol) {

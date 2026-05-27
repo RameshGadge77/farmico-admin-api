@@ -13,6 +13,10 @@ import {
 } from 'class-validator';
 import { PaginationDto } from '../../common/pagination.dto';
 import { Transform } from 'class-transformer';
+import {
+  ListingBrokerSource,
+  ListingTradeAssistanceMode,
+} from '../schemas/product-listing.schema';
 
 export class CreateListingFromReceiptDto {
   @IsString()
@@ -186,6 +190,19 @@ export class UpdateProductListingDto {
   documents?: string[];
 }
 
+export class UpdateListingTradeAssistanceDto {
+  @IsEnum(ListingTradeAssistanceMode)
+  tradeAssistanceMode: ListingTradeAssistanceMode;
+
+  @IsEnum(ListingBrokerSource)
+  @IsOptional()
+  brokerSource?: ListingBrokerSource;
+
+  @IsMongoId()
+  @IsOptional()
+  preferredBrokerId?: string;
+}
+
 export class ProductListingFilterDto extends PaginationDto {
   @IsString()
   @IsOptional()
@@ -238,7 +255,6 @@ export class ProductListingFilterDto extends PaginationDto {
   @IsEnum(['pending', 'approved', 'rejected'])
   @IsOptional()
   approvalStatus?: string;
-
 }
 
 export class ApproveListingDto {

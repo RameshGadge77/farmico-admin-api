@@ -32,6 +32,7 @@ import {
   ApproveListingStage2Dto,
   RejectListingStage2Dto,
   RemoveListingMediaDto,
+  UpdateListingTradeAssistanceDto,
 } from './dto/product-listing.dto';
 import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
@@ -613,6 +614,24 @@ export class ProductListingsController {
     };
   }
 
+  @Patch(':id/trade-assistance')
+  @UseGuards(JwtAuthGuard)
+  async updateTradeAssistance(
+    @Param('id') id: string,
+    @Body() dto: UpdateListingTradeAssistanceDto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.updateTradeAssistance(
+      id,
+      req.user._id,
+      dto,
+    );
+    return {
+      message: 'Listing trade assistance updated successfully.',
+      listing,
+    };
+  }
+
   /**
    * Stage 2 Approval: Admin approves media
    */
@@ -676,5 +695,4 @@ export class ProductListingsController {
   async syncSingleListingInventory(@Param('id') id: string, @Request() req) {
     return this.listingsService.syncSingleListingInventory(id, req.user._id);
   }
-
 }

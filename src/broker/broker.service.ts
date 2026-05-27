@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -108,6 +109,125 @@ export class BrokerService {
       .exec();
 
     return { success: true, data: licenses };
+  }
+
+  async listAvailableBrokers(query: {
+    search?: string;
+    city?: string;
+    commodity?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(query.page ?? 1));
+    const limit = Math.min(Math.max(1, Number(query.limit ?? 20)), 100);
+    const skip = (page - 1) * limit;
+
+    const licenses = await this.licenseModel
+      .find({
+        type: LicenseType.BROKER,
+        ...this.validActiveLicenseFilter(),
+      })
+      .select('userId')
+      .lean()
+      .exec();
+
+    const licensedUserIds = licenses
+      .map((license) => license.userId)
+      .filter(Boolean);
+    if (!licensedUserIds.length) {
+      return {
+        success: true,
+        data: [],
+        pagination: { currentPage: page, totalPages: 0, total: 0 },
+      };
+    }
+
+    const profileFilter: Record<string, unknown> = {
+      userId: { $in: licensedUserIds },
+      isAvailable: { $ne: false },
+    };
+    if (query.city) {
+      profileFilter.taggedCities = { $regex: query.city, $options: 'i' };
+    }
+    if (query.commodity) {
+      profileFilter.commoditySpecializations = {
+        $regex: query.commodity,
+        $options: 'i',
+      };
+    }
+
+    const profiles = await this.brokerProfileModel
+      .find(profileFilter)
+      .select(
+        'userId taggedCities commoditySpecializations defaultCommissionRatePercent isAvailable',
+      )
+      .lean()
+      .exec();
+
+    const profileByUserId = new Map(
+      profiles.map((profile) => [profile.userId.toString(), profile]),
+    );
+    const profileUserIds = profiles.map((profile) => profile.userId);
+
+    const userFilter: Record<string, unknown> = {
+      _id: { $in: profileUserIds },
+    };
+    if (query.search) {
+      const escaped = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      userFilter.$or = [
+        { name: { $regex: escaped, $options: 'i' } },
+        { fullName: { $regex: escaped, $options: 'i' } },
+        { companyName: { $regex: escaped, $options: 'i' } },
+      ];
+    }
+
+    if (!profileUserIds.length) {
+      return {
+        success: true,
+        data: [],
+        pagination: { currentPage: page, totalPages: 0, total: 0 },
+      };
+    }
+
+    const total = await this.userModel.countDocuments(userFilter);
+    const users = await this.userModel
+      .find(userFilter)
+      .select('name fullName email phone companyName profilePicture')
+      .sort({ fullName: 1, name: 1 })
+      .skip(skip)
+      .limit(limit)
+      .lean()
+      .exec();
+
+    const data = users.map((user) => {
+      const profile = profileByUserId.get(user._id.toString());
+      if (!profile) {
+        throw new BadRequestException('Broker profile not found');
+      }
+      return {
+        brokerId: user._id,
+        name: user.fullName || user.name,
+        companyName: user.companyName,
+        email: user.email,
+        phone: user.phone,
+        profilePicture: user.profilePicture,
+        taggedCities: profile.taggedCities ?? [],
+        commoditySpecializations: profile.commoditySpecializations ?? [],
+        defaultCommissionRatePercent:
+          profile.defaultCommissionRatePercent ?? 0.2,
+        isAvailable: profile.isAvailable ?? true,
+      };
+    });
+
+    return {
+      success: true,
+      data,
+      pagination: {
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+        total,
+      },
+    };
   }
 
   private assertBrokerLicense(license: License | null) {
