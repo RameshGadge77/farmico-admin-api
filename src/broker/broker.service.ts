@@ -230,6 +230,133 @@ export class BrokerService {
     };
   }
 
+  async listAllBrokers(query: {
+    search?: string;
+    status?: LicenseStatus;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(query.page ?? 1));
+    const limit = Math.min(Math.max(1, Number(query.limit ?? 20)), 100);
+    const skip = (page - 1) * limit;
+
+    const licenseFilter: Record<string, unknown> = {
+      type: LicenseType.BROKER,
+    };
+    if (query.status) {
+      licenseFilter.status = query.status;
+    }
+
+    const licenses = await this.licenseModel
+      .find(licenseFilter)
+      .sort({ createdAt: -1 })
+      .lean()
+      .exec();
+
+    const latestLicenseByUserId = new Map<string, any>();
+    for (const license of licenses) {
+      const userId = license.userId?.toString();
+      if (userId && !latestLicenseByUserId.has(userId)) {
+        latestLicenseByUserId.set(userId, license);
+      }
+    }
+
+    const brokerUserIds = [...latestLicenseByUserId.keys()].map(
+      (userId) => new Types.ObjectId(userId),
+    );
+
+    if (!brokerUserIds.length) {
+      return {
+        success: true,
+        data: [],
+        pagination: { currentPage: page, totalPages: 0, total: 0 },
+      };
+    }
+
+    const userFilter: Record<string, unknown> = {
+      _id: { $in: brokerUserIds },
+    };
+    if (query.search) {
+      const escaped = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      userFilter.$or = [
+        { name: { $regex: escaped, $options: 'i' } },
+        { fullName: { $regex: escaped, $options: 'i' } },
+        { companyName: { $regex: escaped, $options: 'i' } },
+        { email: { $regex: escaped, $options: 'i' } },
+        { phone: { $regex: escaped, $options: 'i' } },
+      ];
+    }
+
+    const [total, users] = await Promise.all([
+      this.userModel.countDocuments(userFilter),
+      this.userModel
+        .find(userFilter)
+        .select('name fullName email phone companyName profilePicture status')
+        .sort({ fullName: 1, name: 1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec(),
+    ]);
+
+    const userIds = users.map((user) => user._id);
+    const profiles = await this.brokerProfileModel
+      .find({ userId: { $in: userIds } })
+      .select(
+        'userId taggedCities commoditySpecializations yearsInMarket languagesHandled defaultCommissionRatePercent isAvailable kycCompleted',
+      )
+      .lean()
+      .exec();
+
+    const profileByUserId = new Map(
+      profiles.map((profile) => [profile.userId.toString(), profile]),
+    );
+
+    const data = users.map((user) => {
+      const userId = user._id.toString();
+      const profile = profileByUserId.get(userId);
+      const license = latestLicenseByUserId.get(userId);
+
+      return {
+        brokerId: user._id,
+        name: user.fullName || user.name,
+        companyName: user.companyName,
+        email: user.email,
+        phone: user.phone,
+        profilePicture: user.profilePicture,
+        userStatus: user.status,
+        taggedCities: profile?.taggedCities ?? [],
+        commoditySpecializations: profile?.commoditySpecializations ?? [],
+        yearsInMarket: profile?.yearsInMarket ?? null,
+        languagesHandled: profile?.languagesHandled ?? [],
+        defaultCommissionRatePercent:
+          profile?.defaultCommissionRatePercent ?? 0.2,
+        isAvailable: profile?.isAvailable ?? true,
+        kycCompleted: profile?.kycCompleted ?? false,
+        license: license
+          ? {
+              _id: license._id,
+              status: license.status,
+              issueDate: license.issueDate,
+              expiryDate: license.expiryDate,
+              documentUrl: license.documentUrl,
+              notes: license.notes,
+            }
+          : null,
+      };
+    });
+
+    return {
+      success: true,
+      data,
+      pagination: {
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+        total,
+      },
+    };
+  }
+
   private assertBrokerLicense(license: License | null) {
     if (!license) {
       throw new ForbiddenException(

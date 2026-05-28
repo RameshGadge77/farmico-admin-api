@@ -8,6 +8,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtUserAuthGuard } from '../auth/jwt-auth.guard';
+import { LicenseStatus } from '../licenses/license.schema';
 import { BrokerService } from './broker.service';
 import { UpdateBrokerProfileDto } from './broker.dto';
 
@@ -46,6 +47,22 @@ export class BrokerController {
       search,
       city,
       commodity,
+      page,
+      limit,
+    });
+  }
+
+  @Get('all')
+  @UseGuards(JwtUserAuthGuard)
+  listAllBrokers(
+    @Query('search') search?: string,
+    @Query('status') status?: LicenseStatus,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.brokerService.listAllBrokers({
+      search,
+      status,
       page,
       limit,
     });

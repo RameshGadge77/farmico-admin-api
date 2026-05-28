@@ -260,7 +260,10 @@ export class MatchingService {
       remainingQuantity: orderDto.quantity,
     };
 
-    if (orderDto.side === 'SELL' && orderDto.productListingId) {
+    let assignedBrokerId: string | undefined;
+    let brokerAssignmentNote = 'Assigned during order placement.';
+
+    if (!assignedBrokerId && orderDto.side === 'SELL' && orderDto.productListingId) {
       const assistance =
         await this.productListingsService.getListingTradeAssistance(
           orderDto.productListingId,
@@ -271,19 +274,25 @@ export class MatchingService {
           ListingTradeAssistanceMode.BROKER_ASSISTED &&
         preferredBrokerId
       ) {
-        orderData.brokerId = new Types.ObjectId(preferredBrokerId);
-        orderData.brokerAssigned = OrderBrokerAssignedStatus.ASSIGNED;
-        orderData.brokerAssignedAt = new Date();
-        orderData.brokerAssignmentHistory = [
-          {
-            brokerId: new Types.ObjectId(preferredBrokerId),
-            status: OrderBrokerAssignedStatus.ASSIGNED,
-            assignedBy: new Types.ObjectId(orderDto.userId),
-            assignedAt: orderData.brokerAssignedAt,
-            notes: 'Assigned from listing trade assistance preference.',
-          },
-        ];
+        assignedBrokerId = preferredBrokerId;
+        brokerAssignmentNote =
+          'Assigned from listing trade assistance preference.';
       }
+    }
+
+    if (assignedBrokerId) {
+      orderData.brokerId = new Types.ObjectId(assignedBrokerId);
+      orderData.brokerAssigned = OrderBrokerAssignedStatus.ASSIGNED;
+      orderData.brokerAssignedAt = new Date();
+      orderData.brokerAssignmentHistory = [
+        {
+          brokerId: new Types.ObjectId(assignedBrokerId),
+          status: OrderBrokerAssignedStatus.ASSIGNED,
+          assignedBy: new Types.ObjectId(orderDto.userId),
+          assignedAt: orderData.brokerAssignedAt,
+          notes: brokerAssignmentNote,
+        },
+      ];
     }
 
     // Attach ActiveSku when we have a listing/symbol
