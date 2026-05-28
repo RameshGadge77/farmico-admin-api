@@ -492,6 +492,7 @@ export class BrokerOperationsService {
     brokerUserId: string,
     query: BrokerAssignedDealsQueryDto,
   ) {
+    console.log({ query });
     await this.assertBroker(brokerUserId);
     const filter: Record<string, unknown> = {
       ...this.brokerRoomFilter(brokerUserId),
@@ -525,6 +526,7 @@ export class BrokerOperationsService {
       .sort({ updatedAt: -1 })
       .lean()
       .exec();
+    console.log({ rooms });
 
     let data: any[] = rooms.map((r) =>
       this.mapDealCard(r as DealRoom, brokerUserId),
@@ -562,6 +564,8 @@ export class BrokerOperationsService {
       .sort({ updatedAt: -1 })
       .lean()
       .exec();
+
+    console.log({ orderAssignments });
 
     const orderCards = orderAssignments
       .filter((order) => !roomOrderIds.has(order._id.toString()))

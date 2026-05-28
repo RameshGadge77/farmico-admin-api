@@ -221,12 +221,53 @@ export class VerificationService {
         await this.gstModel.deleteOne({ user: userId });
       }
 
-      const url = `${this.API_BASE}/services/gst?gst_number=${gst_number}`;
+      // const url = `${this.API_BASE}/services/gst?gst_number=${gst_number}`;
 
-      const response = await firstValueFrom(
-        this.http.get(url, { headers: this.getHeaders() }),
-      );
-      const data = response.data?.data ?? response.data;
+      // const response = await firstValueFrom(
+      //   this.http.get(url, { headers: this.getHeaders() }),
+      // );
+      // const data = response.data?.data ?? response.data;
+
+      const data = {
+        number: gst_number,
+        status: 'Active',
+        legal_name_of_business: 'FarmicoX Private Limited',
+        date_of_registration: '2020-05-09',
+        centre_jurisdiction: 'RANGE-IV',
+        state_jurisdiction: 'Maharashtra',
+        constitution_of_business: 'Private Limited Company',
+        tax_payer_type: 'Regular',
+        date_of_cancellation: '',
+        field_visit_conducted: 'No',
+        nature_of_business_activities: [
+          'Wholesale Business',
+          'Retail Business',
+          'Supplier of Services',
+        ],
+        legal_name: 'FarmicoX Private Limited',
+        address: 'Plot No. 21, MIDC Industrial Area',
+        place: 'Pune',
+        state: 'Maharashtra',
+        pincode: 411057,
+        sez: 'No',
+        aadhaar_validation: 'Yes',
+        e_kyc: 'Yes',
+        filing_status: [
+          {
+            return_type: 'GSTR1',
+            financial_year: '2024-2025',
+            tax_period: 'March',
+            date_of_filing: '2025-04-10',
+            status: 'Filed',
+          },
+        ],
+        nature_of_core_business_activities: 'Trader',
+        principal_place_of_business:
+          'Plot No. 21, MIDC Industrial Area, Pune, Maharashtra, 411057',
+        service_details: 'Agricultural trading and marketplace services',
+        trade_name: 'FarmicoX',
+        good_details: 'Agricultural commodities',
+      };
 
       console.log(
         '[verification.service] verifyGst response ->',

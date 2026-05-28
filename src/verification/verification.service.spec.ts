@@ -5,6 +5,7 @@ import { VerificationService } from './verification.service';
 import { Aadhaar } from '../schemas/aadhar.schema';
 import { Pan } from '../schemas/pan.schema';
 import { Gst } from '../schemas/gst.schema';
+import { User } from '../users/user.schema';
 
 describe('VerificationService', () => {
   let service: VerificationService;
@@ -27,6 +28,10 @@ describe('VerificationService', () => {
         },
         {
           provide: getModelToken(Gst.name),
+          useValue: {},
+        },
+        {
+          provide: getModelToken(User.name),
           useValue: {},
         },
       ],
