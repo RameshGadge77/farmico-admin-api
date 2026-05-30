@@ -197,16 +197,26 @@ export function buildCoordinationChecklist(
 ): CoordinationChecklistItem[] {
   switch (assignmentMode) {
     case BrokerAssignmentMode.DIRECT:
-      return DIRECT_TRADE_CHECKLIST.map((item) => ({ ...item }));
+      return DIRECT_TRADE_CHECKLIST.filter(
+        (item) => item.key !== 'deal_completed',
+      ).map((item) => ({ ...item }));
     case BrokerAssignmentMode.BUYER_SIDE:
-      return BUYER_SIDE_BROKER_CHECKLIST.map((item) => ({ ...item }));
+      return BUYER_SIDE_BROKER_CHECKLIST.filter(
+        (item) => item.key !== 'deal_completed',
+      ).map((item) => ({ ...item }));
     case BrokerAssignmentMode.SELLER_SIDE:
-      return SELLER_SIDE_BROKER_CHECKLIST.map((item) => ({ ...item }));
+      return SELLER_SIDE_BROKER_CHECKLIST.filter(
+        (item) => item.key !== 'deal_completed',
+      ).map((item) => ({ ...item }));
     case BrokerAssignmentMode.BOTH_SIDES:
     case BrokerAssignmentMode.COMMON_INTRODUCING:
-      return BROKER_BOTH_SIDES_CHECKLIST.map((item) => ({ ...item }));
+      return BROKER_BOTH_SIDES_CHECKLIST.filter(
+        (item) => item.key !== 'deal_completed',
+      ).map((item) => ({ ...item }));
     default:
-      return DIRECT_TRADE_CHECKLIST.map((item) => ({ ...item }));
+      return DIRECT_TRADE_CHECKLIST.filter(
+        (item) => item.key !== 'deal_completed',
+      ).map((item) => ({ ...item }));
   }
 }
 

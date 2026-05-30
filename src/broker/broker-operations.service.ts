@@ -34,6 +34,7 @@ import {
 } from './broker-operations.dto';
 
 const USER_SELECT = 'name fullName email phone companyName profilePicture';
+type BrokerDealSide = 'buyer' | 'seller';
 
 @Injectable()
 export class BrokerOperationsService {
@@ -157,8 +158,12 @@ export class BrokerOperationsService {
     return undefined;
   }
 
-  private brokerSideLabel(room: DealRoom, brokerUserId: string) {
-    const brokerSide = this.getBrokerPartySide(room, brokerUserId);
+  private brokerSideLabel(
+    room: DealRoom,
+    brokerUserId: string,
+    sideOverride?: BrokerDealSide | null,
+  ) {
+    const brokerSide = sideOverride ?? this.getBrokerPartySide(room, brokerUserId);
     if (brokerSide === 'buyer') return 'Buyer-side';
     if (brokerSide === 'seller') return 'Seller-side';
     if (this.idString(room.commonBrokerId) === brokerUserId) {
@@ -179,37 +184,84 @@ export class BrokerOperationsService {
     return (room.price ?? 0) * (room.quantity ?? 0);
   }
 
-  private isBrokerAcceptedOnRoom(room: DealRoom, brokerUserId: string) {
+  private isBrokerAcceptedOnRoom(
+    room: DealRoom,
+    brokerUserId: string,
+    sideOverride?: BrokerDealSide | null,
+  ) {
+    if (this.isCommonBrokerOnRoom(room, brokerUserId)) {
+      return true;
+    }
+    if (sideOverride === 'buyer') {
+      return this.idString(room.buyerBrokerId) === brokerUserId;
+    }
+    if (sideOverride === 'seller') {
+      return this.idString(room.sellerBrokerId) === brokerUserId;
+    }
+    return this.getBrokerPartySides(room, brokerUserId).length > 0;
+  }
+
+  private isCommonBrokerOnRoom(room: DealRoom, brokerUserId: string) {
     return (
-      this.idString(room.buyerBrokerId) === brokerUserId ||
-      this.idString(room.sellerBrokerId) === brokerUserId
+      this.idString(room.commonBrokerId) === brokerUserId ||
+      this.idString(room.invitedCommonBrokerId) === brokerUserId
     );
   }
 
-  private getBrokerPartySide(room: DealRoom, brokerUserId: string) {
+  private getBrokerPartySide(
+    room: DealRoom,
+    brokerUserId: string,
+  ): BrokerDealSide | null {
+    return this.getBrokerPartySides(room, brokerUserId)[0] ?? null;
+  }
+
+  private getBrokerPartySides(
+    room: DealRoom,
+    brokerUserId: string,
+  ): BrokerDealSide[] {
+    const sides: BrokerDealSide[] = [];
+    if (this.isCommonBrokerOnRoom(room, brokerUserId)) {
+      return [];
+    }
     if (
       this.idString(room.buyerBrokerId) === brokerUserId ||
       this.idString(room.invitedBuyerBrokerId) === brokerUserId
     ) {
-      return 'buyer' as const;
+      sides.push('buyer');
     }
     if (
       this.idString(room.sellerBrokerId) === brokerUserId ||
       this.idString(room.invitedSellerBrokerId) === brokerUserId
     ) {
-      return 'seller' as const;
+      sides.push('seller');
     }
-    return null;
+    return sides;
+  }
+
+  private getBrokerCommissionSides(
+    room: DealRoom,
+    brokerUserId: string,
+  ): BrokerDealSide[] {
+    if (this.isCommonBrokerOnRoom(room, brokerUserId)) {
+      return ['buyer', 'seller'];
+    }
+
+    return this.getBrokerPartySides(room, brokerUserId);
   }
 
   private resolveCommissionForBroker(
     room: DealRoom,
     brokerUserId: string,
     defaultRatePercent: number,
+    sideOverride?: BrokerDealSide | null,
   ) {
     const participantStatus = this.getBrokerInviteStatus(room, brokerUserId);
-    const side = this.getBrokerPartySide(room, brokerUserId);
-    const brokerAccepted = this.isBrokerAcceptedOnRoom(room, brokerUserId);
+    const side = sideOverride ?? this.getBrokerPartySide(room, brokerUserId);
+    const brokerAccepted = this.isBrokerAcceptedOnRoom(
+      room,
+      brokerUserId,
+      side,
+    );
     const tradeValue = this.dealValue(room);
 
     let stored =
@@ -256,14 +308,62 @@ export class BrokerOperationsService {
     };
   }
 
+  private resolveTotalCommissionForBroker(
+    room: DealRoom,
+    brokerUserId: string,
+    defaultRatePercent: number,
+  ) {
+    const sides = this.getBrokerCommissionSides(room, brokerUserId);
+    if (sides.length === 0) {
+      return this.resolveCommissionForBroker(
+        room,
+        brokerUserId,
+        defaultRatePercent,
+        null,
+      );
+    }
+
+    const rows = sides.map((side) =>
+      this.resolveCommissionForBroker(
+        room,
+        brokerUserId,
+        defaultRatePercent,
+        side,
+      ),
+    );
+    return {
+      ratePercent: rows.reduce((sum, row) => sum + (row.ratePercent ?? 0), 0),
+      amount: rows.reduce((sum, row) => sum + (row.amount ?? 0), 0),
+      paymentStatus: rows.every(
+        (row) => row.paymentStatus === BrokerCommissionPaymentStatus.PAID,
+      )
+        ? BrokerCommissionPaymentStatus.PAID
+        : BrokerCommissionPaymentStatus.PENDING,
+      trigger: rows.every(
+        (row) => row.trigger === BrokerCommissionTrigger.DEAL_COMPLETED,
+      )
+        ? BrokerCommissionTrigger.DEAL_COMPLETED
+        : BrokerCommissionTrigger.PENDING_ACCEPTANCE,
+      brokerAccepted: rows.some((row) => row.brokerAccepted),
+      sideCompletion: null,
+    };
+  }
+
   private mapDealCard(
     room: DealRoom,
     brokerUserId: string,
     defaultRatePercent = 0.2,
+    sideOverride?: BrokerDealSide | null,
   ) {
     const brokerInviteStatus = this.getBrokerInviteStatus(room, brokerUserId);
     const tradeValue = this.dealValue(room);
     const commission = this.resolveCommissionForBroker(
+      room,
+      brokerUserId,
+      defaultRatePercent,
+      sideOverride,
+    );
+    const totalCommission = this.resolveTotalCommissionForBroker(
       room,
       brokerUserId,
       defaultRatePercent,
@@ -299,7 +399,9 @@ export class BrokerOperationsService {
       email?: string;
       phone?: string;
     };
-    const currentSide = this.getBrokerPartySide(room, brokerUserId);
+    const currentSide =
+      sideOverride ?? this.getBrokerPartySide(room, brokerUserId);
+    const isCommonBroker = this.isCommonBrokerOnRoom(room, brokerUserId);
     const peerBroker =
       currentSide === 'seller'
         ? buyerBroker
@@ -341,13 +443,15 @@ export class BrokerOperationsService {
     }
 
     return {
+      cardKey: `${room._id.toString()}-${currentSide ?? 'common'}`,
       dealRoomId: room._id,
+      isCommonBroker,
       tradeId: room.tradeId,
       dealCode: room.dealCode ?? `D-${room._id.toString().slice(-4)}`,
       commodity: product?.name ?? room.symbol ?? '—',
       quantity: room.quantity,
       quantityLabel: room.quantity ? `${room.quantity} units` : undefined,
-      brokerSide: this.brokerSideLabel(room, brokerUserId),
+      brokerSide: this.brokerSideLabel(room, brokerUserId, currentSide),
       parties: `${seller?.companyName || seller?.fullName || seller?.name || 'Seller'} / ${buyer?.companyName || buyer?.fullName || buyer?.name || 'Buyer'}`,
       buyerName: buyer?.fullName || buyer?.name,
       sellerName: seller?.fullName || seller?.name,
@@ -358,6 +462,8 @@ export class BrokerOperationsService {
       matchedPrice: room.price,
       matchedValue: tradeValue,
       matchedValueLabel: this.formatInr(tradeValue),
+      totalCommissionAmount: totalCommission.amount,
+      totalCommissionAmountLabel: this.formatInr(totalCommission.amount),
       symbol: room.symbol,
       status: room.status,
       brokerCoordinationStatus: room.brokerCoordinationStatus,
@@ -837,59 +943,73 @@ export class BrokerOperationsService {
       .exec();
     const rate = profile?.defaultCommissionRatePercent ?? 0.2;
 
-    const deals = rooms.map((room) => {
-      const row = this.resolveCommissionForBroker(
+    const deals = rooms.flatMap((room) => {
+      const sides = this.getBrokerCommissionSides(
         room as DealRoom,
         brokerUserId,
-        rate,
       );
-      const amount = row.amount;
-      const tradeValue = this.dealValue(room as DealRoom);
-
-      if (
-        row.brokerAccepted &&
-        row.trigger === BrokerCommissionTrigger.DEAL_COMPLETED &&
-        row.paymentStatus === BrokerCommissionPaymentStatus.PAID
-      ) {
-        paidCommission += amount;
-        totalEarned += amount;
-      } else if (!row.brokerAccepted) {
-        acceptancePendingCommission += amount;
-      } else if (
-        row.brokerAccepted &&
-        (row.trigger === BrokerCommissionTrigger.DEAL_ONGOING ||
-          row.trigger === BrokerCommissionTrigger.MANUAL_APPROVAL ||
-          row.trigger === BrokerCommissionTrigger.PENDING_ACCEPTANCE)
-      ) {
-        if (
-          row.paymentStatus === BrokerCommissionPaymentStatus.PENDING ||
-          row.paymentStatus === BrokerCommissionPaymentStatus.MANUAL_APPROVAL
-        ) {
-          pendingCommission += amount;
-        }
-      }
-
-      const product = room.productId as unknown as { name?: string };
-      return {
-        dealRoomId: room._id,
-        tradeId: room.tradeId,
-        dealCode: room.dealCode,
-        commodity: product?.name ?? room.symbol,
-        matchedValue: tradeValue,
-        matchedValueLabel: this.formatInr(tradeValue),
-        commissionAmount: amount,
-        commissionAmountLabel: this.formatInr(amount),
-        ratePercent: row.ratePercent,
-        paymentStatus: row.paymentStatus,
-        trigger: row.trigger,
-        brokerSide: this.brokerSideLabel(room as DealRoom, brokerUserId),
-        brokerInviteStatus: this.getBrokerInviteStatus(
+      const cardSides: Array<BrokerDealSide | null> =
+        sides.length > 0 ? sides : [null];
+      return cardSides.map((side) => {
+        const sideRow = this.resolveCommissionForBroker(
           room as DealRoom,
           brokerUserId,
-        ),
-        sideCompletion: row.sideCompletion,
-        checklistComplete: row.sideCompletion?.checklistComplete ?? false,
-      };
+          rate,
+          side,
+        );
+        const amount = sideRow.amount;
+        const tradeValue = this.dealValue(room as DealRoom);
+
+        if (
+          sideRow.brokerAccepted &&
+          sideRow.trigger === BrokerCommissionTrigger.DEAL_COMPLETED &&
+          sideRow.paymentStatus === BrokerCommissionPaymentStatus.PAID
+        ) {
+          paidCommission += amount;
+          totalEarned += amount;
+        } else if (!sideRow.brokerAccepted) {
+          acceptancePendingCommission += amount;
+        } else if (
+          sideRow.brokerAccepted &&
+          (sideRow.trigger === BrokerCommissionTrigger.DEAL_ONGOING ||
+            sideRow.trigger === BrokerCommissionTrigger.MANUAL_APPROVAL ||
+            sideRow.trigger === BrokerCommissionTrigger.PENDING_ACCEPTANCE)
+        ) {
+          if (
+            sideRow.paymentStatus === BrokerCommissionPaymentStatus.PENDING ||
+            sideRow.paymentStatus ===
+              BrokerCommissionPaymentStatus.MANUAL_APPROVAL
+          ) {
+            pendingCommission += amount;
+          }
+        }
+
+        const product = room.productId as unknown as { name?: string };
+        return {
+          dealRoomId: room._id,
+          tradeId: room.tradeId,
+          dealCode: room.dealCode,
+          commodity: product?.name ?? room.symbol,
+          matchedValue: tradeValue,
+          matchedValueLabel: this.formatInr(tradeValue),
+          commissionAmount: amount,
+          commissionAmountLabel: this.formatInr(amount),
+          ratePercent: sideRow.ratePercent,
+          paymentStatus: sideRow.paymentStatus,
+          trigger: sideRow.trigger,
+          brokerSide: this.brokerSideLabel(
+            room as DealRoom,
+            brokerUserId,
+            side,
+          ),
+          brokerInviteStatus: this.getBrokerInviteStatus(
+            room as DealRoom,
+            brokerUserId,
+          ),
+          sideCompletion: sideRow.sideCompletion,
+          checklistComplete: sideRow.sideCompletion?.checklistComplete ?? false,
+        };
+      });
     });
 
     return {

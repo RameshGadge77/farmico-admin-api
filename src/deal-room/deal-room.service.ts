@@ -986,9 +986,6 @@ export class DealRoomService {
   }
 
   private canCompleteDeal(room: DealRoom) {
-    if (this.hasAcceptedBroker(room)) {
-      return this.brokerCommissionCompletionReady(room);
-    }
     return this.isBuyerDeliveryConfirmed(room);
   }
 
@@ -1435,6 +1432,9 @@ export class DealRoomService {
     );
     return {
       ...doc,
+      coordinationChecklist: (doc.coordinationChecklist ?? []).filter(
+        (item) => item.key !== 'deal_completed',
+      ),
       buyerSideCompletion: getSideCompletion(
         room,
         'buyer',
@@ -1997,7 +1997,14 @@ export class DealRoomService {
           'Accept the deal assignment before updating coordination checklist',
         );
       }
-      if (!canBrokerUpdateChecklistItem(participant.role, item.assigneeRole)) {
+      const commonBrokerCanUpdate =
+        participant.role === DealRoomParticipantRole.COMMON_BROKER &&
+        item.key !== 'delivery_confirmed' &&
+        item.key !== 'deal_completed';
+      if (
+        !commonBrokerCanUpdate &&
+        !canBrokerUpdateChecklistItem(participant.role, item.assigneeRole)
+      ) {
         throw new ForbiddenException(
           'You can only update coordination items for your broker side',
         );
@@ -2047,13 +2054,6 @@ export class DealRoomService {
         userId,
         participant.role,
         'Buyer confirmed delivery received. Deal marked completed.',
-      );
-    } else {
-      this.completeDealIfReady(
-        room,
-        userId,
-        participant.role,
-        'Required broker coordination and commission are complete. Deal marked completed.',
       );
     }
 

@@ -59,6 +59,12 @@ export function canBrokerUpdateChecklistItem(
   if (brokerRole === DealRoomParticipantRole.SELLER_BROKER) {
     return SELLER_SIDE_ASSIGNEES.has(assigneeRole);
   }
+  if (brokerRole === DealRoomParticipantRole.COMMON_BROKER) {
+    return (
+      assigneeRole === CoordinationAssigneeRole.BUYER_BROKER ||
+      assigneeRole === CoordinationAssigneeRole.SELLER_BROKER
+    );
+  }
   return false;
 }
 
