@@ -28,6 +28,7 @@ import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
 @Injectable()
 export class MatchingService {
   private matchingEnabled = true; // Circuit breaker
+  private readonly matchingLocks = new Set<string>();
 
   constructor(
     @InjectModel(Order.name) private orderModel: Model<Order>,
@@ -992,140 +993,159 @@ export class MatchingService {
   }
 
   async match(symbol: string) {
-    console.log(`🔄 MATCH STARTED for symbol: ${symbol}`);
+    console.log(`MATCH STARTED for symbol: ${symbol}`);
 
-    // Circuit breaker - disable matching if issues detected
-    if (!this.matchingEnabled) {
-      console.log('❌ Matching engine disabled - skipping match for', symbol);
+    if (this.matchingLocks.has(symbol)) {
+      console.log(`Match already running for ${symbol}, skipping`);
       return;
     }
 
-    console.log('✅ Matching engine is enabled, proceeding...');
+    this.matchingLocks.add(symbol);
+    console.log(`MATCH LOCK ACQUIRED for symbol: ${symbol}`);
 
-    // This method handles limit order matching
-    let iterations = 0;
-    const MAX_ITERATIONS = 3; // Further reduced to minimize duplicates
+    try {
+      console.log(`🔄 MATCH STARTED for symbol: ${symbol}`);
 
-    while (iterations < MAX_ITERATIONS) {
-      iterations++;
-
-      console.log(`🔍 Match iteration ${iterations} for ${symbol}...`);
-
-      const bestBuy = await OrderBookManager.getTopOrder(symbol, 'BUY');
-      const bestSell = await OrderBookManager.getTopOrder(symbol, 'SELL');
-
-      console.log(`Match iteration ${iterations} for ${symbol}:`, {
-        bestBuy: bestBuy
-          ? {
-              price: bestBuy.price,
-              qty: bestBuy.remainingQuantity,
-              id: bestBuy._id,
-            }
-          : null,
-        bestSell: bestSell
-          ? {
-              price: bestSell.price,
-              qty: bestSell.remainingQuantity,
-              id: bestSell._id,
-            }
-          : null,
-      });
-
-      if (!bestBuy || !bestSell) {
-        console.log('No matching orders found, exiting loop');
-        break;
+      // Circuit breaker - disable matching if issues detected
+      if (!this.matchingEnabled) {
+        console.log('❌ Matching engine disabled - skipping match for', symbol);
+        return;
       }
 
-      // Only match if prices cross (limit order logic)
-      if (bestBuy.price < bestSell.price) {
-        console.log('Prices do not cross, exiting loop', {
-          buyPrice: bestBuy.price,
-          sellPrice: bestSell.price,
+      console.log('✅ Matching engine is enabled, proceeding...');
+
+      // This method handles limit order matching
+      let iterations = 0;
+
+      while (true) {
+        iterations++;
+
+        console.log(`🔍 Match iteration ${iterations} for ${symbol}...`);
+
+        const bestBuy = await OrderBookManager.getTopOrder(symbol, 'BUY');
+        const bestSell = await OrderBookManager.getTopOrder(symbol, 'SELL');
+
+        console.log(`Match iteration ${iterations} for ${symbol}:`, {
+          bestBuy: bestBuy
+            ? {
+                price: bestBuy.price,
+                qty: bestBuy.remainingQuantity,
+                id: bestBuy._id,
+              }
+            : null,
+          bestSell: bestSell
+            ? {
+                price: bestSell.price,
+                qty: bestSell.remainingQuantity,
+                id: bestSell._id,
+              }
+            : null,
         });
-        break;
-      }
 
-      // Match found - determine trade price (typically the passive order's price)
-      const tradeQty = Math.min(
-        bestBuy.remainingQuantity,
-        bestSell.remainingQuantity,
-      );
-      const tradePrice = bestSell.price; // Price of the resting order
+        if (!bestBuy || !bestSell) {
+          console.log(`NO MORE CROSSED ORDERS for ${symbol}: missing side`);
+          console.log('No matching orders found, exiting loop');
+          break;
+        }
 
-      // Execute the trade (this will create the trade record and handle inventory)
-      await this.executeTrade(bestBuy, bestSell, tradePrice, tradeQty);
+        // Only match if prices cross (limit order logic)
+        if (bestBuy.price < bestSell.price) {
+          console.log(`NO MORE CROSSED ORDERS for ${symbol}`, {
+            buyPrice: bestBuy.price,
+            sellPrice: bestSell.price,
+          });
+          console.log('Prices do not cross, exiting loop', {
+            buyPrice: bestBuy.price,
+            sellPrice: bestSell.price,
+          });
+          break;
+        }
 
-      // Update filled quantities
-      bestBuy.filledQuantity += tradeQty;
-      bestBuy.remainingQuantity -= tradeQty;
-      bestSell.filledQuantity += tradeQty;
-      bestSell.remainingQuantity -= tradeQty;
+        // Match found - determine trade price (typically the passive order's price)
+        const tradeQty = Math.min(
+          bestBuy.remainingQuantity,
+          bestSell.remainingQuantity,
+        );
+        const tradePrice = bestSell.price; // Price of the resting order
 
-      // Update orders in MongoDB
-      console.log('Updating buy order:', {
-        id: bestBuy._id,
-        filled: bestBuy.filledQuantity,
-        remaining: bestBuy.remainingQuantity,
-      });
-      const buyUpdateResult = await this.orderModel.updateOne(
-        { _id: new Types.ObjectId(bestBuy._id) },
-        {
-          $set: {
-            filledQuantity: bestBuy.filledQuantity,
-            remainingQuantity: bestBuy.remainingQuantity,
-            status:
-              bestBuy.remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED',
+        // Execute the trade (this will create the trade record and handle inventory)
+        await this.executeTrade(bestBuy, bestSell, tradePrice, tradeQty);
+
+        // Update filled quantities
+        bestBuy.filledQuantity += tradeQty;
+        bestBuy.remainingQuantity -= tradeQty;
+        bestSell.filledQuantity += tradeQty;
+        bestSell.remainingQuantity -= tradeQty;
+
+        // Update orders in MongoDB
+        console.log('Updating buy order:', {
+          id: bestBuy._id,
+          filled: bestBuy.filledQuantity,
+          remaining: bestBuy.remainingQuantity,
+        });
+        const buyUpdateResult = await this.orderModel.updateOne(
+          { _id: new Types.ObjectId(bestBuy._id) },
+          {
+            $set: {
+              filledQuantity: bestBuy.filledQuantity,
+              remainingQuantity: bestBuy.remainingQuantity,
+              status:
+                bestBuy.remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED',
+            },
           },
-        },
-      );
-      console.log('Buy order update result:', buyUpdateResult);
+        );
+        console.log('Buy order update result:', buyUpdateResult);
 
-      console.log('Updating sell order:', {
-        id: bestSell._id,
-        filled: bestSell.filledQuantity,
-        remaining: bestSell.remainingQuantity,
-      });
-      const sellUpdateResult = await this.orderModel.updateOne(
-        { _id: new Types.ObjectId(bestSell._id) },
-        {
-          $set: {
-            filledQuantity: bestSell.filledQuantity,
-            remainingQuantity: bestSell.remainingQuantity,
-            status:
-              bestSell.remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED',
+        console.log('Updating sell order:', {
+          id: bestSell._id,
+          filled: bestSell.filledQuantity,
+          remaining: bestSell.remainingQuantity,
+        });
+        const sellUpdateResult = await this.orderModel.updateOne(
+          { _id: new Types.ObjectId(bestSell._id) },
+          {
+            $set: {
+              filledQuantity: bestSell.filledQuantity,
+              remainingQuantity: bestSell.remainingQuantity,
+              status:
+                bestSell.remainingQuantity === 0
+                  ? 'FILLED'
+                  : 'PARTIALLY_FILLED',
+            },
           },
-        },
-      );
-      console.log('Sell order update result:', sellUpdateResult);
+        );
+        console.log('Sell order update result:', sellUpdateResult);
 
-      // Remove or update in Redis
-      await OrderBookManager.removeOrder(bestBuy);
-      await OrderBookManager.removeOrder(bestSell);
+        // Remove or update in Redis
+        await OrderBookManager.removeOrder(bestBuy);
+        await OrderBookManager.removeOrder(bestSell);
 
-      if (bestBuy.remainingQuantity > 0) {
-        await OrderBookManager.addOrder(bestBuy);
+        if (bestBuy.remainingQuantity > 0) {
+          await OrderBookManager.addOrder(bestBuy);
+        }
+        if (bestSell.remainingQuantity > 0) {
+          await OrderBookManager.addOrder(bestSell);
+        }
+
+        console.log(`TRADE EXECUTED for ${symbol}`, {
+          quantity: tradeQty,
+          price: tradePrice,
+          buyOrderId: bestBuy._id,
+          sellOrderId: bestSell._id,
+        });
+        console.log(`RELOADING ORDER BOOK for ${symbol}`);
       }
-      if (bestSell.remainingQuantity > 0) {
-        await OrderBookManager.addOrder(bestSell);
-      }
 
-      console.log(`Trade executed: ${tradeQty} units at ${tradePrice}`);
-
-      // Break after successful trade to prevent multiple trades in one cycle
-      // This helps prevent duplicate trades
-      console.log('✅ Trade completed, exiting match cycle');
-      break;
-    }
-
-    if (iterations >= MAX_ITERATIONS) {
-      console.warn(
-        `🚨 Match loop reached maximum iterations (${MAX_ITERATIONS}) for symbol ${symbol}`,
+      console.log(
+        `🏁 MATCH COMPLETED for ${symbol} after ${iterations} iterations`,
       );
+      console.log(
+        `MATCH COMPLETED for ${symbol} after ${iterations} iterations`,
+      );
+    } finally {
+      this.matchingLocks.delete(symbol);
+      console.log(`MATCH LOCK RELEASED for symbol: ${symbol}`);
     }
-
-    console.log(
-      `🏁 MATCH COMPLETED for ${symbol} after ${iterations} iterations`,
-    );
   }
 
   async cancelOrder(orderId: string) {

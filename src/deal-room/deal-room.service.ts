@@ -43,6 +43,8 @@ import {
 import { BrokerProfile } from '../broker/broker-profile.schema';
 import { User } from '../users/user.schema';
 import { Product } from '../products/schemas/product.schema';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 import {
   buildCoordinationChecklist,
   buildDealCode,
@@ -78,6 +80,7 @@ export class DealRoomService {
     private brokerProfileModel: Model<BrokerProfile>,
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(Product.name) private productModel: Model<Product>,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   private toObjectId(id?: string): Types.ObjectId | undefined {
@@ -978,6 +981,175 @@ export class DealRoomService {
       message,
       createdAt: new Date(),
     });
+  }
+
+  private idString(value?: unknown): string | undefined {
+    if (!value) return undefined;
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      '_id' in value &&
+      (value as { _id?: unknown })._id
+    ) {
+      return (value as { _id: { toString: () => string } })._id.toString();
+    }
+    return value.toString();
+  }
+
+  private dealRoomCode(room: DealRoom) {
+    return room.dealCode ?? `D-${room._id.toString().slice(-4)}`;
+  }
+
+  private sideForParticipantRole(role?: DealRoomParticipantRole) {
+    if (
+      role === DealRoomParticipantRole.BUYER ||
+      role === DealRoomParticipantRole.BUYER_BROKER
+    ) {
+      return 'buyer';
+    }
+    if (
+      role === DealRoomParticipantRole.SELLER ||
+      role === DealRoomParticipantRole.SELLER_BROKER
+    ) {
+      return 'seller';
+    }
+    return undefined;
+  }
+
+  private async publishDealRoomNotification(
+    room: DealRoom,
+    recipientId: Types.ObjectId | string | undefined,
+    input: {
+      title: string;
+      message: string;
+      type?: NotificationType;
+      event: string;
+      side?: string;
+      metadata?: Record<string, any>;
+    },
+  ) {
+    const id = this.idString(recipientId);
+    if (!id) return;
+
+    await this.notificationsService.publishSafe({
+      recipientId: id,
+      recipientModel: 'User',
+      title: input.title,
+      message: input.message,
+      type: input.type ?? NotificationType.INFO,
+      channels: ['in_app', 'push'],
+      metadata: {
+        event: input.event,
+        dealRoomId: room._id.toString(),
+        dealCode: this.dealRoomCode(room),
+        side: input.side,
+        productName: room.symbol,
+        ...input.metadata,
+      },
+      push: {
+        title: input.title,
+        body: input.message,
+        data: {
+          event: input.event,
+          dealRoomId: room._id.toString(),
+          side: input.side,
+        },
+      },
+    });
+  }
+
+  private async notifyBrokerInviteResponse(
+    room: DealRoom,
+    brokerName: string,
+    role: DealRoomParticipantRole,
+    status:
+      | DealRoomParticipantStatus.ACCEPTED
+      | DealRoomParticipantStatus.REJECTED,
+    notes?: string,
+  ) {
+    const accepted = status === DealRoomParticipantStatus.ACCEPTED;
+    const title = accepted ? 'Broker accepted' : 'Broker rejected';
+    const roleLabel =
+      role === DealRoomParticipantRole.BUYER_BROKER
+        ? 'buyer-side broker'
+        : role === DealRoomParticipantRole.SELLER_BROKER
+          ? 'seller-side broker'
+          : 'common broker';
+    const event = accepted ? 'broker_deal_accepted' : 'broker_deal_rejected';
+    const message = `${brokerName} ${accepted ? 'accepted' : 'rejected'} the ${roleLabel} assignment for ${this.dealRoomCode(room)}.`;
+
+    const recipients =
+      role === DealRoomParticipantRole.BUYER_BROKER
+        ? [{ id: room.buyerId, side: 'buyer' }]
+        : role === DealRoomParticipantRole.SELLER_BROKER
+          ? [{ id: room.sellerId, side: 'seller' }]
+          : [
+              { id: room.buyerId, side: 'buyer' },
+              { id: room.sellerId, side: 'seller' },
+            ];
+
+    await Promise.all(
+      recipients.map((recipient) =>
+        this.publishDealRoomNotification(room, recipient.id, {
+          title,
+          message,
+          type: accepted ? NotificationType.SUCCESS : NotificationType.WARNING,
+          event,
+          side: recipient.side,
+          metadata: {
+            brokerName,
+            brokerRole: role,
+            brokerInviteStatus: status,
+            notes,
+          },
+        }),
+      ),
+    );
+  }
+
+  private async notifyCheckpointUpdated(
+    room: DealRoom,
+    actorUserId: string,
+    actorRole: DealRoomParticipantRole,
+    item: { key: string; label?: string; status?: string },
+  ) {
+    const itemLabel = item.label || item.key;
+    const actorSide = this.sideForParticipantRole(actorRole);
+    const recipients = room.participants
+      .filter((participant) => {
+        const recipientId = this.idString(participant.userId);
+        return (
+          recipientId &&
+          recipientId !== actorUserId &&
+          participant.status !== DealRoomParticipantStatus.REMOVED
+        );
+      })
+      .map((participant) => ({
+        id: participant.userId,
+        side: this.sideForParticipantRole(participant.role),
+      }));
+
+    await Promise.all(
+      recipients.map((recipient) =>
+        this.publishDealRoomNotification(room, recipient.id, {
+          title: 'Checkpoint updated',
+          message: `${itemLabel} was marked ${item.status} in ${this.dealRoomCode(room)}.`,
+          type:
+            item.status === CoordinationChecklistStatus.DONE
+              ? NotificationType.SUCCESS
+              : NotificationType.INFO,
+          event: 'deal_checkpoint_updated',
+          side: recipient.side,
+          metadata: {
+            itemKey: item.key,
+            itemLabel,
+            checkpointStatus: item.status,
+            actorRole,
+            actorSide,
+          },
+        }),
+      ),
+    );
   }
 
   private markDealCompleted(
@@ -1885,6 +2057,15 @@ export class DealRoomService {
     syncAllCommissionTriggers(room);
     this.syncBrokerCoordinationStatus(room);
     await room.save();
+    await this.notifyBrokerInviteResponse(
+      room,
+      name,
+      participant.role,
+      dto.status as
+        | DealRoomParticipantStatus.ACCEPTED
+        | DealRoomParticipantStatus.REJECTED,
+      dto.notes,
+    );
 
     if (dto.status === DealRoomParticipantStatus.REJECTED) {
       return {
@@ -2055,7 +2236,17 @@ export class DealRoomService {
         `${participant.role === DealRoomParticipantRole.BUYER ? 'Buyer' : 'Seller'} confirmed the deal is completed.`,
       );
       await room.save();
+      await this.notifyCheckpointUpdated(room, userId, participant.role, item);
       return this.findOne(id, userId);
+    }
+
+    if (
+      item.key === 'delivery_confirmed' &&
+      participant.role !== DealRoomParticipantRole.BUYER
+    ) {
+      throw new ForbiddenException(
+        'Only buyer can confirm delivery completion',
+      );
     }
 
     if (this.isBrokerRole(participant.role)) {

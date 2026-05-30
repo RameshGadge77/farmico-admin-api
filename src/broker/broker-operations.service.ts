@@ -27,6 +27,8 @@ import { User } from '../users/user.schema';
 import { Product } from '../products/schemas/product.schema';
 import { Order } from '../orderbook/order.schema';
 import { OrderBrokerAssignedStatus } from '../orderbook/order-broker-assignment.enum';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 import {
   BrokerAssignedDealsQueryDto,
   BrokerDealHistoryQueryDto,
@@ -47,6 +49,7 @@ export class BrokerOperationsService {
     @InjectModel(Product.name) private productModel: Model<Product>,
     private readonly brokerService: BrokerService,
     private readonly dealRoomService: DealRoomService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   private async assertBroker(userId: string) {
@@ -96,7 +99,7 @@ export class BrokerOperationsService {
     return {
       brokerId: new Types.ObjectId(brokerUserId),
       brokerAssigned: { $in: statuses },
-      status: { $ne: 'CANCELLED' },
+      status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
     };
   }
 
@@ -163,7 +166,8 @@ export class BrokerOperationsService {
     brokerUserId: string,
     sideOverride?: BrokerDealSide | null,
   ) {
-    const brokerSide = sideOverride ?? this.getBrokerPartySide(room, brokerUserId);
+    const brokerSide =
+      sideOverride ?? this.getBrokerPartySide(room, brokerUserId);
     if (brokerSide === 'buyer') return 'Buyer-side';
     if (brokerSide === 'seller') return 'Seller-side';
     if (this.idString(room.commonBrokerId) === brokerUserId) {
@@ -503,7 +507,13 @@ export class BrokerOperationsService {
     } | null,
   ) {
     if (!party) return null;
-    if (!party.fullName && !party.name && !party.companyName && !party.email && !party.phone) {
+    if (
+      !party.fullName &&
+      !party.name &&
+      !party.companyName &&
+      !party.email &&
+      !party.phone
+    ) {
       return null;
     }
     return {
@@ -561,8 +571,7 @@ export class BrokerOperationsService {
         orderObj.side === 'BUY' ? owner?.fullName || owner?.name : undefined,
       sellerName:
         orderObj.side === 'SELL' ? owner?.fullName || owner?.name : undefined,
-      buyer:
-        orderObj.side === 'BUY' ? this.mapPartySummary(owner) : undefined,
+      buyer: orderObj.side === 'BUY' ? this.mapPartySummary(owner) : undefined,
       seller:
         orderObj.side === 'SELL' ? this.mapPartySummary(owner) : undefined,
       matchedPrice: undefined,
@@ -629,17 +638,35 @@ export class BrokerOperationsService {
       );
       if (brokerInviteStatus === DealRoomParticipantStatus.REJECTED) continue;
 
-      const row = this.resolveCommissionForBroker(
+      const commissionSides = this.getBrokerCommissionSides(
         room as DealRoom,
         brokerUserId,
-        defaultRate,
       );
-      if (
-        row.brokerAccepted &&
-        row.trigger !== BrokerCommissionTrigger.DEAL_COMPLETED &&
-        row.paymentStatus === BrokerCommissionPaymentStatus.PENDING
-      ) {
-        pendingCommissionTotal += row.amount ?? 0;
+      const rows = (commissionSides.length > 0 ? commissionSides : [null]).map(
+        (side) =>
+          this.resolveCommissionForBroker(
+            room as DealRoom,
+            brokerUserId,
+            defaultRate,
+            side,
+          ),
+      );
+
+      for (const row of rows) {
+        if (
+          row.brokerAccepted &&
+          [
+            BrokerCommissionTrigger.DEAL_ONGOING,
+            BrokerCommissionTrigger.MANUAL_APPROVAL,
+            BrokerCommissionTrigger.PENDING_ACCEPTANCE,
+          ].includes(row.trigger) &&
+          [
+            BrokerCommissionPaymentStatus.PENDING,
+            BrokerCommissionPaymentStatus.MANUAL_APPROVAL,
+          ].includes(row.paymentStatus)
+        ) {
+          pendingCommissionTotal += row.amount ?? 0;
+        }
       }
 
       if (
@@ -668,7 +695,28 @@ export class BrokerOperationsService {
       .select('brokerAssigned createdAt status')
       .lean()
       .exec();
+    const orderAssignmentIds = orderAssignments.map((order) => order._id);
+    const roomsForAssignedOrders = orderAssignmentIds.length
+      ? await this.dealRoomModel
+          .find({
+            $or: [
+              { buyOrderId: { $in: orderAssignmentIds } },
+              { sellOrderId: { $in: orderAssignmentIds } },
+            ],
+          })
+          .select('buyOrderId sellOrderId')
+          .lean()
+          .exec()
+      : [];
+    const roomOrderIds = new Set<string>();
+    for (const room of [...rooms, ...roomsForAssignedOrders]) {
+      if (room.buyOrderId) roomOrderIds.add(room.buyOrderId.toString());
+      if (room.sellOrderId) roomOrderIds.add(room.sellOrderId.toString());
+    }
+
     for (const order of orderAssignments) {
+      if (roomOrderIds.has(order._id.toString())) continue;
+
       if (order.brokerAssigned === OrderBrokerAssignedStatus.ACCEPTED) {
         activeDeals += 1;
       }
@@ -1133,8 +1181,30 @@ export class BrokerOperationsService {
       .limit(10)
       .lean()
       .exec();
+    const pendingOrderIds = pendingOrders.map((order) => order._id);
+    const pendingOrderRooms = pendingOrderIds.length
+      ? await this.dealRoomModel
+          .find({
+            $or: [
+              { buyOrderId: { $in: pendingOrderIds } },
+              { sellOrderId: { $in: pendingOrderIds } },
+            ],
+          })
+          .select('buyOrderId sellOrderId')
+          .lean()
+          .exec()
+      : [];
+    const pendingOrderIdsInRooms = new Set<string>();
+    for (const room of pendingOrderRooms) {
+      if (room.buyOrderId)
+        pendingOrderIdsInRooms.add(room.buyOrderId.toString());
+      if (room.sellOrderId)
+        pendingOrderIdsInRooms.add(room.sellOrderId.toString());
+    }
 
     for (const order of pendingOrders) {
+      if (pendingOrderIdsInRooms.has(order._id.toString())) continue;
+
       const code = `O-${order._id.toString().slice(-4)}`;
       alerts.push({
         type: 'pending_acceptance',
@@ -1172,6 +1242,8 @@ export class BrokerOperationsService {
       );
     }
 
+    const orderOwnerId = order.userId.toString();
+    const orderOwnerModel = order.userModel === 'Admin' ? 'Admin' : 'User';
     const respondedAt = new Date();
     order.brokerAssigned = status;
     order.brokerRespondedAt = respondedAt;
@@ -1193,6 +1265,42 @@ export class BrokerOperationsService {
       { path: 'userId', select: USER_SELECT },
       { path: 'productId', select: 'name category' },
     ]);
+    const broker = await this.userModel
+      .findById(brokerUserId)
+      .select('fullName name companyName')
+      .lean()
+      .exec();
+    const brokerName =
+      broker?.companyName || broker?.fullName || broker?.name || 'Broker';
+    const accepted = status === OrderBrokerAssignedStatus.ACCEPTED;
+    await this.notificationsService.publishSafe({
+      recipientId: orderOwnerId,
+      recipientModel: orderOwnerModel,
+      title: accepted ? 'Broker accepted' : 'Broker rejected',
+      message: `${brokerName} ${accepted ? 'accepted' : 'rejected'} your broker assignment for order O-${order._id.toString().slice(-4)}.`,
+      type: accepted ? NotificationType.SUCCESS : NotificationType.WARNING,
+      channels: ['in_app', 'push'],
+      metadata: {
+        event: accepted ? 'broker_order_accepted' : 'broker_order_rejected',
+        orderId: order._id.toString(),
+        brokerId: brokerUserId,
+        brokerName,
+        brokerInviteStatus: status,
+        side: order.side,
+        productName:
+          (populated.productId as unknown as { name?: string })?.name ||
+          order.symbol,
+        notes,
+      },
+      push: {
+        title: accepted ? 'Broker accepted' : 'Broker rejected',
+        body: `${brokerName} ${accepted ? 'accepted' : 'rejected'} your broker assignment.`,
+        data: {
+          event: accepted ? 'broker_order_accepted' : 'broker_order_rejected',
+          orderId: order._id.toString(),
+        },
+      },
+    });
     const profile = await this.brokerProfileModel
       .findOne({ userId: new Types.ObjectId(brokerUserId) })
       .select('defaultCommissionRatePercent')

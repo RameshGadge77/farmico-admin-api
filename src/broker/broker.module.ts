@@ -14,6 +14,7 @@ import {
   DealRoomSchema,
 } from '../deal-room/schemas/deal-room.schema';
 import { Order, OrderSchema } from '../orderbook/order.schema';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { Order, OrderSchema } from '../orderbook/order.schema';
       { name: Product.name, schema: ProductSchema },
     ]),
     DealRoomModule,
+    NotificationsModule,
   ],
   controllers: [BrokerController, BrokerOperationsController],
   providers: [BrokerService, BrokerOperationsService],

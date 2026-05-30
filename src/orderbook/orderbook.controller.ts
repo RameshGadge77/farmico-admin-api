@@ -1060,6 +1060,7 @@ export class OrderbookController {
         this.orderModel
           .find(filter)
           .populate('productId', 'name category images')
+          .populate('brokerId', 'name fullName companyName email phone')
           .sort({ createdAt: -1 })
           .skip(skip)
           .limit(limitNum)

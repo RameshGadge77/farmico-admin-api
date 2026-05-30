@@ -9,6 +9,7 @@ import {
 import { User, UserDocument } from 'src/users/user.schema';
 import { Order } from 'src/orderbook/order.schema';
 import { SKU } from '../products/schemas/sku.schema';
+import { DealRoom } from '../deal-room/schemas/deal-room.schema';
 
 // Helper function to convert UTC date to IST
 function convertToIST(date: Date | string): string {
@@ -107,7 +108,66 @@ export class TransactionsService {
     private orderModel: Model<Order>,
     @InjectModel(SKU.name)
     private skuModel: Model<SKU>,
-  ) { }
+    @InjectModel(DealRoom.name)
+    private dealRoomModel: Model<DealRoom>,
+  ) {}
+
+  private idString(value?: any): string | undefined {
+    if (!value) return undefined;
+    if (value._id) return value._id.toString();
+    return value.toString();
+  }
+
+  private async addDealAssistanceMode(transactions: any[]) {
+    const tradeIds = [
+      ...new Set(
+        transactions
+          .map((txn) => this.idString(txn.tradeId))
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    const rooms = tradeIds.length
+      ? await this.dealRoomModel
+          .find({
+            tradeId: { $in: tradeIds.map((id) => new Types.ObjectId(id)) },
+          })
+          .select(
+            'tradeId buyerBrokerId sellerBrokerId commonBrokerId invitedBuyerBrokerId invitedSellerBrokerId invitedCommonBrokerId',
+          )
+          .lean()
+          .exec()
+      : [];
+    const roomByTradeId = new Map(
+      rooms.map((room: any) => [this.idString(room.tradeId), room]),
+    );
+
+    return transactions.map((txn) => {
+      const room = roomByTradeId.get(this.idString(txn.tradeId));
+      const hasDealBroker = Boolean(
+        room?.buyerBrokerId ||
+          room?.sellerBrokerId ||
+          room?.commonBrokerId ||
+          room?.invitedBuyerBrokerId ||
+          room?.invitedSellerBrokerId ||
+          room?.invitedCommonBrokerId,
+      );
+      const hasOrderBroker =
+        txn.orderId?.brokerId ||
+        txn.orderId?.brokerAssigned === 'assigned' ||
+        txn.orderId?.brokerAssigned === 'accepted';
+      const dealAssistanceMode =
+        hasDealBroker || hasOrderBroker ? 'broker_assisted' : 'direct';
+
+      return {
+        ...txn,
+        dealAssistanceMode,
+        dealAssistanceLabel:
+          dealAssistanceMode === 'broker_assisted'
+            ? 'Broker-assisted deal'
+            : 'Direct deal',
+      };
+    });
+  }
 
   // Create a new transaction
   async createTransaction(
@@ -226,7 +286,10 @@ export class TransactionsService {
     orderQuantity: number;
     amount: number;
     description?: string;
-  }): Promise<{ sellerTransaction: Transaction; buyerTransaction: Transaction }> {
+  }): Promise<{
+    sellerTransaction: Transaction;
+    buyerTransaction: Transaction;
+  }> {
     const description =
       data.description ||
       `Order filled: ${data.orderQuantity} units @ $${data.orderPrice}`;
@@ -521,7 +584,7 @@ export class TransactionsService {
         .populate({
           path: 'orderId',
           select:
-            'symbol skuId side orderType price quantity status filledQuantity remainingQuantity createdAt',
+            'symbol skuId side orderType price quantity status filledQuantity remainingQuantity brokerAssigned brokerId createdAt',
         })
         .populate({
           path: 'productListingId',
@@ -560,7 +623,10 @@ export class TransactionsService {
       ),
     ];
     const skus = skuIds.length
-      ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+      ? await this.skuModel
+          .find({ skuId: { $in: skuIds } })
+          .lean()
+          .exec()
       : [];
     const skuMap = new Map(
       (skus as Array<{ skuId: string }>).map((s) => [s.skuId, s]),
@@ -569,14 +635,16 @@ export class TransactionsService {
       ...txn,
       sku:
         txn.orderId?.skuId || txn.orderId?.symbol
-          ? skuMap.get(txn.orderId?.skuId || txn.orderId?.symbol) ?? null
+          ? (skuMap.get(txn.orderId?.skuId || txn.orderId?.symbol) ?? null)
           : null,
     }));
+    const transactionsWithAssistance =
+      await this.addDealAssistanceMode(transactionsWithSku);
 
     const totalPages = Math.ceil(totalTransactions / limit);
 
     return {
-      transactions: transactionsWithSku,
+      transactions: transactionsWithAssistance,
       pagination: {
         currentPage: page,
         totalPages,
@@ -609,7 +677,7 @@ export class TransactionsService {
       throw new NotFoundException('Invalid user ID');
     }
 
-    console.log({ userId })
+    console.log({ userId });
 
     const skip = (page - 1) * limit;
 
@@ -640,7 +708,7 @@ export class TransactionsService {
         .populate({
           path: 'orderId',
           select:
-            'symbol skuId side orderType price quantity status filledQuantity remainingQuantity createdAt',
+            'symbol skuId side orderType price quantity status filledQuantity remainingQuantity brokerAssigned brokerId createdAt',
         })
         .populate({
           path: 'fundRequestId',
@@ -681,7 +749,10 @@ export class TransactionsService {
       ),
     ];
     const skus = skuIds.length
-      ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+      ? await this.skuModel
+          .find({ skuId: { $in: skuIds } })
+          .lean()
+          .exec()
       : [];
     const skuMap = new Map(
       (skus as Array<{ skuId: string }>).map((s) => [s.skuId, s]),
@@ -690,14 +761,16 @@ export class TransactionsService {
       ...txn,
       sku:
         txn.orderId?.skuId || txn.orderId?.symbol
-          ? skuMap.get(txn.orderId?.skuId || txn.orderId?.symbol) ?? null
+          ? (skuMap.get(txn.orderId?.skuId || txn.orderId?.symbol) ?? null)
           : null,
     }));
+    const transactionsWithAssistance =
+      await this.addDealAssistanceMode(transactionsWithSku);
 
     const totalPages = Math.ceil(totalTransactions / limit);
 
     return {
-      transactions: transactionsWithSku,
+      transactions: transactionsWithAssistance,
       pagination: {
         currentPage: page,
         totalPages,
@@ -839,9 +912,6 @@ export class TransactionsService {
     if (!Types.ObjectId.isValid(userId)) {
       throw new NotFoundException('Invalid user ID');
     }
-    const user = await this.userModel.findById(userId);
-    const createdAt = user?._id.getTimestamp().toISOString();
-
     // Calculate date range based on filter using IST
     const dateRange = getDateRangeIST(filter, startDate, endDate);
     const start = dateRange.start;
@@ -854,16 +924,12 @@ export class TransactionsService {
 
     // Determine grouping format based on filter
     let groupByFormat: string;
-    let dateFormat: string;
-    let timeFormat: string;
 
     switch (filter) {
       case 'today':
       case 'yesterday':
         // Group by hour for today and yesterday
         groupByFormat = '%Y-%m-%d %H:00';
-        dateFormat = '%Y-%m-%d';
-        timeFormat = '%H:00';
         break;
       case 'week':
       case 'month':
@@ -871,8 +937,6 @@ export class TransactionsService {
       case 'custom':
         // Group by day for week, month, 3month, and custom
         groupByFormat = '%Y-%m-%d';
-        dateFormat = '%Y-%m-%d';
-        timeFormat = '%H:%M:%S';
         break;
     }
 
@@ -1053,9 +1117,6 @@ export class TransactionsService {
     if (!Types.ObjectId.isValid(userId)) {
       throw new NotFoundException('Invalid user ID');
     }
-    const user = await this.userModel.findById(userId);
-    const createdAt = user?._id.getTimestamp().toISOString();
-
     // Calculate date range based on filter using IST
     const dateRange = getDateRangeIST(filter, startDate, endDate);
     const start = dateRange.start;
@@ -1068,16 +1129,12 @@ export class TransactionsService {
 
     // Determine grouping format based on filter
     let groupByFormat: string;
-    let dateFormat: string;
-    let timeFormat: string;
 
     switch (filter) {
       case 'today':
       case 'yesterday':
         // Group by hour for today and yesterday
         groupByFormat = '%Y-%m-%d %H:00';
-        dateFormat = '%Y-%m-%d';
-        timeFormat = '%H:00';
         break;
       case 'week':
       case 'month':
@@ -1085,8 +1142,6 @@ export class TransactionsService {
       case 'custom':
         // Group by day for week, month, 3month, and custom
         groupByFormat = '%Y-%m-%d';
-        dateFormat = '%Y-%m-%d';
-        timeFormat = '%H:%M:%S';
         break;
     }
 
