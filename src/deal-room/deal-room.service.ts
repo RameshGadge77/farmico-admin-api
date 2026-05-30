@@ -1333,6 +1333,7 @@ export class DealRoomService {
       .populate('invitedSellerBrokerId', USER_SELECT)
       .populate('invitedCommonBrokerId', USER_SELECT)
       .populate('commonBrokerId', USER_SELECT)
+      .populate('participants.userId', USER_SELECT)
       .populate('brokerAssignmentHistory.brokerId', USER_SELECT)
       .populate('productId', 'name category')
       .sort({ createdAt: -1 })

@@ -52,7 +52,6 @@ async function bootstrap() {
   });
 
   await app.listen(process.env.PORT || 5100, '0.0.0.0');
-  console.log(`Server running on http://localhost:5000`);
 }
 
 bootstrap();
