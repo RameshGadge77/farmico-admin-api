@@ -51,6 +51,24 @@ export class BrokerController {
     });
   }
 
+  @Get('all')
+  @UseGuards(JwtUserAuthGuard)
+  listAllBrokers(
+    @Query('search') search?: string,
+    @Query('city') city?: string,
+    @Query('commodity') commodity?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.brokerService.listAvailableBrokers({
+      search,
+      city,
+      commodity,
+      page,
+      limit,
+    });
+  }
+
   @Get('me/profile')
   @UseGuards(JwtUserAuthGuard)
   getBrokerProfile(@Request() req: { user: { _id: string } }) {

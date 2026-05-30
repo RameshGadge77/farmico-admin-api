@@ -37,7 +37,10 @@ export class DealRoomController {
   }
 
   @Get('buyer')
-  listBuyerRooms(@Request() req: UserRequest, @Query() query: DealRoomQueryDto) {
+  listBuyerRooms(
+    @Request() req: UserRequest,
+    @Query() query: DealRoomQueryDto,
+  ) {
     return this.dealRoomService.listForRole(
       req.user._id.toString(),
       'buyer',
@@ -46,7 +49,10 @@ export class DealRoomController {
   }
 
   @Get('seller')
-  listSellerRooms(@Request() req: UserRequest, @Query() query: DealRoomQueryDto) {
+  listSellerRooms(
+    @Request() req: UserRequest,
+    @Query() query: DealRoomQueryDto,
+  ) {
     return this.dealRoomService.listForRole(
       req.user._id.toString(),
       'seller',
@@ -55,11 +61,21 @@ export class DealRoomController {
   }
 
   @Get('broker')
-  listBrokerRooms(@Request() req: UserRequest, @Query() query: DealRoomQueryDto) {
+  listBrokerRooms(
+    @Request() req: UserRequest,
+    @Query() query: DealRoomQueryDto,
+  ) {
     return this.dealRoomService.listForRole(
       req.user._id.toString(),
       'broker',
       query,
+    );
+  }
+
+  @Get('my/broker-commission-paid')
+  getMyBrokerCommissionPaidSummary(@Request() req: UserRequest) {
+    return this.dealRoomService.getMyBrokerCommissionPaidSummary(
+      req.user._id.toString(),
     );
   }
 
@@ -74,11 +90,7 @@ export class DealRoomController {
     @Param('id') id: string,
     @Body() dto: AssignDealRoomBrokersDto,
   ) {
-    return this.dealRoomService.assignBrokers(
-      req.user._id.toString(),
-      id,
-      dto,
-    );
+    return this.dealRoomService.assignBrokers(req.user._id.toString(), id, dto);
   }
 
   @Patch(':id/commission/payment')

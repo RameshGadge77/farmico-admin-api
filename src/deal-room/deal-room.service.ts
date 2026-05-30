@@ -52,7 +52,6 @@ import {
   applyCommissionTriggerForSide,
   brokerPartySide,
   canBrokerUpdateChecklistItem,
-  getBrokerPartySideFromRoom,
   getSideCompletion,
   isSideChecklistComplete,
   syncAllCommissionTriggers,
@@ -87,6 +86,70 @@ export class DealRoomService {
       throw new BadRequestException(`Invalid ObjectId: ${id}`);
     }
     return new Types.ObjectId(id);
+  }
+
+  async getMyBrokerCommissionPaidSummary(userId: string) {
+    const userObjectId = this.toObjectId(userId);
+    if (!userObjectId) {
+      throw new BadRequestException('Invalid user');
+    }
+
+    const [buyerSide, sellerSide] = await Promise.all([
+      this.sumPaidBrokerCommissionForSide(
+        'buyerId',
+        'buyerBrokerCommission',
+        userObjectId,
+      ),
+      this.sumPaidBrokerCommissionForSide(
+        'sellerId',
+        'sellerBrokerCommission',
+        userObjectId,
+      ),
+    ]);
+
+    return {
+      success: true,
+      data: {
+        totalPaid: buyerSide.totalPaid + sellerSide.totalPaid,
+        totalDeals: buyerSide.totalDeals + sellerSide.totalDeals,
+        buyerSidePaid: buyerSide.totalPaid,
+        buyerSideDeals: buyerSide.totalDeals,
+        sellerSidePaid: sellerSide.totalPaid,
+        sellerSideDeals: sellerSide.totalDeals,
+      },
+    };
+  }
+
+  private async sumPaidBrokerCommissionForSide(
+    partyField: 'buyerId' | 'sellerId',
+    commissionField: 'buyerBrokerCommission' | 'sellerBrokerCommission',
+    userObjectId: Types.ObjectId,
+  ) {
+    const [summary] = await this.dealRoomModel
+      .aggregate<{ totalPaid: number; totalDeals: number }>([
+        {
+          $match: {
+            [partyField]: userObjectId,
+            [`${commissionField}.paymentStatus`]:
+              BrokerCommissionPaymentStatus.PAID,
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            totalPaid: {
+              $sum: { $ifNull: [`$${commissionField}.amount`, 0] },
+            },
+            totalDeals: { $sum: 1 },
+          },
+        },
+      ])
+      .exec();
+
+    return {
+      totalPaid: summary?.totalPaid ?? 0,
+      totalDeals: summary?.totalDeals ?? 0,
+    };
   }
 
   private activeBrokerLicenseFilter(userId: string) {
@@ -1682,7 +1745,10 @@ export class DealRoomService {
     const room = await this.findRoomForUser(id, userId);
     this.assertBuyerOrSeller(room, userId);
 
-    if (dto.status === DealRoomStatus.COMPLETED && !this.canCompleteDeal(room)) {
+    if (
+      dto.status === DealRoomStatus.COMPLETED &&
+      !this.canCompleteDeal(room)
+    ) {
       throw new BadRequestException(
         this.hasAcceptedBroker(room)
           ? 'Broker commission must be settled before this deal can be completed'
