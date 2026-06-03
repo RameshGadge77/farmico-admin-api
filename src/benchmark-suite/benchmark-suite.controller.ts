@@ -16,6 +16,7 @@ import { CreateListingInputDto } from './dto/create-listing-input.dto';
 import { RunAssessmentDto } from './dto/run-assessment.dto';
 import { QueryAssessmentsDto } from './dto/query-assessments.dto';
 import { S3Service } from '../s3/s3.service';
+import { CreateInspectionRecordDto } from './dto/create-inspection-record.dto';
 
 @Controller('benchmark-suite')
 export class BenchmarkSuiteController {
@@ -165,6 +166,17 @@ export class BenchmarkSuiteController {
   ) {
     return this.benchmarkSuiteService.runQualityTestForProductListing(
       productListingId,
+    );
+  }
+
+  @Post('product-listings/:productListingId/inspection-records')
+  async createInspectionRecordForProductListing(
+    @Param('productListingId') productListingId: string,
+    @Body() payload: CreateInspectionRecordDto,
+  ) {
+    return this.benchmarkSuiteService.createInspectionRecordForProductListing(
+      productListingId,
+      payload,
     );
   }
 

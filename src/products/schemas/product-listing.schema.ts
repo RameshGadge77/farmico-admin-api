@@ -150,6 +150,12 @@ export class ProductListing extends Document {
   @Prop({ type: Number, required: false, min: 0, max: 100 })
   qualityScore?: number;
 
+  @Prop({ type: String, required: false, trim: true, uppercase: true })
+  qualityGrade?: string;
+
+  @Prop({ type: Boolean, required: false })
+  qualityPass?: boolean;
+
   // Latest confidence (0-100)
   @Prop({ type: Number, required: false, min: 0, max: 100 })
   benchmarkConfidence?: number;

@@ -34,13 +34,31 @@ export class ProductListingQualityAssessment extends Document {
   @Prop({ type: [ListingParameterScoreSchema], default: [] })
   parameterScores: ListingParameterScore[];
 
+  @Prop({ required: false, trim: true, uppercase: true })
+  gradeOutcome?: string;
+
+  @Prop({ type: Date, required: false })
+  inspectionDate?: Date;
+
+  @Prop({ required: false, trim: true })
+  graderName?: string;
+
+  @Prop({ type: Boolean, required: false })
+  passFailFlag?: boolean;
+
+  @Prop({ type: [String], default: [] })
+  photos?: string[];
+
+  @Prop({ type: String, required: false })
+  notes?: string;
+
   @Prop({ required: true, min: 0, max: 100 })
   qualityScore: number;
 
   @Prop({ required: true, min: 0, max: 100 })
   benchmarkConfidence: number;
 
-  @Prop({ type: String, default: 'pixtral-large-latest' })
+  @Prop({ type: String, default: 'manual' })
   aiModel: string;
 
   // Raw model response for debugging / audit
@@ -49,6 +67,9 @@ export class ProductListingQualityAssessment extends Document {
 
   @Prop({ type: String, default: 'completed' })
   status: string;
+
+  @Prop({ type: String, default: 'manual_inspection' })
+  source: string;
 }
 
 export const ProductListingQualityAssessmentSchema =
