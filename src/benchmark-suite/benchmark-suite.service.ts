@@ -9,10 +9,6 @@ import { CreateBenchmarkDto } from './dto/create-benchmark.dto';
 import { CreateListingInputDto } from './dto/create-listing-input.dto';
 import { RunAssessmentDto } from './dto/run-assessment.dto';
 import { QueryAssessmentsDto } from './dto/query-assessments.dto';
-import {
-  CreateInspectionRecordDto,
-  ManualGradeOutcome,
-} from './dto/create-inspection-record.dto';
 import { BenchmarkDefinition } from './schemas/benchmark-definition.schema';
 import { CommodityListingInput } from './schemas/commodity-listing-input.schema';
 import { QualityAssessment } from './schemas/quality-assessment.schema';
@@ -36,20 +32,6 @@ export class BenchmarkSuiteService {
     @InjectModel(ProductListingQualityAssessment.name)
     private readonly productListingAssessmentModel: Model<ProductListingQualityAssessment>,
   ) {}
-
-  private getManualGradeScore(gradeOutcome: string, passFailFlag: boolean) {
-    if (!passFailFlag || gradeOutcome === ManualGradeOutcome.REJECTED) {
-      return 0;
-    }
-
-    const gradeScores: Record<string, number> = {
-      A: 90,
-      B: 75,
-      C: 60,
-    };
-
-    return gradeScores[gradeOutcome] ?? 0;
-  }
 
   private async runMistralVisionQualityCheck(args: {
     model: string;
@@ -297,76 +279,6 @@ export class BenchmarkSuiteService {
     };
   }
 
-  async createInspectionRecordForProductListing(
-    productListingId: string,
-    payload: CreateInspectionRecordDto,
-  ) {
-    if (!Types.ObjectId.isValid(productListingId)) {
-      throw new BadRequestException('Invalid productListingId.');
-    }
-
-    const listing = await this.productListingModel
-      .findById(productListingId)
-      .populate({
-        path: 'productId',
-        select: 'name commodity',
-        populate: [{ path: 'commodity', select: 'name' }],
-      })
-      .exec();
-
-    if (!listing) {
-      throw new NotFoundException('Product listing not found.');
-    }
-
-    const commodityName =
-      typeof (listing as any).productId === 'object'
-        ? (listing as any).productId?.commodity?.name
-        : undefined;
-    const commodityCode = String(commodityName || 'UNKNOWN').toUpperCase();
-    const gradeOutcome = payload.gradeOutcome.toUpperCase();
-    const qualityScore = this.getManualGradeScore(
-      gradeOutcome,
-      payload.passFailFlag,
-    );
-    const inspectionDate = new Date(payload.inspectionDate);
-
-    if (Number.isNaN(inspectionDate.getTime())) {
-      throw new BadRequestException('Invalid inspection date.');
-    }
-
-    const assessment = await this.productListingAssessmentModel.create({
-      productListingId: new Types.ObjectId(String(listing._id)),
-      commodityCode,
-      parameterScores: [],
-      gradeOutcome,
-      inspectionDate,
-      graderName: payload.graderName.trim(),
-      passFailFlag: payload.passFailFlag,
-      photos: payload.photos || [],
-      notes: payload.notes?.trim(),
-      qualityScore,
-      benchmarkConfidence: 100,
-      aiModel: 'manual',
-      rawModelResponse: {},
-      status: 'completed',
-      source: 'manual_inspection',
-    });
-
-    await this.productListingModel.findByIdAndUpdate(listing._id, {
-      qualityAssessmentId: assessment._id,
-      qualityScore: assessment.qualityScore,
-      qualityGrade: gradeOutcome,
-      qualityPass: payload.passFailFlag,
-      benchmarkConfidence: assessment.benchmarkConfidence,
-      lastQualityTestedAt: inspectionDate,
-    });
-
-    return {
-      message: 'Inspection record saved successfully.',
-      assessment,
-    };
-  }
-
   async createBenchmark(payload: CreateBenchmarkDto) {
     const normalizedCode = payload.commodityCode.toUpperCase();
     const weightTotal = payload.parameters.reduce(
@@ -385,13 +297,6 @@ export class BenchmarkSuiteService {
       {
         ...payload,
         commodityCode: normalizedCode,
-        gradeDefinitions: (payload.gradeDefinitions || []).map((definition) => ({
-          ...definition,
-          grade: definition.grade.toUpperCase(),
-          qualityParameters: definition.qualityParameters || [],
-          toleranceBands: definition.toleranceBands || [],
-          rejectionCriteria: definition.rejectionCriteria || [],
-        })),
       },
       { new: true, upsert: true, setDefaultsOnInsert: true },
     );
@@ -487,13 +392,13 @@ export class BenchmarkSuiteService {
       parameterScores,
       qualityScore: Number(qualityScore.toFixed(2)),
       benchmarkConfidence,
-        modelVersion: payload.modelVersion || 'manual-v1',
-        status: 'completed',
-        summary: {
-          listingTitle: listing.listingTitle,
-          parameterCount: parameterScores.length,
-          source: 'Manual benchmark scoring',
-        },
+      modelVersion: payload.modelVersion || 'v1-simulated-vision',
+      status: 'completed',
+      summary: {
+        listingTitle: listing.listingTitle,
+        parameterCount: parameterScores.length,
+        source: 'AI benchmark engine',
+      },
     });
 
     await this.listingModel.findByIdAndUpdate(listing._id, {
@@ -501,7 +406,7 @@ export class BenchmarkSuiteService {
     });
 
     return {
-      message: 'Manual quality assessment completed.',
+      message: 'AI quality assessment completed.',
       assessment,
     };
   }

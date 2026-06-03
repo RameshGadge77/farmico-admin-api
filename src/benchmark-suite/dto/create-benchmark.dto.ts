@@ -24,31 +24,6 @@ class BenchmarkParameterDto {
   weight: number;
 }
 
-class GradeDefinitionDto {
-  @IsString()
-  @IsNotEmpty()
-  grade: string;
-
-  @IsOptional()
-  @IsString()
-  qualityStandard?: string;
-
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  qualityParameters?: string[];
-
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  toleranceBands?: string[];
-
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  rejectionCriteria?: string[];
-}
-
 export class CreateBenchmarkDto {
   @IsString()
   @IsNotEmpty()
@@ -77,12 +52,6 @@ export class CreateBenchmarkDto {
   @ValidateNested({ each: true })
   @Type(() => BenchmarkParameterDto)
   parameters: BenchmarkParameterDto[];
-
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => GradeDefinitionDto)
-  gradeDefinitions?: GradeDefinitionDto[];
 
   @IsOptional()
   @IsBoolean()

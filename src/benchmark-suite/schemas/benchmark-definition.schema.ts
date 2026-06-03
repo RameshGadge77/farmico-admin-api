@@ -13,27 +13,6 @@ export class BenchmarkParameter {
 export const BenchmarkParameterSchema =
   SchemaFactory.createForClass(BenchmarkParameter);
 
-@Schema({ _id: false })
-export class GradeDefinition {
-  @Prop({ required: true, trim: true, uppercase: true })
-  grade: string;
-
-  @Prop({ required: false, trim: true })
-  qualityStandard?: string;
-
-  @Prop({ type: [String], default: [] })
-  qualityParameters: string[];
-
-  @Prop({ type: [String], default: [] })
-  toleranceBands: string[];
-
-  @Prop({ type: [String], default: [] })
-  rejectionCriteria: string[];
-}
-
-export const GradeDefinitionSchema =
-  SchemaFactory.createForClass(GradeDefinition);
-
 @Schema({ timestamps: true })
 export class BenchmarkDefinition extends Document {
   @Prop({ required: true, trim: true })
@@ -53,9 +32,6 @@ export class BenchmarkDefinition extends Document {
 
   @Prop({ type: [BenchmarkParameterSchema], required: true })
   parameters: BenchmarkParameter[];
-
-  @Prop({ type: [GradeDefinitionSchema], default: [] })
-  gradeDefinitions: GradeDefinition[];
 
   @Prop({ default: true })
   isActive: boolean;
