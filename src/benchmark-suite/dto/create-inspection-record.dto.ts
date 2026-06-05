@@ -4,8 +4,11 @@ import {
   IsDateString,
   IsEnum,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
+  Max,
+  Min,
 } from 'class-validator';
 
 export enum ManualGradeOutcome {
@@ -28,6 +31,12 @@ export class CreateInspectionRecordDto {
 
   @IsBoolean()
   passFailFlag: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  qualityScore?: number;
 
   @IsOptional()
   @IsArray()

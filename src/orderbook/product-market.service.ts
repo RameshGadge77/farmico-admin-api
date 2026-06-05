@@ -246,6 +246,8 @@ export class ProductMarketService {
       commodity,
       category,
       grade,
+      qualityGrade,
+      certificateGenerated,
       location,
       packagingType,
       minPrice,
@@ -294,10 +296,19 @@ export class ProductMarketService {
         'product.category': new Types.ObjectId(category),
       });
     }
-    if (grade) {
+    const gradeFilter = grade || qualityGrade;
+    if (gradeFilter) {
+      const normalizedGradeFilter = String(gradeFilter).trim().toUpperCase();
       andMatch.push({
-        'product.qualityType': new Types.ObjectId(grade),
+        'listing.qualityGrade':
+          normalizedGradeFilter === 'N/A' ||
+          normalizedGradeFilter === 'NOT_GRADED'
+            ? { $in: [null, ''] }
+            : normalizedGradeFilter,
       });
+    }
+    if (certificateGenerated) {
+      andMatch.push({ 'listing.qualityAssessmentId': { $ne: null } });
     }
     if (productId) {
       andMatch.push({
@@ -524,6 +535,8 @@ export class ProductMarketService {
       commodity,
       category,
       grade,
+      qualityGrade,
+      certificateGenerated,
       location,
       packagingType,
       minPrice,
@@ -572,10 +585,19 @@ export class ProductMarketService {
         'product.category': new Types.ObjectId(category),
       });
     }
-    if (grade) {
+    const gradeFilter = grade || qualityGrade;
+    if (gradeFilter) {
+      const normalizedGradeFilter = String(gradeFilter).trim().toUpperCase();
       andMatch.push({
-        'product.qualityType': new Types.ObjectId(grade),
+        'listing.qualityGrade':
+          normalizedGradeFilter === 'N/A' ||
+          normalizedGradeFilter === 'NOT_GRADED'
+            ? { $in: [null, ''] }
+            : normalizedGradeFilter,
       });
+    }
+    if (certificateGenerated) {
+      andMatch.push({ 'listing.qualityAssessmentId': { $ne: null } });
     }
     if (productId) {
       andMatch.push({
@@ -710,13 +732,48 @@ export class ProductMarketService {
           { $sort: { name: 1 } },
         ],
         grades: [
-          { $match: { qualityType: { $ne: null } } },
           {
             $group: {
-              _id: '$qualityType._id',
-              name: { $first: '$qualityType.name' },
-              value: { $first: '$qualityType.value' },
-              type: { $first: '$qualityType.type' },
+              _id: {
+                $cond: [
+                  {
+                    $or: [
+                      { $eq: ['$listing.qualityGrade', null] },
+                      { $eq: ['$listing.qualityGrade', ''] },
+                    ],
+                  },
+                  'NOT_GRADED',
+                  '$listing.qualityGrade',
+                ],
+              },
+              name: {
+                $first: {
+                  $cond: [
+                    {
+                      $or: [
+                        { $eq: ['$listing.qualityGrade', null] },
+                        { $eq: ['$listing.qualityGrade', ''] },
+                      ],
+                    },
+                    'N/A',
+                    '$listing.qualityGrade',
+                  ],
+                },
+              },
+              value: {
+                $first: {
+                  $cond: [
+                    {
+                      $or: [
+                        { $eq: ['$listing.qualityGrade', null] },
+                        { $eq: ['$listing.qualityGrade', ''] },
+                      ],
+                    },
+                    'NOT_GRADED',
+                    '$listing.qualityGrade',
+                  ],
+                },
+              },
             },
           },
           { $sort: { name: 1 } },

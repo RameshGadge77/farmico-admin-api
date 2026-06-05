@@ -216,9 +216,18 @@ export class ProductListingFilterDto extends PaginationDto {
   @IsOptional()
   category?: string;
 
-  @IsMongoId()
+  @IsString()
   @IsOptional()
   grade?: string;
+
+  @IsString()
+  @IsOptional()
+  qualityGrade?: string;
+
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  @IsOptional()
+  certificateGenerated?: boolean;
 
   @IsString()
   @IsOptional()

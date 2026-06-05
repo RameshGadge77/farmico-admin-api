@@ -324,10 +324,10 @@ export class BenchmarkSuiteService {
         : undefined;
     const commodityCode = String(commodityName || 'UNKNOWN').toUpperCase();
     const gradeOutcome = payload.gradeOutcome.toUpperCase();
-    const qualityScore = this.getManualGradeScore(
-      gradeOutcome,
-      payload.passFailFlag,
-    );
+    const qualityScore =
+      typeof payload.qualityScore === 'number'
+        ? Math.max(0, Math.min(100, payload.qualityScore))
+        : this.getManualGradeScore(gradeOutcome, payload.passFailFlag);
     const inspectionDate = new Date(payload.inspectionDate);
 
     if (Number.isNaN(inspectionDate.getTime())) {
@@ -361,9 +361,14 @@ export class BenchmarkSuiteService {
       lastQualityTestedAt: inspectionDate,
     });
 
+    const certificateResult = await this.generateProductListingCertificate(
+      String(assessment._id),
+    );
+
     return {
       message: 'Inspection record saved successfully.',
       assessment,
+      certificate: certificateResult.certificate,
     };
   }
 
@@ -649,6 +654,8 @@ export class BenchmarkSuiteService {
         };
         commodityDetails.productName = p.name;
         commodityDetails.category = p.category?.name ?? p.category?.value;
+        commodityDetails.qualityGrade =
+          assessment.gradeOutcome || listing.qualityGrade || 'N/A';
         commodityDetails.qualityType =
           p.qualityType?.name ?? p.qualityType?.value;
       }
@@ -657,6 +664,7 @@ export class BenchmarkSuiteService {
 
     const assessmentSummary: Record<string, unknown> = {
       parameterScores: assessment.parameterScores,
+      gradeOutcome: assessment.gradeOutcome,
     };
 
     const certificate = await this.certificateModel.create({
