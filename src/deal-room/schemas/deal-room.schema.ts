@@ -81,6 +81,9 @@ export enum CoordinationChecklistStatus {
   PENDING = 'pending',
   ACTIVE = 'active',
   DONE = 'done',
+  PICKED_UP = 'picked_up',
+  IN_TRANSIT = 'in_transit',
+  DELIVERED = 'delivered',
 }
 
 export enum CoordinationAssigneeRole {

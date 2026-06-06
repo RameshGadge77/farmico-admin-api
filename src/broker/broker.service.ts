@@ -230,6 +230,132 @@ export class BrokerService {
     };
   }
 
+  async listBrokerAccounts(query: {
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(query.page ?? 1));
+    const limit = Math.min(Math.max(1, Number(query.limit ?? 20)), 100);
+    const skip = (page - 1) * limit;
+
+    const licenses = await this.licenseModel
+      .find({ type: LicenseType.BROKER })
+      .select('userId status expiryDate issueDate notes')
+      .sort({ updatedAt: -1 })
+      .lean()
+      .exec();
+
+    const userIds = Array.from(
+      new Set(
+        licenses.map((license) => license.userId?.toString()).filter(Boolean),
+      ),
+    );
+
+    if (!userIds.length) {
+      return {
+        success: true,
+        data: [],
+        pagination: { currentPage: page, totalPages: 0, total: 0 },
+      };
+    }
+
+    const userFilter: Record<string, unknown> = {
+      _id: { $in: userIds.map((id) => new Types.ObjectId(id)) },
+    };
+
+    if (query.search) {
+      const escaped = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      userFilter.$or = [
+        { name: { $regex: escaped, $options: 'i' } },
+        { fullName: { $regex: escaped, $options: 'i' } },
+        { email: { $regex: escaped, $options: 'i' } },
+        { companyName: { $regex: escaped, $options: 'i' } },
+      ];
+    }
+
+    const total = await this.userModel.countDocuments(userFilter);
+    const users = await this.userModel
+      .find(userFilter)
+      .select('name fullName email phone companyName status')
+      .sort({ fullName: 1, name: 1 })
+      .skip(skip)
+      .limit(limit)
+      .lean()
+      .exec();
+
+    const licensesByUserId = new Map<string, any[]>();
+    for (const license of licenses) {
+      const userId = license.userId?.toString();
+      if (!userId) continue;
+      licensesByUserId.set(userId, [
+        ...(licensesByUserId.get(userId) ?? []),
+        license,
+      ]);
+    }
+
+    return {
+      success: true,
+      data: users.map((user) => ({
+        brokerId: user._id,
+        name: user.fullName || user.name,
+        companyName: user.companyName,
+        email: user.email,
+        phone: user.phone,
+        userStatus: user.status,
+        licenses: licensesByUserId.get(user._id.toString()) ?? [],
+      })),
+      pagination: {
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+        total,
+      },
+    };
+  }
+
+  async banBroker(userId: string, reason?: string) {
+    const result = await this.licenseModel.updateMany(
+      { userId: new Types.ObjectId(userId), type: LicenseType.BROKER },
+      {
+        $set: {
+          status: LicenseStatus.SUSPENDED,
+          notes: reason?.trim() || 'Broker banned by admin',
+        },
+      },
+    );
+
+    if ((result.matchedCount ?? 0) === 0) {
+      throw new NotFoundException('Broker license not found');
+    }
+
+    return {
+      success: true,
+      suspendedLicenses: result.modifiedCount ?? 0,
+    };
+  }
+
+  async unbanBroker(userId: string) {
+    const result = await this.licenseModel.updateMany(
+      {
+        userId: new Types.ObjectId(userId),
+        type: LicenseType.BROKER,
+        status: LicenseStatus.SUSPENDED,
+      },
+      {
+        $set: { status: LicenseStatus.ACTIVE },
+      },
+    );
+
+    if ((result.matchedCount ?? 0) === 0) {
+      throw new NotFoundException('Suspended broker license not found');
+    }
+
+    return {
+      success: true,
+      restoredLicenses: result.modifiedCount ?? 0,
+    };
+  }
+
   private assertBrokerLicense(license: License | null) {
     if (!license) {
       throw new ForbiddenException(

@@ -1,10 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import {
-  Notification,
-  NotificationType,
-} from './schemas/notification.schema';
+import { Notification, NotificationType } from './schemas/notification.schema';
 import {
   CreateNotificationDto,
   NotificationFilterDto,
@@ -14,6 +11,7 @@ import {
   PushNotificationJob,
 } from './notifications.types';
 import { NotificationQueueService } from './notification-queue.service';
+import { NotificationDeliveryService } from './notification-delivery.service';
 
 @Injectable()
 export class NotificationsService {
@@ -21,6 +19,7 @@ export class NotificationsService {
     @InjectModel(Notification.name)
     private notificationModel: Model<Notification>,
     private readonly notificationQueueService: NotificationQueueService,
+    private readonly notificationDeliveryService: NotificationDeliveryService,
   ) {}
 
   async create(createDto: CreateNotificationDto, adminId: string) {
@@ -87,6 +86,28 @@ export class NotificationsService {
       };
 
       await this.notificationQueueService.enqueuePush(pushJob);
+    }
+
+    const shouldSendEmail =
+      channels.includes('email') || channels.includes('push');
+    const shouldSendSms = channels.includes('sms') || channels.includes('push');
+
+    if (shouldSendEmail || shouldSendSms) {
+      const deliveryInput = {
+        recipientId: input.recipientId,
+        recipientModel: input.recipientModel,
+        title: input.push?.title || input.title,
+        message: input.push?.body || input.message,
+      };
+
+      await Promise.all([
+        shouldSendEmail
+          ? this.notificationDeliveryService.sendEmailSafe(deliveryInput)
+          : Promise.resolve(),
+        shouldSendSms
+          ? this.notificationDeliveryService.sendSmsSafe(deliveryInput)
+          : Promise.resolve(),
+      ]);
     }
 
     return {

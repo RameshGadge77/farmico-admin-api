@@ -5,7 +5,10 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
-import { DealRoomStatus } from '../deal-room/schemas/deal-room.schema';
+import {
+  CoordinationChecklistStatus,
+  DealRoomStatus,
+} from '../deal-room/schemas/deal-room.schema';
 
 export class BrokerDealActionDto {
   @IsOptional()
@@ -56,8 +59,8 @@ export class BrokerOperationsOverviewQueryDto {
 }
 
 export class BrokerChecklistUpdateDto {
-  @IsEnum(['pending', 'active', 'done'])
-  status: 'pending' | 'active' | 'done';
+  @IsEnum(CoordinationChecklistStatus)
+  status: CoordinationChecklistStatus;
 
   @IsOptional()
   @IsString()

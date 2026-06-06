@@ -1,6 +1,6 @@
 import { NotificationType } from './schemas/notification.schema';
 
-export type NotificationChannel = 'in_app' | 'push';
+export type NotificationChannel = 'in_app' | 'push' | 'email' | 'sms';
 
 export interface PushNotificationContent {
   title?: string;

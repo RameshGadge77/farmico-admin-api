@@ -14,6 +14,10 @@ import { Trade, TradeSchema } from '../orderbook/trade.schema';
 import { Order, OrderSchema } from '../orderbook/order.schema';
 import { UserAddressesModule } from '../user-addresses/user-addresses.module';
 import { BrokerModule } from '../broker/broker.module';
+import {
+  ProductListing,
+  ProductListingSchema,
+} from '../products/schemas/product-listing.schema';
 
 @Module({
   imports: [
@@ -25,6 +29,7 @@ import { BrokerModule } from '../broker/broker.module';
       { name: Gst.name, schema: GstSchema },
       { name: Trade.name, schema: TradeSchema },
       { name: Order.name, schema: OrderSchema },
+      { name: ProductListing.name, schema: ProductListingSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

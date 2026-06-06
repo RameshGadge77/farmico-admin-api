@@ -36,6 +36,10 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { Watchlist, WatchlistSchema } from '../schemas/watchlist.schema';
 import { BrokerModule } from '../broker/broker.module';
 import { DealRoomModule } from '../deal-room/deal-room.module';
+import {
+  DealRoom,
+  DealRoomSchema,
+} from '../deal-room/schemas/deal-room.schema';
 import { OrderBrokerService } from './order-broker.service';
 
 @Module({
@@ -51,6 +55,7 @@ import { OrderBrokerService } from './order-broker.service';
       { name: ActiveSku.name, schema: ActiveSkuSchema },
       { name: SKU.name, schema: SKUSchema },
       { name: Watchlist.name, schema: WatchlistSchema },
+      { name: DealRoom.name, schema: DealRoomSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

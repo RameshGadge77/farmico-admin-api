@@ -436,6 +436,28 @@ export class ProductListingsController {
     return this.listingsService.updateListedQuantity(id, body.quantitySold);
   }
 
+  @Post(':id/ban')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async banListing(@Param('id') id: string, @Body() body: { reason?: string }) {
+    const listing = await this.listingsService.banListing(id, body?.reason);
+    return {
+      message: 'Listing banned successfully',
+      listing,
+    };
+  }
+
+  @Post(':id/unban')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async unbanListing(@Param('id') id: string) {
+    const listing = await this.listingsService.unbanListing(id);
+    return {
+      message: 'Listing restored successfully',
+      listing,
+    };
+  }
+
   @Delete(':id/media')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)

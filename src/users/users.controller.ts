@@ -43,7 +43,7 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly s3Service: S3Service,
-  ) { }
+  ) {}
 
   @Post('register')
   @UseInterceptors(
@@ -155,6 +155,20 @@ export class UsersController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   getPendingUsers() {
     return this.usersService.getPendingUsers();
+  }
+
+  @Post(':id/ban')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  banUser(@Param('id') id: string, @Body() body: { reason?: string }) {
+    return this.usersService.banUser(id, body?.reason);
+  }
+
+  @Post(':id/unban')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  unbanUser(@Param('id') id: string) {
+    return this.usersService.unbanUser(id);
   }
 
   @Get(':id')
@@ -488,8 +502,7 @@ export class UsersController {
       file.originalname,
       file.mimetype,
     );
-    console.log({ url })
-
+    console.log({ url });
 
     console.log('[uploadProfilePicture] File uploaded to:', url);
 

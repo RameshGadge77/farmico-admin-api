@@ -3,13 +3,18 @@ import {
   Controller,
   Get,
   Patch,
+  Param,
+  Post,
   Query,
   Request,
   UseGuards,
 } from '@nestjs/common';
-import { JwtUserAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { BrokerService } from './broker.service';
 import { UpdateBrokerProfileDto } from './broker.dto';
+import { RolesGuard } from '../common/roles.guard';
+import { Roles } from '../common/roles.decorator';
+import { Role } from '../common/roles.enum';
 
 @Controller('broker')
 export class BrokerController {
@@ -67,6 +72,34 @@ export class BrokerController {
       page,
       limit,
     });
+  }
+
+  @Get('admin/all')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  listBrokerAccounts(
+    @Query('search') search?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.brokerService.listBrokerAccounts({ search, page, limit });
+  }
+
+  @Post('admin/:userId/ban')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  banBroker(
+    @Param('userId') userId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.brokerService.banBroker(userId, body?.reason);
+  }
+
+  @Post('admin/:userId/unban')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  unbanBroker(@Param('userId') userId: string) {
+    return this.brokerService.unbanBroker(userId);
   }
 
   @Get('me/profile')

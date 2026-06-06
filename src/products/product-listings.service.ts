@@ -3103,6 +3103,49 @@ export class ProductListingsService {
     return listingObj;
   }
 
+  async banListing(id: string, reason?: string): Promise<ProductListing> {
+    const listing = await this.listingModel
+      .findByIdAndUpdate(
+        id,
+        {
+          $set: {
+            status: 'inactive',
+            rejectionReason: reason?.trim() || 'Banned by admin',
+            rejectedAt: new Date(),
+          },
+        },
+        { new: true },
+      )
+      .populate('seller', 'name email')
+      .exec();
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    return listing;
+  }
+
+  async unbanListing(id: string): Promise<ProductListing> {
+    const listing = await this.listingModel
+      .findByIdAndUpdate(
+        id,
+        {
+          $set: { status: 'active' },
+          $unset: { rejectionReason: '', rejectedAt: '' },
+        },
+        { new: true },
+      )
+      .populate('seller', 'name email')
+      .exec();
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    return listing;
+  }
+
   async uploadMedia(
     id: string,
     userId: string,

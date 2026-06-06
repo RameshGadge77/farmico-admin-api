@@ -38,6 +38,7 @@ import { Trade } from '../orderbook/trade.schema';
 import { Order } from '../orderbook/order.schema';
 import { UserAddressesService } from '../user-addresses/user-addresses.service';
 import { BrokerService } from '../broker/broker.service';
+import { ProductListing } from '../products/schemas/product-listing.schema';
 
 @Injectable()
 export class UsersService {
@@ -48,6 +49,8 @@ export class UsersService {
     @InjectModel(Pan.name) private panModel: Model<Pan>,
     @InjectModel(Gst.name) private gstModel: Model<Gst>,
     @InjectModel(License.name) private licenseModel: Model<License>,
+    @InjectModel(ProductListing.name)
+    private productListingModel: Model<ProductListing>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     private jwtService: JwtService,
@@ -586,6 +589,57 @@ export class UsersService {
         user._id.toString(),
         { ...resolvedAddress, personal: true },
       );
+    }
+
+    return user;
+  }
+
+  async banUser(id: string, reason?: string): Promise<any> {
+    const user = await this.userModel.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          status: 'inactive',
+          rejectionReason: reason?.trim() || 'Banned by admin',
+        },
+      },
+      { new: true },
+    );
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const [listingResult, licenseResult] = await Promise.all([
+      this.productListingModel.updateMany(
+        { seller: new Types.ObjectId(id), status: { $ne: 'inactive' } },
+        { $set: { status: 'inactive' } },
+      ),
+      this.licenseModel.updateMany(
+        { userId: new Types.ObjectId(id), status: LicenseStatus.ACTIVE },
+        { $set: { status: LicenseStatus.SUSPENDED } },
+      ),
+    ]);
+
+    return {
+      user,
+      affectedListings: listingResult.modifiedCount ?? 0,
+      suspendedLicenses: licenseResult.modifiedCount ?? 0,
+    };
+  }
+
+  async unbanUser(id: string): Promise<User> {
+    const user = await this.userModel.findByIdAndUpdate(
+      id,
+      {
+        $set: { status: 'approved' },
+        $unset: { rejectionReason: '' },
+      },
+      { new: true },
+    );
+
+    if (!user) {
+      throw new NotFoundException('User not found');
     }
 
     return user;
@@ -1433,7 +1487,12 @@ export class UsersService {
     }
 
     // Map license type to role
-    let licenseType: 'BUYER' | 'SELLER' | 'BUYERSELLER' | 'BROKER' | 'NO LICENSE';
+    let licenseType:
+      | 'BUYER'
+      | 'SELLER'
+      | 'BUYERSELLER'
+      | 'BROKER'
+      | 'NO LICENSE';
     switch (activeLicense.type) {
       case LicenseType.BASIC:
         licenseType = 'BUYER';

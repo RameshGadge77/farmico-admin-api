@@ -93,7 +93,7 @@ export class BrokerOperationsController {
     @Param('dealRoomId') dealRoomId: string,
     @Body() dto: BrokerDealActionDto,
   ) {
-    return this.dealRoomService.brokerAcceptDeal(
+    return this.brokerOperationsService.acceptDealAssignment(
       req.user._id.toString(),
       dealRoomId,
       dto.notes,
@@ -106,7 +106,7 @@ export class BrokerOperationsController {
     @Param('dealRoomId') dealRoomId: string,
     @Body() dto: BrokerDealActionDto,
   ) {
-    return this.dealRoomService.brokerRejectDeal(
+    return this.brokerOperationsService.rejectDealAssignment(
       req.user._id.toString(),
       dealRoomId,
       dto.notes,

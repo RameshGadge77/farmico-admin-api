@@ -88,7 +88,11 @@ export function checklistItemsForSide(room: DealRoom, side: DealSide) {
 export function isSideChecklistComplete(room: DealRoom, side: DealSide): boolean {
   const items = checklistItemsForSide(room, side);
   if (items.length === 0) return true;
-  return items.every((i) => i.status === CoordinationChecklistStatus.DONE);
+  return items.every(
+    (i) =>
+      i.status === CoordinationChecklistStatus.DONE ||
+      i.status === CoordinationChecklistStatus.DELIVERED,
+  );
 }
 
 export function isCommissionSettled(

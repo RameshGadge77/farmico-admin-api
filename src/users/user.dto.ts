@@ -246,7 +246,9 @@ export class UserFilterDto extends PaginationDto {
 
   @IsString()
   @IsOptional()
-  @IsEnum(['pending', 'approved', 'rejected'], { each: true })
+  @IsEnum(['pending', 'approved', 'rejected', 'active', 'inactive'], {
+    each: true,
+  })
   status?: string;
 }
 

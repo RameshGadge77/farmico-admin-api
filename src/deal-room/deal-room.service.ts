@@ -1612,6 +1612,8 @@ export class DealRoomService {
     const data = await this.dealRoomModel
       .find(filter)
       .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
+      .populate('buyOrderId', 'retained dispatched status side symbol skuId')
+      .populate('sellOrderId', 'retained dispatched status side symbol skuId')
       .populate('buyerId', USER_SELECT)
       .populate('sellerId', USER_SELECT)
       .populate('buyerBrokerId', USER_SELECT)
@@ -1639,6 +1641,14 @@ export class DealRoomService {
       {
         path: 'tradeId',
         select: 'symbol price quantity buyOrderId sellOrderId',
+      },
+      {
+        path: 'buyOrderId',
+        select: 'retained dispatched status side symbol skuId',
+      },
+      {
+        path: 'sellOrderId',
+        select: 'retained dispatched status side symbol skuId',
       },
       { path: 'buyerId', select: USER_SELECT },
       { path: 'sellerId', select: USER_SELECT },

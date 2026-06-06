@@ -37,6 +37,9 @@ import {
 
 const USER_SELECT = 'name fullName email phone companyName profilePicture';
 type BrokerDealSide = 'buyer' | 'seller';
+const BROKER_ASSIGNMENT_RESPONSE_WINDOW_MS = 30 * 60 * 1000;
+const AUTO_REJECT_NOTES =
+  'Automatically rejected because the broker did not respond before the request expired.';
 
 @Injectable()
 export class BrokerOperationsService {
@@ -144,6 +147,138 @@ export class BrokerOperationsService {
     }
 
     return undefined;
+  }
+
+  private getBrokerInviteAssignedAt(room: DealRoom, brokerUserId: string) {
+    const role = this.getBrokerParticipantRole(room, brokerUserId);
+    const history = (room.brokerAssignmentHistory || [])
+      .filter(
+        (item) =>
+          this.idString(item.brokerId) === brokerUserId &&
+          (!role || item.role === role),
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.assignedAt ?? 0).getTime() -
+          new Date(a.assignedAt ?? 0).getTime(),
+      )[0];
+    return (
+      history?.assignedAt ??
+      (room as DealRoom & { createdAt?: Date }).createdAt ??
+      new Date()
+    );
+  }
+
+  private inviteExpiryFromAssignedAt(assignedAt?: Date | string) {
+    const assignedTime = assignedAt ? new Date(assignedAt).getTime() : 0;
+    if (!assignedTime || Number.isNaN(assignedTime)) return undefined;
+    return new Date(assignedTime + BROKER_ASSIGNMENT_RESPONSE_WINDOW_MS);
+  }
+
+  private brokerInviteExpiry(room: DealRoom, brokerUserId: string) {
+    if (
+      this.getBrokerInviteStatus(room, brokerUserId) !==
+      DealRoomParticipantStatus.INVITED
+    ) {
+      return undefined;
+    }
+    return this.inviteExpiryFromAssignedAt(
+      this.getBrokerInviteAssignedAt(room, brokerUserId),
+    );
+  }
+
+  private orderInviteExpiry(order: Order) {
+    if (order.brokerAssigned !== OrderBrokerAssignedStatus.ASSIGNED) {
+      return undefined;
+    }
+    return this.inviteExpiryFromAssignedAt(
+      order.brokerAssignedAt ??
+        (order as Order & { createdAt?: Date }).createdAt,
+    );
+  }
+
+  private secondsRemaining(expiresAt?: Date) {
+    if (!expiresAt) return undefined;
+    return Math.max(
+      0,
+      Math.ceil((expiresAt.getTime() - Date.now()) / 1000),
+    );
+  }
+
+  private async expireStaleAssignments(brokerUserId: string) {
+    const cutoff = new Date(Date.now() - BROKER_ASSIGNMENT_RESPONSE_WINDOW_MS);
+    const brokerObjectId = new Types.ObjectId(brokerUserId);
+
+    const rooms = await this.dealRoomModel
+      .find({
+        $and: [
+          {
+            $or: [
+              { invitedBuyerBrokerId: brokerObjectId },
+              { invitedSellerBrokerId: brokerObjectId },
+              { invitedCommonBrokerId: brokerObjectId },
+              {
+                participants: {
+                  $elemMatch: {
+                    userId: brokerObjectId,
+                    status: DealRoomParticipantStatus.INVITED,
+                  },
+                },
+              },
+            ],
+          },
+          {
+            $or: [
+              {
+                brokerAssignmentHistory: {
+                  $elemMatch: {
+                    brokerId: brokerObjectId,
+                    status: DealRoomParticipantStatus.INVITED,
+                    assignedAt: { $lte: cutoff },
+                  },
+                },
+              },
+              { createdAt: { $lte: cutoff } },
+            ],
+          },
+        ],
+      })
+      .exec();
+
+    for (const room of rooms) {
+      if (
+        this.getBrokerInviteStatus(room, brokerUserId) !==
+        DealRoomParticipantStatus.INVITED
+      ) {
+        continue;
+      }
+      const expiresAt = this.brokerInviteExpiry(room, brokerUserId);
+      if (!expiresAt || expiresAt.getTime() > Date.now()) continue;
+      await this.dealRoomService.brokerRejectDeal(
+        brokerUserId,
+        room._id.toString(),
+        AUTO_REJECT_NOTES,
+      );
+    }
+
+    const orders = await this.orderModel
+      .find({
+        brokerId: brokerObjectId,
+        brokerAssigned: OrderBrokerAssignedStatus.ASSIGNED,
+        status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+        brokerAssignedAt: { $lte: cutoff },
+      })
+      .exec();
+
+    for (const order of orders) {
+      await this.respondToOrderAssignment(
+        brokerUserId,
+        order._id.toString(),
+        OrderBrokerAssignedStatus.REJECTED,
+        AUTO_REJECT_NOTES,
+        { skipExpiryCheck: true },
+      );
+    }
   }
 
   private getBrokerParticipantRole(
@@ -360,6 +495,7 @@ export class BrokerOperationsService {
     sideOverride?: BrokerDealSide | null,
   ) {
     const brokerInviteStatus = this.getBrokerInviteStatus(room, brokerUserId);
+    const brokerInviteExpiresAt = this.brokerInviteExpiry(room, brokerUserId);
     const tradeValue = this.dealValue(room);
     const commission = this.resolveCommissionForBroker(
       room,
@@ -451,6 +587,11 @@ export class BrokerOperationsService {
       dealRoomId: room._id,
       isCommonBroker,
       tradeId: room.tradeId,
+      buyOrderId: room.buyOrderId,
+      sellOrderId: room.sellOrderId,
+      deliveryTrackingStatus: room.coordinationChecklist?.find(
+        (item) => item.key === 'dispatch_coordinated',
+      )?.status,
       dealCode: room.dealCode ?? `D-${room._id.toString().slice(-4)}`,
       commodity: product?.name ?? room.symbol ?? '—',
       quantity: room.quantity,
@@ -472,6 +613,10 @@ export class BrokerOperationsService {
       status: room.status,
       brokerCoordinationStatus: room.brokerCoordinationStatus,
       brokerInviteStatus: brokerInviteStatus ?? 'invited',
+      brokerInviteExpiresAt,
+      brokerInviteSecondsRemaining: this.secondsRemaining(
+        brokerInviteExpiresAt,
+      ),
       dealUiStatus,
       commission: {
         ratePercent: commission.ratePercent,
@@ -553,6 +698,7 @@ export class BrokerOperationsService {
       (orderValue * defaultRatePercent) / 100,
     );
     const brokerInviteStatus = this.orderBrokerInviteStatus(order);
+    const brokerInviteExpiresAt = this.orderInviteExpiry(order);
 
     return {
       entityType: 'order',
@@ -582,6 +728,10 @@ export class BrokerOperationsService {
       orderStatus: orderObj.status,
       brokerCoordinationStatus: null,
       brokerInviteStatus: brokerInviteStatus ?? 'invited',
+      brokerInviteExpiresAt,
+      brokerInviteSecondsRemaining: this.secondsRemaining(
+        brokerInviteExpiresAt,
+      ),
       dealUiStatus:
         brokerInviteStatus === DealRoomParticipantStatus.REJECTED
           ? 'broker_rejected'
@@ -615,6 +765,7 @@ export class BrokerOperationsService {
     query: BrokerOperationsOverviewQueryDto,
   ) {
     await this.assertBroker(brokerUserId);
+    await this.expireStaleAssignments(brokerUserId);
     const base = this.brokerRoomFilter(brokerUserId);
     const periodStart = this.startOfPeriod(query.period ?? 'today');
 
@@ -767,6 +918,7 @@ export class BrokerOperationsService {
     query: BrokerAssignedDealsQueryDto,
   ) {
     await this.assertBroker(brokerUserId);
+    await this.expireStaleAssignments(brokerUserId);
     const filter: Record<string, unknown> = {
       ...this.brokerRoomFilter(brokerUserId),
     };
@@ -793,6 +945,8 @@ export class BrokerOperationsService {
     const rooms = await this.dealRoomModel
       .find(filter)
       .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
+      .populate('buyOrderId', 'retained dispatched status side symbol skuId')
+      .populate('sellOrderId', 'retained dispatched status side symbol skuId')
       .populate('buyerId', USER_SELECT)
       .populate('sellerId', USER_SELECT)
       .populate('buyerBrokerId', USER_SELECT)
@@ -882,6 +1036,7 @@ export class BrokerOperationsService {
 
   async getDealHistory(brokerUserId: string, query: BrokerDealHistoryQueryDto) {
     await this.assertBroker(brokerUserId);
+    await this.expireStaleAssignments(brokerUserId);
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.min(Math.max(1, query.limit ?? 20), 100);
     const skip = (page - 1) * limit;
@@ -903,6 +1058,8 @@ export class BrokerOperationsService {
     const rooms = await this.dealRoomModel
       .find(filter)
       .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
+      .populate('buyOrderId', 'retained dispatched status side symbol skuId')
+      .populate('sellOrderId', 'retained dispatched status side symbol skuId')
       .populate('buyerId', USER_SELECT)
       .populate('sellerId', USER_SELECT)
       .populate('buyerBrokerId', USER_SELECT)
@@ -972,6 +1129,7 @@ export class BrokerOperationsService {
 
   async getCommissionDashboard(brokerUserId: string) {
     await this.assertBroker(brokerUserId);
+    await this.expireStaleAssignments(brokerUserId);
     const rooms = await this.dealRoomModel
       .find(this.brokerRoomFilter(brokerUserId))
       .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
@@ -1081,6 +1239,7 @@ export class BrokerOperationsService {
 
   async getAlerts(brokerUserId: string) {
     await this.assertBroker(brokerUserId);
+    await this.expireStaleAssignments(brokerUserId);
     const rooms = await this.dealRoomModel
       .find({
         ...this.brokerRoomFilter(brokerUserId),
@@ -1225,6 +1384,7 @@ export class BrokerOperationsService {
       | OrderBrokerAssignedStatus.ACCEPTED
       | OrderBrokerAssignedStatus.REJECTED,
     notes?: string,
+    options?: { skipExpiryCheck?: boolean },
   ) {
     await this.assertBroker(brokerUserId);
     if (!Types.ObjectId.isValid(orderId)) {
@@ -1239,6 +1399,20 @@ export class BrokerOperationsService {
     if (order.brokerAssigned !== OrderBrokerAssignedStatus.ASSIGNED) {
       throw new BadRequestException(
         'This order broker assignment has already been accepted or rejected',
+      );
+    }
+    const expiresAt = this.orderInviteExpiry(order);
+    if (
+      !options?.skipExpiryCheck &&
+      expiresAt &&
+      expiresAt.getTime() <= Date.now()
+    ) {
+      return this.respondToOrderAssignment(
+        brokerUserId,
+        orderId,
+        OrderBrokerAssignedStatus.REJECTED,
+        AUTO_REJECT_NOTES,
+        { skipExpiryCheck: true },
       );
     }
 
@@ -1346,8 +1520,57 @@ export class BrokerOperationsService {
     );
   }
 
+  async acceptDealAssignment(
+    brokerUserId: string,
+    dealRoomId: string,
+    notes?: string,
+  ) {
+    await this.assertBroker(brokerUserId);
+    const room = await this.dealRoomModel.findById(dealRoomId).exec();
+    if (!room) throw new NotFoundException('Deal room not found');
+    if (
+      this.getBrokerInviteStatus(room, brokerUserId) !==
+      DealRoomParticipantStatus.INVITED
+    ) {
+      return this.dealRoomService.brokerAcceptDeal(
+        brokerUserId,
+        dealRoomId,
+        notes,
+      );
+    }
+
+    const expiresAt = this.brokerInviteExpiry(room, brokerUserId);
+    if (expiresAt && expiresAt.getTime() <= Date.now()) {
+      return this.dealRoomService.brokerRejectDeal(
+        brokerUserId,
+        dealRoomId,
+        AUTO_REJECT_NOTES,
+      );
+    }
+
+    return this.dealRoomService.brokerAcceptDeal(
+      brokerUserId,
+      dealRoomId,
+      notes,
+    );
+  }
+
+  async rejectDealAssignment(
+    brokerUserId: string,
+    dealRoomId: string,
+    notes?: string,
+  ) {
+    await this.assertBroker(brokerUserId);
+    return this.dealRoomService.brokerRejectDeal(
+      brokerUserId,
+      dealRoomId,
+      notes,
+    );
+  }
+
   async getDealRoomDetail(brokerUserId: string, dealRoomId: string) {
     await this.assertBroker(brokerUserId);
+    await this.expireStaleAssignments(brokerUserId);
     const room = await this.dealRoomModel.findById(dealRoomId).exec();
     if (!room) throw new NotFoundException('Deal room not found');
 

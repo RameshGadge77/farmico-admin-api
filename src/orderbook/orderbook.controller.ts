@@ -33,6 +33,10 @@ import { NotFoundException } from '@nestjs/common';
 import { UserAddressesService } from '../user-addresses/user-addresses.service';
 import { OrderBrokerService } from './order-broker.service';
 import { AssignOrderBrokerDto } from './dto/assign-order-broker.dto';
+import {
+  CoordinationChecklistStatus,
+  DealRoom,
+} from '../deal-room/schemas/deal-room.schema';
 
 @Controller('orders')
 export class OrderbookController {
@@ -47,6 +51,7 @@ export class OrderbookController {
     @InjectModel(ProductListing.name)
     private listingModel: Model<ProductListing>,
     @InjectModel(SKU.name) private skuModel: Model<SKU>,
+    @InjectModel(DealRoom.name) private dealRoomModel: Model<DealRoom>,
     private readonly orderbookGateway: OrderbookGateway,
     private readonly priceGateway: PriceGateway,
     private readonly dispatchService: DispatchService,
@@ -376,10 +381,25 @@ export class OrderbookController {
   async retainOrder(@Param('orderId') orderId: string, @Request() req) {
     try {
       const userId = req.user._id;
-      const order = await this.orderModel.findByIdAndUpdate(
+      const order = await this.orderModel.findById(orderId).exec();
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+      if (order.userId.toString() !== userId.toString()) {
+        throw new BadRequestException('You can only transfer your own orders');
+      }
+      if (order.side !== 'BUY') {
+        throw new BadRequestException('Only BUY orders can be transferred');
+      }
+
+      order.retained = true;
+      order.dispatched = false;
+      await order.save();
+
+      await this.setDealRoomDispatchCheckpoint(
         orderId,
-        { retained: true },
-        { new: true },
+        CoordinationChecklistStatus.PENDING,
+        'Ownership transfer requested',
       );
       return order;
     } catch (error) {
@@ -484,6 +504,12 @@ export class OrderbookController {
         { new: true },
       );
 
+      await this.setDealRoomDispatchCheckpoint(
+        orderId,
+        CoordinationChecklistStatus.PENDING,
+        'Delivery tracking',
+      );
+
       return {
         message: 'Order dispatched successfully',
         dispatch,
@@ -500,6 +526,23 @@ export class OrderbookController {
         `Failed to dispatch order: ${error.message}`,
       );
     }
+  }
+
+  private async setDealRoomDispatchCheckpoint(
+    buyOrderId: string,
+    status: CoordinationChecklistStatus,
+    assigneeLabel: string,
+  ) {
+    const room = await this.dealRoomModel.findOne({ buyOrderId }).exec();
+    const item = room?.coordinationChecklist?.find(
+      (checkpoint) => checkpoint.key === 'dispatch_coordinated',
+    );
+    if (!room || !item) return;
+
+    item.status = status;
+    item.assigneeLabel = assigneeLabel;
+    item.updatedAt = new Date();
+    await room.save();
   }
 
   @Get('trades')
