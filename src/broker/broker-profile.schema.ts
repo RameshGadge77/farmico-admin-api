@@ -88,7 +88,7 @@ export class BrokerProfile {
   isAvailable?: boolean;
 
   /** Default commission % charged per completed deal (e.g. 0.20 = 0.20%) */
-  @Prop({ type: Number, min: 0, max: 100, default: 0.2, required: true })
+  @Prop({ type: Number, min: 0, max: 100, default: 1, required: true })
   defaultCommissionRatePercent?: number;
 }
 

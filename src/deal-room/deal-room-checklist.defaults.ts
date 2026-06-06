@@ -30,7 +30,7 @@ export const BROKER_BOTH_SIDES_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'documents_shared',
-    label: 'Documents shared',
+    label: 'Payment Done',
     assigneeRole: CoordinationAssigneeRole.SELLER,
     assigneeLabel: 'Seller',
     status: CoordinationChecklistStatus.PENDING,
@@ -44,7 +44,7 @@ export const BROKER_BOTH_SIDES_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'delivery_confirmed',
-    label: 'Delivery confirmed',
+    label: 'Goods Received',
     assigneeRole: CoordinationAssigneeRole.BUYER,
     assigneeLabel: 'Buyer',
     status: CoordinationChecklistStatus.PENDING,
@@ -69,7 +69,7 @@ export const DIRECT_TRADE_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'documents_shared',
-    label: 'Documents shared',
+    label: 'Payment Done',
     assigneeRole: CoordinationAssigneeRole.SELLER,
     assigneeLabel: 'Seller',
     status: CoordinationChecklistStatus.PENDING,
@@ -83,7 +83,7 @@ export const DIRECT_TRADE_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'delivery_confirmed',
-    label: 'Delivery confirmed',
+    label: 'Goods Received',
     assigneeRole: CoordinationAssigneeRole.BUYER,
     assigneeLabel: 'Buyer',
     status: CoordinationChecklistStatus.PENDING,
@@ -115,7 +115,7 @@ export const BUYER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'documents_shared',
-    label: 'Documents shared',
+    label: 'Payment Done',
     assigneeRole: CoordinationAssigneeRole.SELLER,
     assigneeLabel: 'Seller',
     status: CoordinationChecklistStatus.PENDING,
@@ -129,7 +129,7 @@ export const BUYER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'delivery_confirmed',
-    label: 'Delivery confirmed',
+    label: 'Goods Received',
     assigneeRole: CoordinationAssigneeRole.BUYER,
     assigneeLabel: 'Buyer',
     status: CoordinationChecklistStatus.PENDING,
@@ -161,7 +161,7 @@ export const SELLER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'documents_shared',
-    label: 'Documents shared',
+    label: 'Payment Done',
     assigneeRole: CoordinationAssigneeRole.SELLER,
     assigneeLabel: 'Seller',
     status: CoordinationChecklistStatus.PENDING,
@@ -175,7 +175,7 @@ export const SELLER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'delivery_confirmed',
-    label: 'Delivery confirmed',
+    label: 'Goods Received',
     assigneeRole: CoordinationAssigneeRole.BUYER,
     assigneeLabel: 'Buyer',
     status: CoordinationChecklistStatus.PENDING,

@@ -68,6 +68,10 @@ type LeanTradeContext = {
 };
 
 const USER_SELECT = 'name fullName email phone companyName profilePicture';
+const CHECKLIST_LABEL_OVERRIDES: Record<string, string> = {
+  documents_shared: 'Payment Done',
+  delivery_confirmed: 'Goods Received',
+};
 
 @Injectable()
 export class DealRoomService {
@@ -470,7 +474,7 @@ export class DealRoomService {
       .select('defaultCommissionRatePercent')
       .lean()
       .exec();
-    const ratePercent = profile?.defaultCommissionRatePercent ?? 0.2;
+    const ratePercent = profile?.defaultCommissionRatePercent ?? 1;
     const amount = Math.round((tradeValue * ratePercent) / 100);
     return {
       ...existing,
@@ -1668,9 +1672,12 @@ export class DealRoomService {
     );
     return {
       ...doc,
-      coordinationChecklist: (doc.coordinationChecklist ?? []).filter(
-        (item) => item.key !== 'deal_completed',
-      ),
+      coordinationChecklist: (doc.coordinationChecklist ?? [])
+        .filter((item) => item.key !== 'deal_completed')
+        .map((item) => ({
+          ...item,
+          label: CHECKLIST_LABEL_OVERRIDES[item.key] ?? item.label,
+        })),
       buyerSideCompletion: getSideCompletion(
         room,
         'buyer',
@@ -2184,6 +2191,21 @@ export class DealRoomService {
     return this.findOne(id, userId);
   }
 
+  async syncCoordinationChecklistDefaults(userId: string, id: string) {
+    const room = await this.findRoomForUser(id, userId);
+
+    room.coordinationChecklist = mergeChecklistPreservingProgress(
+      room.coordinationChecklist,
+      buildCoordinationChecklist(room.assignmentMode),
+    );
+
+    syncAllCommissionTriggers(room);
+    this.syncBrokerCoordinationStatus(room);
+    await room.save();
+
+    return this.findOne(id, userId);
+  }
+
   async updateCoordinationChecklistItem(
     userId: string,
     id: string,
@@ -2244,9 +2266,7 @@ export class DealRoomService {
       item.key === 'delivery_confirmed' &&
       participant.role !== DealRoomParticipantRole.BUYER
     ) {
-      throw new ForbiddenException(
-        'Only buyer can confirm delivery completion',
-      );
+      throw new ForbiddenException('Only buyer can confirm goods received');
     }
 
     if (this.isBrokerRole(participant.role)) {
@@ -2311,7 +2331,7 @@ export class DealRoomService {
         room,
         userId,
         participant.role,
-        'Buyer confirmed delivery received. Deal marked completed.',
+        'Buyer confirmed goods received. Deal marked completed.',
       );
     }
 
