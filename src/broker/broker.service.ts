@@ -213,8 +213,7 @@ export class BrokerService {
         profilePicture: user.profilePicture,
         taggedCities: profile.taggedCities ?? [],
         commoditySpecializations: profile.commoditySpecializations ?? [],
-        defaultCommissionRatePercent:
-          profile.defaultCommissionRatePercent ?? 0.2,
+        defaultCommissionRatePercent: profile.defaultCommissionRatePercent ?? 1,
         isAvailable: profile.isAvailable ?? true,
       };
     });

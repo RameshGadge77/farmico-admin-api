@@ -119,6 +119,14 @@ export class DealRoomController {
     );
   }
 
+  @Patch(':id/checklist/sync-defaults')
+  syncChecklistDefaults(@Request() req: UserRequest, @Param('id') id: string) {
+    return this.dealRoomService.syncCoordinationChecklistDefaults(
+      req.user._id.toString(),
+      id,
+    );
+  }
+
   @Patch(':id/checklist/:itemKey')
   updateChecklistItem(
     @Request() req: UserRequest,

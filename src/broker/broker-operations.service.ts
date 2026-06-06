@@ -491,7 +491,7 @@ export class BrokerOperationsService {
   private mapDealCard(
     room: DealRoom,
     brokerUserId: string,
-    defaultRatePercent = 0.2,
+    defaultRatePercent = 1,
     sideOverride?: BrokerDealSide | null,
   ) {
     const brokerInviteStatus = this.getBrokerInviteStatus(room, brokerUserId);
@@ -682,7 +682,7 @@ export class BrokerOperationsService {
     return undefined;
   }
 
-  private mapOrderAssignmentCard(order: Order, defaultRatePercent = 0.2) {
+  private mapOrderAssignmentCard(order: Order, defaultRatePercent = 1) {
     const orderObj =
       typeof order.toObject === 'function' ? order.toObject() : order;
     const product = orderObj.productId as unknown as { name?: string };
@@ -775,7 +775,7 @@ export class BrokerOperationsService {
       .findOne({ userId: new Types.ObjectId(brokerUserId) })
       .lean()
       .exec();
-    const defaultRate = profile?.defaultCommissionRatePercent ?? 0.2;
+    const defaultRate = profile?.defaultCommissionRatePercent ?? 1;
 
     let activeDeals = 0;
     let newMatchedDeals = 0;
@@ -902,7 +902,7 @@ export class BrokerOperationsService {
         isAvailable: profile?.isAvailable ?? true,
         isVerified: true,
         defaultCommissionRatePercent:
-          profile?.defaultCommissionRatePercent ?? 0.2,
+          profile?.defaultCommissionRatePercent ?? 1,
       },
       stats: {
         activeDeals,
@@ -963,7 +963,7 @@ export class BrokerOperationsService {
       .select('defaultCommissionRatePercent')
       .lean()
       .exec();
-    const defaultRate = profile?.defaultCommissionRatePercent ?? 0.2;
+    const defaultRate = profile?.defaultCommissionRatePercent ?? 1;
 
     let data: any[] = rooms.map((r) =>
       this.mapDealCard(r as DealRoom, brokerUserId, defaultRate),
@@ -1078,7 +1078,7 @@ export class BrokerOperationsService {
       .select('defaultCommissionRatePercent')
       .lean()
       .exec();
-    const defaultRate = profile?.defaultCommissionRatePercent ?? 0.2;
+    const defaultRate = profile?.defaultCommissionRatePercent ?? 1;
 
     let data = rooms.map((r) => {
       const card = this.mapDealCard(r as DealRoom, brokerUserId, defaultRate);
@@ -1147,7 +1147,7 @@ export class BrokerOperationsService {
       .select('defaultCommissionRatePercent')
       .lean()
       .exec();
-    const rate = profile?.defaultCommissionRatePercent ?? 0.2;
+    const rate = profile?.defaultCommissionRatePercent ?? 1;
 
     const deals = rooms.flatMap((room) => {
       const sides = this.getBrokerCommissionSides(
@@ -1284,7 +1284,7 @@ export class BrokerOperationsService {
       const row = this.resolveCommissionForBroker(
         room as DealRoom,
         brokerUserId,
-        0.2,
+        1,
       );
       if (
         row.brokerAccepted &&
@@ -1480,7 +1480,7 @@ export class BrokerOperationsService {
       .select('defaultCommissionRatePercent')
       .lean()
       .exec();
-    const defaultRate = profile?.defaultCommissionRatePercent ?? 0.2;
+    const defaultRate = profile?.defaultCommissionRatePercent ?? 1;
 
     return {
       success: true,

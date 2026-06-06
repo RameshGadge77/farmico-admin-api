@@ -25,7 +25,7 @@ export class VerificationService {
     @InjectModel(Pan.name) private panModel: Model<Pan>,
     @InjectModel(Gst.name) private gstModel: Model<Gst>,
     @InjectModel(User.name) private userModel: Model<User>,
-  ) { }
+  ) {}
 
   private getHeaders() {
     return {
