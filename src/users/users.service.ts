@@ -22,7 +22,7 @@ import * as bcrypt from 'bcrypt';
 import * as csv from 'csv-parser';
 import { Readable } from 'stream';
 import * as nodemailer from 'nodemailer';
-import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
+import { GoogleAuthDto, LoginUserDto, SignUpUserDto } from './signup-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { ObjectId } from 'mongodb';
 import {
@@ -998,6 +998,43 @@ export class UsersService {
     return { success: true, otp };
   }
 
+  async sendLoginOtp(target: string, type: 'email' | 'phone') {
+    console.log('📨 sendLoginOtp called with:', { target, type });
+
+    if (!target || target.trim() === '') {
+      console.error('❌ Empty target provided to sendLoginOtp');
+      throw new Error('Target email/phone cannot be empty');
+    }
+
+    const existingUser = await this.checkUserExists(target, type);
+
+    if (!existingUser.success) {
+      return {
+        success: false,
+        userExists: false,
+        message: 'User does not exist',
+      };
+    }
+
+    const otp = this.generateOtp(6);
+    console.log(`Generated login OTP for ${type} ${target}: ${otp}`);
+
+    if (type === 'email') {
+      await this.transporter.sendMail({
+        from: process.env.EMAIL_USER,
+        to: target,
+        subject: 'Your Login OTP Code',
+        text: `Your OTP is ${otp}. It expires in 5 minutes.`,
+      });
+      console.log(`Login OTP sent to email: ${target}`);
+    } else if (type === 'phone') {
+      await this.sendPhoneOtpViaMsg91(target, otp);
+      console.log(`Login OTP sent to phone: ${target}`);
+    }
+
+    return { success: true, otp };
+  }
+
   async checkUserExists(target: string, type: 'email' | 'phone') {
     const user = await this.userModel.findOne({ [type]: target.toLowerCase() });
     return {
@@ -1093,7 +1130,6 @@ export class UsersService {
 
   async signUpUser(body: SignUpUserDto) {
     console.log({ body });
-    const hashedPassword = await bcrypt.hash(body.password, 10);
     if (body.type === 'email') {
       const existingUer = await this.userModel.findOne({
         email: body.target.toLowerCase(),
@@ -1107,7 +1143,6 @@ export class UsersService {
       }
       const newUser = await this.userModel.create({
         email: body.target.toLowerCase(),
-        password: hashedPassword,
         status: 'pending',
         role: 'user',
       });
@@ -1129,7 +1164,6 @@ export class UsersService {
       }
       const newUser = await this.userModel.create({
         phone: body.target,
-        password: hashedPassword,
         status: 'pending',
         role: 'user',
       });
@@ -1155,32 +1189,50 @@ export class UsersService {
         };
       }
 
-      const isPasswordValid = await bcrypt.compare(
-        data.password,
-        user.password,
-      );
-      if (isPasswordValid) {
-        const token = await this.generateToken(user.id);
-        console.log({
-          success: true,
-          accessToken: token,
-        });
-        return {
-          success: true,
-          accessToken: token,
-        };
-      } else {
-        return {
-          success: false,
-          userExists: true,
-          message: 'Invalid Password',
-        };
-      }
+      const token = await this.generateToken(user.id);
+      console.log({
+        success: true,
+        accessToken: token,
+      });
+      return {
+        success: true,
+        accessToken: token,
+      };
     }
     return {
       success: false,
       message: 'User Does Not Exists!',
       userExists: false,
+    };
+  }
+
+  async googleAuth(data: GoogleAuthDto) {
+    const email = data.email.toLowerCase().trim();
+    let user = await this.userModel.findOne({ email });
+
+    if (user?.status === 'rejected') {
+      return {
+        success: false,
+        userExists: true,
+        message: 'Your account has been rejected. Please contact support.',
+      };
+    }
+
+    if (!user) {
+      user = await this.userModel.create({
+        email,
+        name: data.name,
+        fullName: data.name,
+        status: 'pending',
+        role: 'user',
+      });
+    }
+
+    const token = await this.generateToken(user.id);
+    return {
+      success: true,
+      accessToken: token,
+      userExists: true,
     };
   }
 

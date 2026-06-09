@@ -36,7 +36,7 @@ import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 import { RolesGuard } from '../common/roles.guard';
 import { S3Service } from '../s3/s3.service';
-import { LoginUserDto, SignUpUserDto } from './signup-user.dto';
+import { GoogleAuthDto, LoginUserDto, SignUpUserDto } from './signup-user.dto';
 
 @Controller('users')
 export class UsersController {
@@ -461,6 +461,23 @@ export class UsersController {
   @Post('login')
   async login(@Body() loginDto: LoginUserDto) {
     return this.usersService.loginUser(loginDto);
+  }
+
+  @Post('send-login-otp')
+  async sendLoginOtp(
+    @Body('target') target: string,
+    @Body('type') type: 'email' | 'phone',
+  ) {
+    if (!target || !type) {
+      throw new BadRequestException('Target and type are required');
+    }
+
+    return this.usersService.sendLoginOtp(target, type);
+  }
+
+  @Post('google-auth')
+  async googleAuth(@Body() googleAuthDto: GoogleAuthDto) {
+    return this.usersService.googleAuth(googleAuthDto);
   }
 
   @Get('me/profile-picture')

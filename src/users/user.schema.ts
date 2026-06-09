@@ -32,8 +32,8 @@ export class User {
   @Prop({ nullable: true, unique: true })
   phone: string;
 
-  @Prop({ required: true })
-  password: string;
+  @Prop({ required: false })
+  password?: string;
 
   @Prop({
     required: true,

@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class SignUpUserDto {
   @IsString()
@@ -10,8 +10,8 @@ export class SignUpUserDto {
   type: string;
 
   @IsString()
-  @IsNotEmpty()
-  password: string;
+  @IsOptional()
+  password?: string;
 }
 
 export class LoginUserDto {
@@ -24,6 +24,16 @@ export class LoginUserDto {
   type: string;
 
   @IsString()
+  @IsOptional()
+  password?: string;
+}
+
+export class GoogleAuthDto {
+  @IsEmail()
   @IsNotEmpty()
-  password: string;
+  email: string;
+
+  @IsString()
+  @IsOptional()
+  name?: string;
 }
