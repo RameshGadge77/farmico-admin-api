@@ -1635,7 +1635,9 @@ export class DealRoomService {
 
     return {
       success: true,
-      data: data.map((room) => this.enrichDealRoomView(room as DealRoom)),
+      data: data.map((room) =>
+        this.enrichDealRoomView(room as unknown as DealRoom),
+      ),
     };
   }
 

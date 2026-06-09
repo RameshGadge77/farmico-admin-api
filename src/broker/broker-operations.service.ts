@@ -784,19 +784,19 @@ export class BrokerOperationsService {
 
     for (const room of rooms) {
       const brokerInviteStatus = this.getBrokerInviteStatus(
-        room as DealRoom,
+        room as unknown as DealRoom,
         brokerUserId,
       );
       if (brokerInviteStatus === DealRoomParticipantStatus.REJECTED) continue;
 
       const commissionSides = this.getBrokerCommissionSides(
-        room as DealRoom,
+        room as unknown as DealRoom,
         brokerUserId,
       );
       const rows = (commissionSides.length > 0 ? commissionSides : [null]).map(
         (side) =>
           this.resolveCommissionForBroker(
-            room as DealRoom,
+            room as unknown as DealRoom,
             brokerUserId,
             defaultRate,
             side,
@@ -966,7 +966,7 @@ export class BrokerOperationsService {
     const defaultRate = profile?.defaultCommissionRatePercent ?? 1;
 
     let data: any[] = rooms.map((r) =>
-      this.mapDealCard(r as DealRoom, brokerUserId, defaultRate),
+      this.mapDealCard(r as unknown as DealRoom, brokerUserId, defaultRate),
     );
     const roomOrderIds = new Set<string>();
     for (const room of rooms) {
@@ -1008,7 +1008,10 @@ export class BrokerOperationsService {
         : orderAssignments
             .filter((order) => !roomOrderIds.has(order._id.toString()))
             .map((order) =>
-              this.mapOrderAssignmentCard(order as Order, defaultRate),
+              this.mapOrderAssignmentCard(
+                order as unknown as Order,
+                defaultRate,
+              ),
             );
 
     if (query.filter === 'pending_acceptance') {
@@ -1081,7 +1084,11 @@ export class BrokerOperationsService {
     const defaultRate = profile?.defaultCommissionRatePercent ?? 1;
 
     let data = rooms.map((r) => {
-      const card = this.mapDealCard(r as DealRoom, brokerUserId, defaultRate);
+      const card = this.mapDealCard(
+        r as unknown as DealRoom,
+        brokerUserId,
+        defaultRate,
+      );
       return {
         ...card,
         closedDate: r.closedAt ?? (r as { updatedAt?: Date }).updatedAt,
@@ -1151,20 +1158,20 @@ export class BrokerOperationsService {
 
     const deals = rooms.flatMap((room) => {
       const sides = this.getBrokerCommissionSides(
-        room as DealRoom,
+        room as unknown as DealRoom,
         brokerUserId,
       );
       const cardSides: Array<BrokerDealSide | null> =
         sides.length > 0 ? sides : [null];
       return cardSides.map((side) => {
         const sideRow = this.resolveCommissionForBroker(
-          room as DealRoom,
+          room as unknown as DealRoom,
           brokerUserId,
           rate,
           side,
         );
         const amount = sideRow.amount;
-        const tradeValue = this.dealValue(room as DealRoom);
+        const tradeValue = this.dealValue(room as unknown as DealRoom);
 
         if (
           sideRow.brokerAccepted &&
@@ -1204,12 +1211,12 @@ export class BrokerOperationsService {
           paymentStatus: sideRow.paymentStatus,
           trigger: sideRow.trigger,
           brokerSide: this.brokerSideLabel(
-            room as DealRoom,
+            room as unknown as DealRoom,
             brokerUserId,
             side,
           ),
           brokerInviteStatus: this.getBrokerInviteStatus(
-            room as DealRoom,
+            room as unknown as DealRoom,
             brokerUserId,
           ),
           sideCompletion: sideRow.sideCompletion,
@@ -1267,7 +1274,7 @@ export class BrokerOperationsService {
     for (const room of rooms) {
       const code = room.dealCode ?? room._id.toString();
       const brokerInviteStatus = this.getBrokerInviteStatus(
-        room as DealRoom,
+        room as unknown as DealRoom,
         brokerUserId,
       );
 
@@ -1282,7 +1289,7 @@ export class BrokerOperationsService {
       }
 
       const row = this.resolveCommissionForBroker(
-        room as DealRoom,
+        room as unknown as DealRoom,
         brokerUserId,
         1,
       );
