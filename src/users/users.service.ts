@@ -1042,54 +1042,54 @@ export class UsersService {
     };
   }
 
-  async sendLoginOtp(target: string, type: 'email' | 'phone') {
-    console.log('sendLoginOtp called with:', { target, type });
+  // async sendLoginOtp(target: string, type: 'email' | 'phone') {
+  //   console.log('sendLoginOtp called with:', { target, type });
 
-    if (!target || target.trim() === '') {
-      throw new BadRequestException('Target email/phone cannot be empty');
-    }
+  //   if (!target || target.trim() === '') {
+  //     throw new BadRequestException('Target email/phone cannot be empty');
+  //   }
 
-    const normalizedTarget =
-      type === 'email' ? target.trim().toLowerCase() : target.trim();
-    const user = await this.userModel.findOne({ [type]: normalizedTarget });
+  //   const normalizedTarget =
+  //     type === 'email' ? target.trim().toLowerCase() : target.trim();
+  //   const user = await this.userModel.findOne({ [type]: normalizedTarget });
 
-    if (!user) {
-      return {
-        success: false,
-        userExists: false,
-        message: 'User Does Not Exists!',
-      };
-    }
+  //   if (!user) {
+  //     return {
+  //       success: false,
+  //       userExists: false,
+  //       message: 'User Does Not Exists!',
+  //     };
+  //   }
 
-    if (user.status === 'rejected') {
-      return {
-        success: false,
-        userExists: true,
-        message: 'Your account has been rejected. Please contact support.',
-      };
-    }
+  //   if (user.status === 'rejected') {
+  //     return {
+  //       success: false,
+  //       userExists: true,
+  //       message: 'Your account has been rejected. Please contact support.',
+  //     };
+  //   }
 
-    const otp = this.generateOtp(6);
-    console.log(`Generated login OTP for ${type} ${normalizedTarget}: ${otp}`);
+  //   const otp = this.generateOtp(6);
+  //   console.log(`Generated login OTP for ${type} ${normalizedTarget}: ${otp}`);
 
-    if (type === 'email') {
-      await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
-        to: normalizedTarget,
-        subject: 'Your Login OTP Code',
-        text: `Your OTP is ${otp}. It expires in 5 minutes.`,
-      });
-      console.log(`Login OTP sent to email: ${normalizedTarget}`);
-    } else if (type === 'phone') {
-      await this.sendPhoneOtpViaMsg91(normalizedTarget, otp);
-      console.log(`Login OTP sent to phone: ${normalizedTarget}`);
-    } else {
-      throw new BadRequestException('Invalid OTP target type');
-    }
+  //   if (type === 'email') {
+  //     await this.transporter.sendMail({
+  //       from: process.env.EMAIL_USER,
+  //       to: normalizedTarget,
+  //       subject: 'Your Login OTP Code',
+  //       text: `Your OTP is ${otp}. It expires in 5 minutes.`,
+  //     });
+  //     console.log(`Login OTP sent to email: ${normalizedTarget}`);
+  //   } else if (type === 'phone') {
+  //     await this.sendPhoneOtpViaMsg91(normalizedTarget, otp);
+  //     console.log(`Login OTP sent to phone: ${normalizedTarget}`);
+  //   } else {
+  //     throw new BadRequestException('Invalid OTP target type');
+  //   }
 
-    // For demo/testing: return OTP (remove in production)
-    return { success: true, otp, userExists: true };
-  }
+  //   // For demo/testing: return OTP (remove in production)
+  //   return { success: true, otp, userExists: true };
+  // }
 
   async sendOtpForReceipt(target: string, type = 'phone') {
     const otp = this.generateOtp(6);

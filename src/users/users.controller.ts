@@ -412,18 +412,18 @@ export class UsersController {
     return this.usersService.sendOtpForgotPassword(target, type);
   }
 
-  @Post('send-login-otp')
-  async sendLoginOtp(
-    @Body('target') target: string, // email or phone number
-    @Body('type') type: 'email' | 'phone',
-  ) {
-    if (!target || !type) {
-      throw new BadRequestException('Target and type are required');
-    }
+  // @Post('send-login-otp')
+  // async sendLoginOtp(
+  //   @Body('target') target: string, // email or phone number
+  //   @Body('type') type: 'email' | 'phone',
+  // ) {
+  //   if (!target || !type) {
+  //     throw new BadRequestException('Target and type are required');
+  //   }
 
-    console.log(`Received request to send login OTP to ${type}: ${target}`);
-    return this.usersService.sendLoginOtp(target, type);
-  }
+  //   console.log(`Received request to send login OTP to ${type}: ${target}`);
+  //   return this.usersService.sendLoginOtp(target, type);
+  // }
 
   @Post('verify-otp')
   async verifyOtp(
