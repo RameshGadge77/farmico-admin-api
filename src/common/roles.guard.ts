@@ -18,6 +18,15 @@ export class RolesGuard implements CanActivate {
     }
 
     const { user } = context.switchToHttp().getRequest();
-    return requiredRoles.some((role) => user.role === role);
+    const userRole = this.normalizeRole(user?.role);
+    return requiredRoles.some((role) => this.normalizeRole(role) === userRole);
+  }
+
+  private normalizeRole(role?: string): string | undefined {
+    if (role === 'super_admin') {
+      return Role.SUPER_ADMIN;
+    }
+
+    return role;
   }
 }

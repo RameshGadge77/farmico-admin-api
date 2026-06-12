@@ -1,4 +1,4 @@
-import { Injectable, Inject, forwardRef } from '@nestjs/common';
+﻿import { Injectable, Inject, forwardRef } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Order } from './order.schema';
@@ -62,7 +62,7 @@ export class MatchingService {
       recipientId: order.userId.toString(),
       recipientModel,
       title: 'Order Placed',
-      message: `Your order has been placed successfully for ${order.quantity} ${order.symbol}${order.price ? ` @ $${order.price}` : ''}.`,
+      message: `Your order has been placed successfully for ${order.quantity} ${order.symbol}${order.price ? ` @ ₹${order.price}` : ''}.`,
       type: NotificationType.SUCCESS,
       channels: ['in_app', 'push'],
       metadata: {
@@ -132,7 +132,7 @@ export class MatchingService {
           recipientId: userId,
           recipientModel: 'User' as const,
           title: 'Price Dropped',
-          message: `Price dropped for ${productName} from $${previousPrice.toFixed(2)} to $${currentPrice.toFixed(2)}.`,
+          message: `Price dropped for ${productName} from ₹${previousPrice.toFixed(2)} to ₹${currentPrice.toFixed(2)}.`,
           type: NotificationType.INFO,
           metadata: {
             skuId: activeSku.skuId,
@@ -161,7 +161,7 @@ export class MatchingService {
   }
 
   async placeOrder(orderDto: CreateOrderDto) {
-    console.log('🛎️ New order received:', {
+    console.log('ðŸ›Žï¸ New order received:', {
       type: orderDto.orderType,
       side: orderDto.side,
       price: orderDto.price,
@@ -173,11 +173,11 @@ export class MatchingService {
 
     // Validate market order
     if (orderDto.orderType === 'MARKET' && orderDto.price) {
-      console.warn('❌ Invalid market order: price should not be specified');
+      console.warn('âŒ Invalid market order: price should not be specified');
       throw new Error('Market orders should not specify a price');
     }
     if (orderDto.orderType === 'LIMIT' && !orderDto.price) {
-      console.warn('❌ Invalid limit order: price is required');
+      console.warn('âŒ Invalid limit order: price is required');
       throw new Error('Limit orders must specify a price');
     }
 
@@ -209,7 +209,7 @@ export class MatchingService {
           orderDto.userId,
         );
         throw new Error(
-          `Insufficient funds. Required: $${totalCost.toFixed(2)}, Available: $${fundDetails.availableFunds.toFixed(2)}`,
+          `Insufficient funds. Required: ₹${totalCost.toFixed(2)}, Available: ₹${fundDetails.availableFunds.toFixed(2)}`,
         );
       }
     }
@@ -328,7 +328,7 @@ export class MatchingService {
         orderDto.userId,
         totalCost,
         order._id.toString(),
-        `Funds reserved for buy order: ${orderDto.quantity} units @ $${orderDto.price}`,
+        `Funds reserved for buy order: ${orderDto.quantity} kg @ ₹${orderDto.price}`,
       );
     }
 
@@ -381,7 +381,7 @@ export class MatchingService {
     symbol: string,
     side: 'BUY' | 'SELL',
   ): Promise<number | null> {
-    console.log('🔍 Checking market price:', {
+    console.log('ðŸ” Checking market price:', {
       symbol,
       side,
       timestamp: new Date().toISOString(),
@@ -393,7 +393,7 @@ export class MatchingService {
 
     const lastTradedPrice = await OrderBookManager.getLastTradedPrice(symbol);
     if (lastTradedPrice !== null) {
-      console.log('📈 Market price (LTP) result:', {
+      console.log('ðŸ“ˆ Market price (LTP) result:', {
         symbol,
         requestedSide: side,
         price: lastTradedPrice,
@@ -409,7 +409,7 @@ export class MatchingService {
     );
 
     const price = bestOpposite ? bestOpposite.price : null;
-    console.log('📊 Market price result:', {
+    console.log('ðŸ“Š Market price result:', {
       symbol,
       requestedSide: side,
       matchingSide: oppositeSide,
@@ -510,7 +510,7 @@ export class MatchingService {
     quantity: number,
   ) {
     try {
-      console.log('🤝 Executing trade:', {
+      console.log('ðŸ¤ Executing trade:', {
         buyOrderId: buyOrder?._id,
         sellOrderId: sellOrder?._id,
         price,
@@ -520,7 +520,7 @@ export class MatchingService {
 
       // Add validation to prevent null order issues
       if (!buyOrder || !sellOrder) {
-        console.error('❌ CRITICAL ERROR: null order passed to executeTrade', {
+        console.error('âŒ CRITICAL ERROR: null order passed to executeTrade', {
           buyOrder: buyOrder
             ? {
                 id: buyOrder._id,
@@ -575,11 +575,11 @@ export class MatchingService {
       // Process fund spending for the buyer
       try {
         const tradeCost = price * quantity;
-        console.log('💰 Processing payment:', {
+        console.log('ðŸ’° Processing payment:', {
           tradeId: trade._id.toString(),
           buyer: actualBuyOrder.userId.toString(),
           amount: tradeCost,
-          details: `${quantity} units @ $${price}`,
+          details: `${quantity} kg @ ₹${price}`,
           timestamp: new Date().toISOString(),
         });
 
@@ -587,12 +587,12 @@ export class MatchingService {
           actualBuyOrder.userId.toString(),
           tradeCost,
           trade._id.toString(),
-          `Trade executed: ${quantity} units @ $${price}`,
+          `Trade executed: ${quantity} kg @ ₹${price}`,
         );
 
-        console.log('✅ Payment processed successfully');
+        console.log('âœ… Payment processed successfully');
       } catch (error) {
-        console.error('❌ Payment processing failed:', {
+        console.error('âŒ Payment processing failed:', {
           error: error.message,
           tradeId: trade._id.toString(),
           buyer: actualBuyOrder.userId.toString(),
@@ -622,7 +622,7 @@ export class MatchingService {
           orderPrice: price,
           orderQuantity: quantity,
           amount: tradeCost,
-          description: `Order filled: ${quantity} units @ $${price}`,
+          description: `Order filled: ${quantity} kg @ ₹${price}`,
         });
       } catch (error) {
         console.error('Failed to log order filled transaction:', error);
@@ -646,7 +646,7 @@ export class MatchingService {
             recipientId: actualBuyOrder.userId.toString(),
             recipientModel: buyerModel,
             title: 'Order Matched',
-            message: `Your order has been matched with a seller for ${quantity} ${trade.symbol} @ $${price} (Total: $${tradeValue.toFixed(
+            message: `Your order has been matched with a seller for ${quantity} ${trade.symbol} @ ₹${price} (Total: ₹${tradeValue.toFixed(
               2,
             )}).`,
             type: NotificationType.SUCCESS,
@@ -675,7 +675,7 @@ export class MatchingService {
             recipientId: actualSellOrder.userId.toString(),
             recipientModel: sellerModel,
             title: 'Order Matched',
-            message: `Your order has been matched with a buyer for ${quantity} ${trade.symbol} @ $${price} (Total: $${tradeValue.toFixed(
+            message: `Your order has been matched with a buyer for ${quantity} ${trade.symbol} @ ₹${price} (Total: ₹${tradeValue.toFixed(
               2,
             )}).`,
             type: NotificationType.SUCCESS,
@@ -741,7 +741,7 @@ export class MatchingService {
       // Confirm the sale: listing-based (onOrderFilled) or legacy (confirmSale)
       let storageAllocations: any[] = [];
       try {
-        console.log('📦 Processing inventory transfer:', {
+        console.log('ðŸ“¦ Processing inventory transfer:', {
           tradeId: trade._id.toString(),
           seller: actualSellOrder.userId.toString(),
           productId: actualSellOrder.productId.toString(),
@@ -774,7 +774,7 @@ export class MatchingService {
           );
         }
 
-        console.log('✅ Inventory transfer completed:', {
+        console.log('âœ… Inventory transfer completed:', {
           tradeId: trade._id.toString(),
           storageCount: storageAllocations.length,
           allocations: storageAllocations.map((alloc) => ({
@@ -784,7 +784,7 @@ export class MatchingService {
           timestamp: new Date().toISOString(),
         });
       } catch (error) {
-        console.error('❌ Inventory transfer failed:', {
+        console.error('âŒ Inventory transfer failed:', {
           error: error.message,
           tradeId: trade._id.toString(),
           seller: actualSellOrder.userId.toString(),
@@ -830,7 +830,7 @@ export class MatchingService {
               allocation.storageUnitId,
             );
 
-            console.log('📦 Storage unit details:', {
+            console.log('ðŸ“¦ Storage unit details:', {
               id: storageUnit._id,
               storeId: storageUnit.storeId,
               location: storageUnit.address.city,
@@ -861,14 +861,14 @@ export class MatchingService {
 
             await this.atomicOrderService.createFromTrade(atomicOrderData);
             console.log(
-              `✅ Atomic order created for ${allocation.quantity} units from storage ${storageUnit.storeId} in ${storageUnit.address.city}`,
+              `âœ… Atomic order created for ${allocation.quantity} kg from storage ${storageUnit.storeId} in ${storageUnit.address.city}`,
             );
           }
         } else {
           // Fallback to single atomic order if no storage allocations
           // Attempt to find default storage unit for the seller
           console.warn(
-            '⚠️ No storage allocations found, attempting to find default storage...',
+            'âš ï¸ No storage allocations found, attempting to find default storage...',
           );
 
           const storageUnitId =
@@ -879,7 +879,7 @@ export class MatchingService {
             storageUnit = await this.storageUnitService.findOne(storageUnitId);
           } catch (error) {
             console.warn(
-              `❌ Could not find storage unit ${storageUnitId}, using fallback values`,
+              `âŒ Could not find storage unit ${storageUnitId}, using fallback values`,
             );
             storageUnit = {
               _id: 'default',
@@ -915,12 +915,12 @@ export class MatchingService {
 
           await this.atomicOrderService.createFromTrade(atomicOrderData);
           console.log(
-            `✅ Fallback atomic order created for trade ${trade._id} - Storage: ${storageUnit}`,
+            `âœ… Fallback atomic order created for trade ${trade._id} - Storage: ${storageUnit}`,
           );
         }
       } catch (error) {
         console.warn(
-          `❌ Failed to create atomic order(s) for trade ${trade._id}:`,
+          `âŒ Failed to create atomic order(s) for trade ${trade._id}:`,
           error.message,
         );
         // Don't throw - atomic order creation failure shouldn't break trade execution
@@ -948,7 +948,7 @@ export class MatchingService {
 
             await this.orderStatusService.createFromTrade(orderStatusData);
             console.log(
-              `✅ Order status flow created for ${allocation.quantity} units from storage ${allocation.storageUnitId}`,
+              `âœ… Order status flow created for ${allocation.quantity} kg from storage ${allocation.storageUnitId}`,
             );
           }
         } else {
@@ -970,12 +970,12 @@ export class MatchingService {
 
           await this.orderStatusService.createFromTrade(orderStatusData);
           console.log(
-            `✅ Order status flow created for fallback case - trade ${trade._id}`,
+            `âœ… Order status flow created for fallback case - trade ${trade._id}`,
           );
         }
       } catch (error) {
         console.warn(
-          `❌ Failed to create order status flow(s) for trade ${trade._id}:`,
+          `âŒ Failed to create order status flow(s) for trade ${trade._id}:`,
           error.message,
         );
         // Don't throw - order status creation failure shouldn't break trade execution
@@ -1004,15 +1004,15 @@ export class MatchingService {
     console.log(`MATCH LOCK ACQUIRED for symbol: ${symbol}`);
 
     try {
-      console.log(`🔄 MATCH STARTED for symbol: ${symbol}`);
+      console.log(`ðŸ”„ MATCH STARTED for symbol: ${symbol}`);
 
       // Circuit breaker - disable matching if issues detected
       if (!this.matchingEnabled) {
-        console.log('❌ Matching engine disabled - skipping match for', symbol);
+        console.log('âŒ Matching engine disabled - skipping match for', symbol);
         return;
       }
 
-      console.log('✅ Matching engine is enabled, proceeding...');
+      console.log('âœ… Matching engine is enabled, proceeding...');
 
       // This method handles limit order matching
       let iterations = 0;
@@ -1020,7 +1020,7 @@ export class MatchingService {
       while (true) {
         iterations++;
 
-        console.log(`🔍 Match iteration ${iterations} for ${symbol}...`);
+        console.log(`ðŸ” Match iteration ${iterations} for ${symbol}...`);
 
         const bestBuy = await OrderBookManager.getTopOrder(symbol, 'BUY');
         const bestSell = await OrderBookManager.getTopOrder(symbol, 'SELL');
@@ -1137,7 +1137,7 @@ export class MatchingService {
       }
 
       console.log(
-        `🏁 MATCH COMPLETED for ${symbol} after ${iterations} iterations`,
+        `ðŸ MATCH COMPLETED for ${symbol} after ${iterations} iterations`,
       );
       console.log(
         `MATCH COMPLETED for ${symbol} after ${iterations} iterations`,
@@ -1197,7 +1197,7 @@ export class MatchingService {
     // Remove from orderbook
     await OrderBookManager.removeOrder(order);
 
-    // If it's a sell order with remaining quantity, return quantity to listing (release listedQuantity → availableUnits)
+    // If it's a sell order with remaining quantity, return quantity to listing (release listedQuantity â†’ availableUnits)
     if (
       order.side === 'SELL' &&
       order.remainingQuantity > 0 &&
@@ -1402,7 +1402,7 @@ export class MatchingService {
           }
         }
         throw new Error(
-          `Insufficient available units / inventory: ${error.message}`,
+          `Insufficient available kg / inventory: ${error.message}`,
         );
       }
     }

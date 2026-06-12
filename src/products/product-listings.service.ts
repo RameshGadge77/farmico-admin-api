@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ConflictException,
   Inject,
   forwardRef,
 } from '@nestjs/common';
@@ -262,7 +263,7 @@ export class ProductListingsService {
       recipientId: sellerId,
       recipientModel: sellerModel,
       title: 'Inventory Added',
-      message: `New inventory added successfully for ${productName}. ${quantity} units are now available.`,
+      message: `New inventory added successfully for ${productName}. ${quantity} kg are now available.`,
       type: NotificationType.SUCCESS,
       channels: ['in_app', 'push'],
       metadata: {
@@ -294,7 +295,7 @@ export class ProductListingsService {
 
     if (availableUnits < product.lowestTradeableUnit) {
       throw new BadRequestException(
-        `Available units must be at least ${product.lowestTradeableUnit} (product's lowest tradeable unit)`,
+        `Available kg must be at least ${product.lowestTradeableUnit} (product's lowest tradeable kg)`,
       );
     }
   }
@@ -357,7 +358,7 @@ export class ProductListingsService {
       throw new Error(`Invalid sellerId: ${sellerId}`);
     }
 
-    // Validate available units against product's lowest tradeable unit
+    // Validate available units against product's lowest tradeable kg
     await this.validateAvailableUnits(
       new Types.ObjectId(createListingDto.productId),
       createListingDto.availableUnits,
@@ -467,7 +468,7 @@ export class ProductListingsService {
         productListingId: savedListing._id.toString(),
         amount: 0, // Listings don't have a specific price
         quantity: createListingDto.availableUnits,
-        description: `Listed ${createListingDto.availableUnits} units of product`,
+        description: `Listed ${createListingDto.availableUnits} kg of product`,
       });
     } catch (error) {
       console.error('Failed to log commodity listing transaction:', error);
@@ -476,7 +477,7 @@ export class ProductListingsService {
 
     const populatedListing = await this.listingModel
       .findById(savedListing._id)
-      .populate('productId', 'name category qualityType packagingType')
+      .populate('productId', 'name category qualityType packagingUnit')
       .exec();
 
     const listingObj = populatedListing.toObject();
@@ -563,7 +564,7 @@ export class ProductListingsService {
 
     if (listingQuantity > remainingQuantity) {
       throw new BadRequestException(
-        `Cannot list ${listingQuantity} units. Only ${remainingQuantity} units remaining (${currentlyListed} already listed from total ${receipt.totalQuantity})`,
+        `Cannot list ${listingQuantity} kg. Only ${remainingQuantity} kg remaining (${currentlyListed} already listed from total ${receipt.totalQuantity})`,
       );
     }
 
@@ -576,7 +577,7 @@ export class ProductListingsService {
       );
     }
 
-    // Validate listing quantity against product's lowest tradeable unit
+    // Validate listing quantity against product's lowest tradeable kg
     await this.validateAvailableUnits(firstItem.productId, listingQuantity);
 
     // Generate or retrieve SKU ID for this receipt (same SKU for all fragments)
@@ -637,7 +638,7 @@ export class ProductListingsService {
     // Populate the listing
     const populatedListing = await this.listingModel
       .findById(savedListing._id)
-      .populate('productId', 'name category qualityType packagingType')
+      .populate('productId', 'name category qualityType packagingUnit')
       .populate('storageUnit', 'name location city')
       .exec();
 
@@ -721,7 +722,7 @@ export class ProductListingsService {
 
     if (listingQuantity > remainingQuantity) {
       throw new BadRequestException(
-        `Cannot list ${listingQuantity} units. Only ${remainingQuantity} units remaining (${currentlyListed} already listed from total ${receipt.totalQuantity})`,
+        `Cannot list ${listingQuantity} kg. Only ${remainingQuantity} kg remaining (${currentlyListed} already listed from total ${receipt.totalQuantity})`,
       );
     }
 
@@ -734,7 +735,7 @@ export class ProductListingsService {
       );
     }
 
-    // Validate listing quantity against product's lowest tradeable unit
+    // Validate listing quantity against product's lowest tradeable kg
     await this.validateAvailableUnits(firstItem.productId, listingQuantity);
 
     // Generate or retrieve SKU ID for this receipt (same SKU for all fragments)
@@ -795,7 +796,7 @@ export class ProductListingsService {
     // Populate the listing
     const populatedListing = await this.listingModel
       .findById(savedListing._id)
-      .populate('productId', 'name category qualityType packagingType')
+      .populate('productId', 'name category qualityType packagingUnit')
       .populate('storageUnit', 'name location city')
       .exec();
 
@@ -855,7 +856,7 @@ export class ProductListingsService {
     if (category) query['productId.category'] = new Types.ObjectId(category);
     if (grade) query['productId.qualityType'] = new Types.ObjectId(grade);
     if (packagingType)
-      query['productId.packagingType'] = new Types.ObjectId(packagingType);
+      query['productId.packagingUnit'] = new Types.ObjectId(packagingType);
 
     // Price range filter
     if (minPrice !== undefined || maxPrice !== undefined) {
@@ -883,12 +884,12 @@ export class ProductListingsService {
       .find(query)
       .populate({
         path: 'productId',
-        select: 'sku name category commodity qualityType packagingType',
+        select: 'sku name category commodity qualityType packagingUnit',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
           { path: 'qualityType', select: 'name value' },
-          { path: 'packagingType', select: 'name value' },
+          { path: 'packagingUnit', select: 'name value defaultQuantity type' },
         ],
       })
       .populate({
@@ -992,12 +993,12 @@ export class ProductListingsService {
       .find(query)
       .populate({
         path: 'productId',
-        select: 'sku name category commodity qualityType packagingType',
+        select: 'sku name category commodity qualityType packagingUnit',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
           { path: 'qualityType', select: 'name value' },
-          // { path: 'packagingType', select: 'name value' },
+          { path: 'packagingUnit', select: 'name value defaultQuantity type' },
         ],
       })
       .populate({
@@ -1036,7 +1037,17 @@ export class ProductListingsService {
         productId: new Types.ObjectId(productId),
         status: 'active',
       })
-      .populate('productId', 'name category qualityType packagingType')
+      .populate({
+        path: 'productId',
+        select: 'name category commodity qualityType packagingUnit',
+        populate: [
+          { path: 'commodity', select: 'name' },
+          { path: 'category', select: 'name value' },
+          { path: 'qualityType', select: 'name value' },
+          { path: 'packagingUnit', select: 'name value' },
+        ],
+      })
+      .populate('storageUnit', 'name location address')
       .sort({ createdAt: -1 })
       .exec();
 
@@ -1079,7 +1090,7 @@ export class ProductListingsService {
 
     const listings = await this.listingModel
       .find(query)
-      .populate('productId', 'name category qualityType packagingType')
+      .populate('productId', 'name category qualityType packagingUnit')
       .sort({ createdAt: -1 })
       .exec();
 
@@ -1101,7 +1112,7 @@ export class ProductListingsService {
       .populate({
         path: 'productId',
         select:
-          'name description lowestTradeableUnit commodity packagingUnit category qualityType',
+          'name description lowestTradeableUnit validity commodity packagingUnit category qualityType',
         populate: [
           {
             path: 'commodity',
@@ -1164,7 +1175,7 @@ export class ProductListingsService {
       .populate({
         path: 'productId',
         select:
-          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1182,7 +1193,7 @@ export class ProductListingsService {
               {
                 path: 'productId',
                 select:
-                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1201,7 +1212,7 @@ export class ProductListingsService {
           {
             path: 'productId',
             select:
-              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1255,7 +1266,7 @@ export class ProductListingsService {
       .populate({
         path: 'productId',
         select:
-          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1273,7 +1284,7 @@ export class ProductListingsService {
               {
                 path: 'productId',
                 select:
-                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1292,7 +1303,7 @@ export class ProductListingsService {
           {
             path: 'productId',
             select:
-              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1352,7 +1363,7 @@ export class ProductListingsService {
       .populate({
         path: 'productId',
         select:
-          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1370,7 +1381,7 @@ export class ProductListingsService {
               {
                 path: 'productId',
                 select:
-                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1389,7 +1400,7 @@ export class ProductListingsService {
           {
             path: 'productId',
             select:
-              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1438,7 +1449,7 @@ export class ProductListingsService {
       .populate({
         path: 'productId',
         select:
-          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1456,7 +1467,7 @@ export class ProductListingsService {
               {
                 path: 'productId',
                 select:
-                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1475,7 +1486,7 @@ export class ProductListingsService {
           {
             path: 'productId',
             select:
-              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1524,7 +1535,7 @@ export class ProductListingsService {
       .populate({
         path: 'productId',
         select:
-          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1542,7 +1553,7 @@ export class ProductListingsService {
               {
                 path: 'productId',
                 select:
-                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1561,7 +1572,7 @@ export class ProductListingsService {
           {
             path: 'productId',
             select:
-              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1620,7 +1631,7 @@ export class ProductListingsService {
       .populate({
         path: 'productId',
         select:
-          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit images videos documents',
+          'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity images videos documents',
         populate: [
           { path: 'commodity', select: 'name' },
           { path: 'category', select: 'name value' },
@@ -1638,7 +1649,7 @@ export class ProductListingsService {
               {
                 path: 'productId',
                 select:
-                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+                  'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
                 populate: [
                   { path: 'commodity', select: 'name' },
                   { path: 'category', select: 'name value' },
@@ -1657,7 +1668,7 @@ export class ProductListingsService {
           {
             path: 'productId',
             select:
-              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit',
+              'name category commodity qualityType packagingUnit description createdBy lowestTradeableUnit validity',
             populate: [
               { path: 'commodity', select: 'name' },
               { path: 'category', select: 'name value' },
@@ -1852,7 +1863,7 @@ export class ProductListingsService {
           pricePerUnit: '$price',
           quantity: '$quantity',
           packagingLabel: {
-            $ifNull: [{ $arrayElemAt: ['$packagingUnit.name', 0] }, 'units'],
+            $ifNull: [{ $arrayElemAt: ['$packagingUnit.name', 0] }, 'kg'],
           },
           skuId: { $ifNull: ['$skuId', '$symbol', '$listing.skuId', ''] },
           listId: {
@@ -1917,7 +1928,7 @@ export class ProductListingsService {
       const packagingLabel =
         packaging?.defaultQuantity != null && packaging?.name
           ? `${packaging.defaultQuantity}/${packaging.name}`
-          : (t.packagingLabel ?? 'units');
+          : (t.packagingLabel ?? 'kg');
       return {
         tradeId: t.tradeId,
         sellOrderId: t.sellOrderId,
@@ -1927,7 +1938,7 @@ export class ProductListingsService {
         pricePerUnit: t.pricePerUnit ?? 0,
         quantityDetails: {
           value: t.quantity ?? 0,
-          unit: t.packagingLabel ?? 'units',
+          unit: t.packagingLabel ?? 'kg',
           packagingLabel,
         },
         packaging: packaging
@@ -2109,7 +2120,7 @@ export class ProductListingsService {
           },
           grade: { $ifNull: [{ $arrayElemAt: ['$qualityType.name', 0] }, ''] },
           packagingLabel: {
-            $ifNull: [{ $arrayElemAt: ['$packagingUnit.name', 0] }, 'units'],
+            $ifNull: [{ $arrayElemAt: ['$packagingUnit.name', 0] }, 'kg'],
           },
           skuId: { $ifNull: ['$skuId', '$symbol', '$listing.skuId', ''] },
           listId: {
@@ -2147,7 +2158,7 @@ export class ProductListingsService {
       const packagingLabel =
         packaging?.defaultQuantity != null && packaging?.name
           ? `${packaging.defaultQuantity}/${packaging.name}`
-          : (o.packagingLabel ?? 'units');
+          : (o.packagingLabel ?? 'kg');
       const price = o.price ?? 0;
       const quantity = o.quantity ?? 0;
       const filledQty = o.filledQuantity ?? 0;
@@ -2160,7 +2171,7 @@ export class ProductListingsService {
         pricePerUnit: price,
         quantityDetails: {
           value: quantity,
-          unit: o.packagingLabel ?? 'units',
+          unit: o.packagingLabel ?? 'kg',
           packagingLabel,
         },
         filledQuantity: filledQty,
@@ -3016,7 +3027,7 @@ export class ProductListingsService {
       throw new NotFoundException('Product listing not found');
     }
 
-    if (listing.seller.toString() !== userId) {
+    if (!userIsAdmin && listing.seller.toString() !== userId.toString()) {
       throw new ForbiddenException('You can only update your own listings');
     }
 
@@ -3094,7 +3105,7 @@ export class ProductListingsService {
 
     const updatedListing = await this.listingModel
       .findByIdAndUpdate(id, { $set: updateData }, { new: true })
-      .populate('productId', 'name category qualityType packagingType');
+      .populate('productId', 'name category qualityType packagingUnit');
 
     const listingObj = updatedListing.toObject();
     await this.populateSeller(listingObj);
@@ -3116,14 +3127,17 @@ export class ProductListingsService {
         },
         { new: true },
       )
-      .populate('seller', 'name email')
       .exec();
 
     if (!listing) {
       throw new NotFoundException('Product listing not found');
     }
 
-    return listing;
+    const listingObj = listing.toObject();
+    await this.populateSeller(listingObj);
+    await this.populateCreatedBy(listingObj);
+
+    return listingObj;
   }
 
   async unbanListing(id: string): Promise<ProductListing> {
@@ -3136,14 +3150,17 @@ export class ProductListingsService {
         },
         { new: true },
       )
-      .populate('seller', 'name email')
       .exec();
 
     if (!listing) {
       throw new NotFoundException('Product listing not found');
     }
 
-    return listing;
+    const listingObj = listing.toObject();
+    await this.populateSeller(listingObj);
+    await this.populateCreatedBy(listingObj);
+
+    return listingObj;
   }
 
   async uploadMedia(
@@ -3229,7 +3246,7 @@ export class ProductListingsService {
 
     const updatedListing = await this.listingModel
       .findByIdAndUpdate(id, { $set: updateData }, { new: true })
-      .populate('productId', 'name category qualityType packagingType');
+      .populate('productId', 'name category qualityType packagingUnit');
 
     const listingObj = updatedListing.toObject();
     await this.populateSeller(listingObj);
@@ -3291,7 +3308,7 @@ export class ProductListingsService {
         },
         { new: true },
       )
-      .populate('productId', 'name category qualityType packagingType')
+      .populate('productId', 'name category qualityType packagingUnit')
       .exec();
 
     const listingObj = updatedListing.toObject();
@@ -3358,7 +3375,7 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingType')
+      .populate('productId', 'name category qualityType packagingUnit')
       .populate('storageUnit', 'name location city')
       .populate('approvedBy', 'email name')
       .exec();
@@ -3395,22 +3412,26 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingType')
+      .populate('productId', 'name category qualityType packagingUnit')
       .populate('storageUnit', 'name location city')
       .exec();
   }
 
   async getCounts() {
-    const [total, lowStock, active] = await Promise.all([
+    const [total, lowStock, active, pending] = await Promise.all([
       this.listingModel.countDocuments(),
       this.listingModel.countDocuments({ availableUnits: { $lt: 10 } }),
       this.listingModel.countDocuments({ status: 'active' }),
+      this.listingModel.countDocuments({
+        approvalStage: { $in: ['pending_stage1', 'pending_stage2'] },
+      }),
     ]);
     return {
       total,
       lowStock,
       inStock: total - lowStock,
       active,
+      pending,
       inactive: total - active,
     };
   }
@@ -3476,9 +3497,22 @@ export class ProductListingsService {
       throw new BadRequestException('Quantity must be greater than 0');
     }
 
+    const existingPendingListing = await this.listingModel
+      .exists({
+        seller: new Types.ObjectId(sellerId),
+        approvalStage: { $in: ['pending_stage1', 'pending_stage2'] },
+      })
+      .exec();
+
+    if (existingPendingListing) {
+      throw new ConflictException(
+        'you have a pending listing approval, please try after sometime',
+      );
+    }
+
     const sku = await this.skuModel
       .findOne({ skuId })
-      .select('skuId productId storageUnit receiptId status')
+      .select('skuId productId storageUnit receiptId status bestBefore')
       .exec();
 
     console.log('Found SKU:', sku);
@@ -3519,7 +3553,7 @@ export class ProductListingsService {
       );
     }
 
-    // Validate listing quantity against product's lowest tradeable unit
+    // Validate listing quantity against product's lowest tradeable kg
     await this.validateAvailableUnits(resolvedProductObjectId, safeQuantity);
 
     // Create listing with Stage 1 approval status
@@ -3532,6 +3566,7 @@ export class ProductListingsService {
       availableUnits: safeQuantity,
       listedQuantity: 0,
       soldQuantity: 0,
+      ...(sku.bestBefore ? { bestBefore: sku.bestBefore } : {}),
       seller: new Types.ObjectId(sellerId),
       createdBy: new Types.ObjectId(sellerId),
       approvalStage: 'pending_stage1',
@@ -3927,7 +3962,7 @@ export class ProductListingsService {
         );
         syncedCount++;
         console.log(
-          `Synced inventory for listing ${listing._id}: ${listing.availableUnits} units`,
+          `Synced inventory for listing ${listing._id}: ${listing.availableUnits} kg`,
         );
       } catch (error) {
         errors.push({
@@ -3985,7 +4020,7 @@ export class ProductListingsService {
         );
         inventoryUpdated = true;
         console.log(
-          `Synced inventory for listing ${listing._id}: ${listing.availableUnits} units`,
+          `Synced inventory for listing ${listing._id}: ${listing.availableUnits} kg`,
         );
       } catch (error) {
         console.error(`Error syncing listing ${listing._id}:`, error);
@@ -4092,7 +4127,7 @@ export class ProductListingsService {
   }> {
     const userObjectId = new Types.ObjectId(userId);
 
-    // Query for available listings (active, with units > 0)
+    // Query for available listings (active, with kg > 0)
     const availableListingsQuery = {
       seller: userObjectId,
       status: 'active',

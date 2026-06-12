@@ -15,6 +15,9 @@ export class SKU extends Document {
   @Prop({ type: String, required: false })
   brandName?: string; // Optional brand name
 
+  @Prop({ type: Date, required: false })
+  bestBefore?: Date; // Expiry date carried forward to product listings
+
   @Prop({ type: Types.ObjectId, ref: 'StorageUnit', required: true })
   storageUnit: Types.ObjectId; // Storage location for this SKU
 

@@ -333,7 +333,7 @@ export class ProductListingsController {
     // Users can only access their own count unless they're admin
     if (req.user.role === Role.USER && req.user._id !== userId) {
       throw new ForbiddenException(
-        'You can only access your own available units sum',
+        'You can only access your own available kg sum',
       );
     }
 

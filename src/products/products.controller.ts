@@ -180,4 +180,14 @@ export class ProductsController {
   async getSKUById(@Param('skuId') skuId: string) {
     return this.productsService.getSKUById(skuId);
   }
+
+  /**
+   * Soft-delete a SKU by marking it inactive
+   */
+  @Delete('admin/skus/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async deactivateSKU(@Param('id') id: string) {
+    return this.productsService.deactivateSKU(id);
+  }
 }

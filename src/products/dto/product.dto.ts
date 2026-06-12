@@ -7,7 +7,7 @@ import {
   IsMongoId,
   IsArray,
   IsUrl,
-  Matches,
+  IsDateString,
 } from 'class-validator';
 import { PaginationDto } from '../../common/pagination.dto';
 import { Transform } from 'class-transformer';
@@ -178,4 +178,8 @@ export class CreateSKUDto {
   @IsString()
   @IsOptional()
   brandName?: string;
+
+  @IsDateString()
+  @IsOptional()
+  bestBefore?: string;
 }

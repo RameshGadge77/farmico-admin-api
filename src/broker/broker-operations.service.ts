@@ -595,7 +595,7 @@ export class BrokerOperationsService {
       dealCode: room.dealCode ?? `D-${room._id.toString().slice(-4)}`,
       commodity: product?.name ?? room.symbol ?? '—',
       quantity: room.quantity,
-      quantityLabel: room.quantity ? `${room.quantity} units` : undefined,
+      quantityLabel: room.quantity ? `${room.quantity} kg` : undefined,
       brokerSide: this.brokerSideLabel(room, brokerUserId, currentSide),
       parties: `${seller?.companyName || seller?.fullName || seller?.name || 'Seller'} / ${buyer?.companyName || buyer?.fullName || buyer?.name || 'Buyer'}`,
       buyerName: buyer?.fullName || buyer?.name,
@@ -634,12 +634,12 @@ export class BrokerOperationsService {
 
   private formatInr(amount: number) {
     if (amount >= 100000) {
-      return `Rs ${(amount / 100000).toFixed(1)}L`;
+      return `₹${(amount / 100000).toFixed(1)}L`;
     }
     if (amount >= 1000) {
-      return `Rs ${(amount / 1000).toFixed(1)}K`;
+      return `₹${(amount / 1000).toFixed(1)}K`;
     }
-    return `Rs ${amount}`;
+    return `₹${amount}`;
   }
 
   private mapPartySummary(
@@ -709,7 +709,7 @@ export class BrokerOperationsService {
       commodity: product?.name ?? orderObj.symbol ?? '—',
       quantity: orderObj.quantity,
       quantityLabel: orderObj.quantity
-        ? `${orderObj.quantity} units`
+        ? `${orderObj.quantity} kg`
         : undefined,
       brokerSide: orderObj.side === 'BUY' ? 'Buyer-side' : 'Seller-side',
       parties: `${owner?.companyName || owner?.fullName || owner?.name || 'Order owner'} / Pending match`,

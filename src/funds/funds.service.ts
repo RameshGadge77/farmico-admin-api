@@ -159,11 +159,11 @@ export class FundsService {
     await fund.save();
 
     // console.log(
-    //   `💰 Approved $${amount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
+    //   `💰 Approved ₹${amount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
     // );
-    console.log(`   Previous approved: $${fund.approvedFunds - amount}`);
-    console.log(`   New approved balance: $${fund.approvedFunds}`);
-    console.log(`   New available balance: $${fund.availableFunds}`);
+    console.log(`   Previous approved: ₹${fund.approvedFunds - amount}`);
+    console.log(`   New approved balance: ₹${fund.approvedFunds}`);
+    console.log(`   New available balance: ₹${fund.availableFunds}`);
 
     return fund;
   }
@@ -412,11 +412,11 @@ export class FundsService {
     await fund.save();
 
     // console.log(
-    //   `🔒 Reserved $${amount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
+    //   `🔒 Reserved ₹${amount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
     // );
     console.log(`   Order ID: ${orderId}`);
-    console.log(`   New available balance: $${fund.availableFunds}`);
-    console.log(`   New reserved balance: $${fund.reservedFunds}`);
+    console.log(`   New available balance: ₹${fund.availableFunds}`);
+    console.log(`   New reserved balance: ₹${fund.reservedFunds}`);
 
     return fund;
   }
@@ -447,11 +447,11 @@ export class FundsService {
     await fund.save();
 
     // console.log(
-    //   `🔓 Released $${amount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
+    //   `🔓 Released ₹${amount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
     // );
     console.log(`   Order ID: ${orderId}`);
-    console.log(`   New available balance: $${fund.availableFunds}`);
-    console.log(`   New reserved balance: $${fund.reservedFunds}`);
+    console.log(`   New available balance: ₹${fund.availableFunds}`);
+    console.log(`   New reserved balance: ₹${fund.reservedFunds}`);
 
     return fund;
   }
@@ -482,11 +482,11 @@ export class FundsService {
     await fund.save();
 
     // console.log(
-    //   `💸 Spent $${amount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
+    //   `💸 Spent ₹${amount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
     // );
     console.log(`   Trade ID: ${tradeId}`);
-    console.log(`   New reserved balance: $${fund.reservedFunds}`);
-    console.log(`   New total spent: $${fund.totalSpent}`);
+    console.log(`   New reserved balance: ₹${fund.reservedFunds}`);
+    console.log(`   New total spent: ₹${fund.totalSpent}`);
 
     return fund;
   }
@@ -522,7 +522,7 @@ export class FundsService {
     await fund.save();
 
     // console.log(
-    //   `⚖️ Set funds to $${newAmount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
+    //   `⚖️ Set funds to ₹${newAmount} for ${ownerModel.toLowerCase()}: ${fund.ownerName}`,
     // );
 
     return fund;
@@ -589,14 +589,14 @@ export class FundsService {
     const requesterName = user ? user.name : admin.name;
     const requesterModel: 'User' | 'Admin' = user ? 'User' : 'Admin';
     console.log(
-      `📝 Fund request created: $${requestFundsDto.amount} for ${requesterName}`,
+      `📝 Fund request created: ₹${requestFundsDto.amount} for ${requesterName}`,
     );
 
     await this.notificationsService.publishSafe({
       recipientId: userId,
       recipientModel: requesterModel,
       title: 'Balance Top-Up Requested',
-      message: `Your balance top-up request for $${requestFundsDto.amount.toFixed(2)} has been submitted and is pending approval.`,
+      message: `Your balance top-up request for ₹${requestFundsDto.amount.toFixed(2)} has been submitted and is pending approval.`,
       type: NotificationType.INFO,
       channels: ['in_app', 'push'],
       metadata: {
@@ -755,7 +755,7 @@ export class FundsService {
         recipientId,
         recipientModel: 'User',
         title: 'Balance Top-Up Approved',
-        message: `Your balance top-up request for $${fundRequest.requestedAmount.toFixed(2)} has been approved.`,
+        message: `Your balance top-up request for ₹${fundRequest.requestedAmount.toFixed(2)} has been approved.`,
         type: NotificationType.SUCCESS,
         channels: ['in_app', 'push'],
         metadata: {
@@ -846,13 +846,13 @@ export class FundsService {
     // Check if there are sufficient funds to decrease
     if (fund.approvedFunds < amount) {
       throw new BadRequestException(
-        `Insufficient funds. Current approved funds: $${fund.approvedFunds}, Requested decrease: $${amount}`,
+        `Insufficient funds. Current approved funds: ₹${fund.approvedFunds}, Requested decrease: ₹${amount}`,
       );
     }
 
     if (fund.availableFunds < amount) {
       throw new BadRequestException(
-        `Insufficient available funds. Current available funds: $${fund.availableFunds}, Requested decrease: $${amount}`,
+        `Insufficient available funds. Current available funds: ₹${fund.availableFunds}, Requested decrease: ₹${amount}`,
       );
     }
 
@@ -872,11 +872,11 @@ export class FundsService {
     await fund.save();
 
     console.log(
-      `💸 Decreased $${amount} for ${resolvedOwnerModel.toLowerCase()}: ${fund.ownerName}`,
+      `💸 Decreased ₹${amount} for ${resolvedOwnerModel.toLowerCase()}: ${fund.ownerName}`,
     );
-    console.log(`   Previous approved: $${fund.approvedFunds + amount}`);
-    console.log(`   New approved balance: $${fund.approvedFunds}`);
-    console.log(`   New available balance: $${fund.availableFunds}`);
+    console.log(`   Previous approved: ₹${fund.approvedFunds + amount}`);
+    console.log(`   New approved balance: ₹${fund.approvedFunds}`);
+    console.log(`   New available balance: ₹${fund.availableFunds}`);
 
     return fund;
   }

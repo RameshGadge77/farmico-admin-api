@@ -57,7 +57,7 @@ export class FundsController {
     );
 
     return {
-      message: `Approved $${approveFundsDto.amount} for user`,
+      message: `Approved ₹${approveFundsDto.amount} for user`,
       fund: {
         ownerId: result.ownerId,
         ownerName: result.ownerName,
@@ -84,7 +84,7 @@ export class FundsController {
     );
 
     return {
-      message: `Set funds to $${setFundsDto.amount} for user`,
+      message: `Set funds to ₹${setFundsDto.amount} for user`,
       fund: {
         ownerId: result.ownerId,
         ownerName: result.ownerName,
@@ -114,7 +114,7 @@ export class FundsController {
     );
 
     return {
-      message: `Decreased $${decreaseFundsDto.amount} from user funds`,
+      message: `Decreased ₹${decreaseFundsDto.amount} from user funds`,
       fund: {
         ownerId: result.ownerId,
         ownerName: result.ownerName,
@@ -210,7 +210,7 @@ export class FundsController {
     );
 
     return {
-      message: `Decreased $${decreaseMyFundsDto.amount} from your funds`,
+      message: `Decreased ₹${decreaseMyFundsDto.amount} from your funds`,
       funds: {
         approvedFunds: result.approvedFunds,
         availableFunds: result.availableFunds,

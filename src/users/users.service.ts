@@ -700,13 +700,16 @@ export class UsersService {
       this.userModel.countDocuments({ status: 'approved' }),
       this.userModel.countDocuments({ status: 'rejected' }),
     ]);
+    const enabled = active + approved;
+
     return {
       total,
-      active,
-      pending,
+      active: enabled,
+      explicitlyActive: active,
       approved,
+      pending,
       rejected,
-      inactive: total - active - pending - approved - rejected,
+      inactive: total - enabled - pending - rejected,
     };
   }
 

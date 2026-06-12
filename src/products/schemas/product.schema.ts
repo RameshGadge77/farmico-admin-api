@@ -33,6 +33,9 @@ export class Product extends Document {
   @Prop({ type: [String], required: false, default: [] })
   documents?: string[];
 
+  @Prop({ type: Boolean, default: true })
+  isActive: boolean;
+
   @Prop({ type: Types.ObjectId, ref: 'Admin', required: true })
   createdBy: Types.ObjectId;
 }
@@ -44,3 +47,4 @@ ProductSchema.index({ commodity: 1 });
 ProductSchema.index({ packagingUnit: 1 });
 ProductSchema.index({ category: 1 });
 ProductSchema.index({ qualityType: 1 });
+ProductSchema.index({ isActive: 1 });

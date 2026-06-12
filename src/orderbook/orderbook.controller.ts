@@ -2471,7 +2471,7 @@ export class OrderbookController {
         availableQuantity: filledQuantity,
         message: canFill
           ? 'Order can be fully filled from orderbook'
-          : `Only ${filledQuantity} units available in orderbook out of ${quantityNum} requested${fallbackMessage}`,
+          : `Only ${filledQuantity} kg available in orderbook out of ${quantityNum} requested${fallbackMessage}`,
       };
     } catch (error) {
       console.error('Error calculating market price:', error);

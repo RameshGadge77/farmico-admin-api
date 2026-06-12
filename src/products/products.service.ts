@@ -117,7 +117,7 @@ export class ProductsService {
     } = filters;
     const skip = (page - 1) * limit;
 
-    const query: any = {};
+    const query: any = { isActive: { $ne: false } };
     if (search) {
       query.$or = [
         { name: new RegExp(search, 'i') },
@@ -943,11 +943,23 @@ export class ProductsService {
     return updatedProduct;
   }
 
-  async remove(id: string): Promise<void> {
-    const result = await this.productModel.deleteOne({ _id: id });
-    if (result.deletedCount === 0) {
+  async remove(id: string): Promise<{ message: string }> {
+    const product = await this.productModel.findByIdAndUpdate(
+      id,
+      { $set: { isActive: false } },
+      { new: true },
+    );
+
+    if (!product) {
       throw new NotFoundException('Product not found');
     }
+
+    await this.skuModel.updateMany(
+      { productId: new Types.ObjectId(id) },
+      { $set: { status: 'inactive' } },
+    );
+
+    return { message: 'Product deactivated successfully' };
   }
 
   async getProductMedia(id: string) {
@@ -1054,10 +1066,15 @@ export class ProductsService {
   }
 
   async getCounts() {
-    const total = await this.productModel.countDocuments();
+    const [total, active] = await Promise.all([
+      this.productModel.countDocuments(),
+      this.productModel.countDocuments({ isActive: { $ne: false } }),
+    ]);
+
     return {
       total,
-      active: total,
+      active,
+      inactive: total - active,
     };
   }
 
@@ -1083,6 +1100,12 @@ export class ProductsService {
       throw new NotFoundException(`Product with ID ${dto.productId} not found`);
     }
 
+    if (product.isActive === false) {
+      throw new BadRequestException(
+        `Product with ID ${dto.productId} is inactive and cannot be used to create a SKU`,
+      );
+    }
+
     // Validate storage unit exists
     const storageUnit = await this.storageUnitModel.findById(dto.storageUnit);
     if (!storageUnit) {
@@ -1104,6 +1127,7 @@ export class ProductsService {
       productId: new Types.ObjectId(dto.productId),
       storageUnit: new Types.ObjectId(dto.storageUnit),
       brandName: dto.brandName,
+      ...(dto.bestBefore ? { bestBefore: new Date(dto.bestBefore) } : {}),
       createdBy: new Types.ObjectId(adminId),
       status: 'active',
     });
@@ -1132,7 +1156,7 @@ export class ProductsService {
 
     if (shouldReturnAll) {
       return this.skuModel
-        .find()
+        .find({ status: 'active' })
         .populate(
           'productId',
           'name commodity category packagingUnit qualityType',
@@ -1149,7 +1173,7 @@ export class ProductsService {
 
     const [skus, total] = await Promise.all([
       this.skuModel
-        .find()
+        .find({ status: 'active' })
         .populate(
           'productId',
           'name commodity category packagingUnit qualityType',
@@ -1160,7 +1184,7 @@ export class ProductsService {
         .limit(safeLimit)
         .sort({ createdAt: -1 })
         .exec(),
-      this.skuModel.countDocuments(),
+      this.skuModel.countDocuments({ status: 'active' }),
     ]);
 
     return new PaginatedResponse<SKU>(skus, total, safePage, safeLimit);
@@ -1185,5 +1209,24 @@ export class ProductsService {
     }
 
     return sku;
+  }
+
+  async deactivateSKU(id: string): Promise<{ message: string }> {
+    const sku = await this.skuModel.findOneAndUpdate(
+      {
+        $or: [
+          ...(Types.ObjectId.isValid(id) ? [{ _id: new Types.ObjectId(id) }] : []),
+          { skuId: id },
+        ],
+      },
+      { $set: { status: 'inactive' } },
+      { new: true },
+    );
+
+    if (!sku) {
+      throw new NotFoundException(`SKU ${id} not found`);
+    }
+
+    return { message: 'SKU deactivated successfully' };
   }
 }

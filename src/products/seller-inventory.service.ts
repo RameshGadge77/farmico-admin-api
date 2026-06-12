@@ -189,7 +189,7 @@ export class SellerInventoryService {
         });
 
         console.log(
-          `✅ Allocated ${allocatedQuantity} units from storage ${listing.storageUnit}`,
+          `✅ Allocated ${allocatedQuantity} kg from storage ${listing.storageUnit}`,
         );
 
         remainingQuantity -= allocatedQuantity;
@@ -215,7 +215,7 @@ export class SellerInventoryService {
     );
     allocations.forEach((allocation, i) => {
       console.log(
-        `  Allocation ${i + 1}: ${allocation.quantity} units from storage ${allocation.storageUnitId}`,
+        `  Allocation ${i + 1}: ${allocation.quantity} kg from storage ${allocation.storageUnitId}`,
       );
     });
 

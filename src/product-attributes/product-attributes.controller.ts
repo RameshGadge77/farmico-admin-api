@@ -28,7 +28,7 @@ export class ProductAttributesController {
   constructor(private readonly attributesService: ProductAttributesService) {}
 
   @Post()
-  @Roles(Role.SUPER_ADMIN)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   create(@Body() createDto: CreateAttributeDto, @Req() req) {
     return this.attributesService.create(createDto, req.user._id);
   }
@@ -65,7 +65,7 @@ export class ProductAttributesController {
   }
 
   @Put(':id')
-  @Roles(Role.SUPER_ADMIN)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   update(
     @Param('id') id: string,
     @Body() updateDto: UpdateAttributeDto,
@@ -75,7 +75,7 @@ export class ProductAttributesController {
   }
 
   @Delete(':id')
-  @Roles(Role.SUPER_ADMIN)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   remove(@Param('id') id: string) {
     return this.attributesService.remove(id);
   }

@@ -235,7 +235,7 @@ export class ProductMarketService {
       `🔍 VALIDATE SELL ORDER DEBUG: availableUnits=${listing.availableUnits}`,
     );
     if (listing.availableUnits < quantity) {
-      throw new Error('Insufficient available units in product listing');
+      throw new Error('Insufficient available kg in product listing');
     }
     return true;
   }

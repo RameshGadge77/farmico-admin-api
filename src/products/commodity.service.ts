@@ -150,6 +150,19 @@ export class CommodityService {
     };
   }
 
+  async getCounts() {
+    const [total, active] = await Promise.all([
+      this.commodityModel.countDocuments(),
+      this.commodityModel.countDocuments({ isActive: true }),
+    ]);
+
+    return {
+      total,
+      active,
+      inactive: total - active,
+    };
+  }
+
   async update(
     id: string,
     updateDto: UpdateCommodityDto,

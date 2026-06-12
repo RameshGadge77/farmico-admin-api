@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+﻿import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Transaction, TransactionDocument } from './schemas/transaction.schema';
@@ -200,7 +200,7 @@ export class TransactionsService {
     await transaction.save();
 
     console.log(
-      `📝 Transaction created: ${createTransactionDto.transactionType} for ${createTransactionDto.userRole} - Amount: $${createTransactionDto.amount}`,
+      `ðŸ“ Transaction created: ${createTransactionDto.transactionType} for ${createTransactionDto.userRole} - Amount: ₹${createTransactionDto.amount}`,
     );
 
     return transaction;
@@ -224,7 +224,7 @@ export class TransactionsService {
       amount: data.amount,
       productId: data.productId,
       productListingId: data.productListingId,
-      description: data.description || `Listed ${data.quantity} units for sale`,
+      description: data.description || `Listed ${data.quantity} kg for sale`,
       metadata: {
         quantity: data.quantity,
         timestamp: new Date(),
@@ -259,7 +259,7 @@ export class TransactionsService {
       orderQuantity: data.orderQuantity,
       description:
         data.description ||
-        `${data.orderType} ${data.orderSide} order placed for ${data.orderQuantity} units at $${data.orderPrice}`,
+        `${data.orderType} ${data.orderSide} order placed for ${data.orderQuantity} kg at ₹${data.orderPrice}`,
       metadata: {
         timestamp: new Date(),
       },
@@ -292,7 +292,7 @@ export class TransactionsService {
   }> {
     const description =
       data.description ||
-      `Order filled: ${data.orderQuantity} units @ $${data.orderPrice}`;
+      `Order filled: ${data.orderQuantity} kg @ ₹${data.orderPrice}`;
 
     const sellerTransaction = await this.createTransaction({
       userId: data.sellerId,
@@ -358,7 +358,7 @@ export class TransactionsService {
       fundRequestId: data.fundRequestId,
       approvedBy: data.approvedBy,
       description:
-        data.description || `Fund request approved for $${data.amount}`,
+        data.description || `Fund request approved for ₹${data.amount}`,
       metadata: {
         timestamp: new Date(),
       },
@@ -1285,7 +1285,7 @@ export class TransactionsService {
       totalCreated: 0,
     };
 
-    console.log('🔄 Starting backfill of existing data...');
+    console.log('ðŸ”„ Starting backfill of existing data...');
 
     // Get all models we need
     const ProductListing = this.transactionModel.db.model('ProductListing');
@@ -1294,7 +1294,7 @@ export class TransactionsService {
 
     // 1. Backfill Product Listings (COMMODITY_LISTING transactions)
     try {
-      console.log('📦 Processing product listings...');
+      console.log('ðŸ“¦ Processing product listings...');
       const listings = await ProductListing.find({}).lean();
       results.productListings.processed = listings.length;
 
@@ -1325,7 +1325,7 @@ export class TransactionsService {
             productId: listing.productId,
             productListingId: listing._id,
             status: 'COMPLETED',
-            description: `Listed ${listing.availableUnits || 0} units of product`,
+            description: `Listed ${listing.availableUnits || 0} kg of product`,
             metadata: {
               quantity: listing.availableUnits || 0,
               backfilled: true,
@@ -1347,7 +1347,7 @@ export class TransactionsService {
       }
 
       console.log(
-        `✅ Product listings: ${results.productListings.created} created, ${results.productListings.skipped} skipped`,
+        `âœ… Product listings: ${results.productListings.created} created, ${results.productListings.skipped} skipped`,
       );
     } catch (error) {
       console.error('Error processing product listings:', error.message);
@@ -1355,7 +1355,7 @@ export class TransactionsService {
 
     // 2. Backfill Orders (ORDER_PLACED transactions)
     try {
-      console.log('📋 Processing orders...');
+      console.log('ðŸ“‹ Processing orders...');
       const orders = await Order.find({}).lean();
       results.orders.processed = orders.length;
 
@@ -1394,7 +1394,7 @@ export class TransactionsService {
             orderPrice: order.price || 0,
             orderQuantity: order.quantity || 0,
             status: 'COMPLETED',
-            description: `${order.orderType} ${order.side} order placed for ${order.quantity || 0} units`,
+            description: `${order.orderType} ${order.side} order placed for ${order.quantity || 0} kg`,
             metadata: {
               backfilled: true,
               originalDate: order.createdAt,
@@ -1415,7 +1415,7 @@ export class TransactionsService {
       }
 
       console.log(
-        `✅ Orders: ${results.orders.created} created, ${results.orders.skipped} skipped`,
+        `âœ… Orders: ${results.orders.created} created, ${results.orders.skipped} skipped`,
       );
     } catch (error) {
       console.error('Error processing orders:', error.message);
@@ -1423,7 +1423,7 @@ export class TransactionsService {
 
     // 3. Backfill Approved Fund Requests (FUND_APPROVED transactions)
     try {
-      console.log('💰 Processing fund requests...');
+      console.log('ðŸ’° Processing fund requests...');
       const fundRequests = await FundRequest.find({
         status: 'APPROVED',
       }).lean();
@@ -1475,13 +1475,13 @@ export class TransactionsService {
       }
 
       console.log(
-        `✅ Fund requests: ${results.fundRequests.created} created, ${results.fundRequests.skipped} skipped`,
+        `âœ… Fund requests: ${results.fundRequests.created} created, ${results.fundRequests.skipped} skipped`,
       );
     } catch (error) {
       console.error('Error processing fund requests:', error.message);
     }
 
-    console.log('✨ Backfill completed!');
+    console.log('âœ¨ Backfill completed!');
     console.log(`Total transactions created: ${results.totalCreated}`);
 
     return results;
