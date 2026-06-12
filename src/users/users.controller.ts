@@ -468,6 +468,11 @@ export class UsersController {
     @Body('target') target: string,
     @Body('type') type: 'email' | 'phone',
   ) {
+    console.log('==== SEND LOGIN OTP HIT ====');
+    console.log({
+      target,
+      type,
+    });
     if (!target || !type) {
       throw new BadRequestException('Target and type are required');
     }
