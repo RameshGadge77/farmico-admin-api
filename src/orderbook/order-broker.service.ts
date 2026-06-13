@@ -14,6 +14,8 @@ import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
 import { Order } from './order.schema';
 
 import { DealRoomService } from '../deal-room/deal-room.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 
 const BROKER_USER_SELECT =
   'name fullName email phone companyName profilePicture';
@@ -29,6 +31,7 @@ export class OrderBrokerService {
     @InjectModel(User.name) private userModel: Model<User>,
     private readonly brokerService: BrokerService,
     private readonly dealRoomService: DealRoomService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   private async populateBrokerOnOrder(orderObj: any) {
@@ -139,6 +142,64 @@ export class OrderBrokerService {
     }
   }
 
+  private orderCode(orderId: unknown) {
+    return `O-${orderId?.toString().slice(-4)}`;
+  }
+
+  private async notifyBrokerAssignedToOrder(
+    order: Order & {
+      _id: Types.ObjectId;
+      userId?: unknown;
+      productId?: unknown;
+      side?: string;
+      symbol?: string;
+    },
+    brokerId: string,
+    assignedByUserId: string,
+  ) {
+    const productName =
+      (order.productId as { name?: string } | undefined)?.name || order.symbol;
+    const owner =
+      order.userId && typeof order.userId === 'object'
+        ? (order.userId as {
+            companyName?: string;
+            fullName?: string;
+            name?: string;
+            email?: string;
+          })
+        : undefined;
+    const ownerName =
+      owner?.companyName || owner?.fullName || owner?.name || 'A customer';
+    const sideLabel = order.side === 'BUY' ? 'buyer-side' : 'seller-side';
+    const code = this.orderCode(order._id);
+    const message = `${ownerName} requested you as ${sideLabel} broker for ${code}${productName ? ` (${productName})` : ''}.`;
+
+    await this.notificationsService.publishSafe({
+      recipientId: brokerId,
+      recipientModel: 'User',
+      title: 'Broker request',
+      message,
+      type: NotificationType.INFO,
+      channels: ['in_app', 'push', 'email'],
+      metadata: {
+        event: 'broker_order_assigned',
+        orderId: order._id.toString(),
+        orderCode: code,
+        assignedByUserId,
+        side: order.side,
+        productName,
+      },
+      push: {
+        title: 'Broker request',
+        body: message,
+        data: {
+          event: 'broker_order_assigned',
+          orderId: order._id.toString(),
+        },
+      },
+    });
+  }
+
   async assignBrokerToOrder(
     orderId: string,
     userId: string,
@@ -177,7 +238,7 @@ export class OrderBrokerService {
         },
         { new: true },
       )
-      .populate('userId', 'name email')
+      .populate('userId', 'name fullName companyName email')
       .populate('productId', 'name category')
       .exec();
 
@@ -186,6 +247,18 @@ export class OrderBrokerService {
 
     const dealRoomSync =
       await this.dealRoomService.syncDealRoomBrokersFromOrder(orderId);
+
+    await this.notifyBrokerAssignedToOrder(
+      updated as Order & {
+        _id: Types.ObjectId;
+        userId?: unknown;
+        productId?: unknown;
+        side?: string;
+        symbol?: string;
+      },
+      dto.brokerId,
+      userId,
+    );
 
     return {
       success: true,

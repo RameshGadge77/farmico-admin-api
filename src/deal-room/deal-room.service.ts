@@ -1367,15 +1367,26 @@ export class DealRoomService {
     notes?: string,
   ) {
     const accepted = status === DealRoomParticipantStatus.ACCEPTED;
-    const title = accepted ? 'Broker accepted' : 'Broker rejected';
+    const expired = !accepted && notes === AUTO_REJECT_NOTES;
+    const title = accepted
+      ? 'Broker accepted'
+      : expired
+        ? 'Broker invite expired'
+        : 'Broker rejected';
     const roleLabel =
       role === DealRoomParticipantRole.BUYER_BROKER
         ? 'buyer-side broker'
         : role === DealRoomParticipantRole.SELLER_BROKER
           ? 'seller-side broker'
           : 'common broker';
-    const event = accepted ? 'broker_deal_accepted' : 'broker_deal_rejected';
-    const message = `${brokerName} ${accepted ? 'accepted' : 'rejected'} the ${roleLabel} assignment for ${this.dealRoomCode(room)}.`;
+    const event = accepted
+      ? 'broker_deal_accepted'
+      : expired
+        ? 'broker_deal_expired'
+        : 'broker_deal_rejected';
+    const message = expired
+      ? `${brokerName}'s ${roleLabel} assignment for ${this.dealRoomCode(room)} expired before they responded.`
+      : `${brokerName} ${accepted ? 'accepted' : 'rejected'} the ${roleLabel} assignment for ${this.dealRoomCode(room)}.`;
 
     const recipients =
       role === DealRoomParticipantRole.BUYER_BROKER

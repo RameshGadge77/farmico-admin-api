@@ -1470,19 +1470,34 @@ export class BrokerOperationsService {
     const brokerName =
       broker?.companyName || broker?.fullName || broker?.name || 'Broker';
     const accepted = status === OrderBrokerAssignedStatus.ACCEPTED;
+    const expired = !accepted && notes === AUTO_REJECT_NOTES;
+    const notificationTitle = accepted
+      ? 'Broker accepted'
+      : expired
+        ? 'Broker invite expired'
+        : 'Broker rejected';
+    const notificationEvent = accepted
+      ? 'broker_order_accepted'
+      : expired
+        ? 'broker_order_expired'
+        : 'broker_order_rejected';
+    const notificationMessage = expired
+      ? `${brokerName}'s broker assignment for order O-${order._id.toString().slice(-4)} expired before they responded.`
+      : `${brokerName} ${accepted ? 'accepted' : 'rejected'} your broker assignment for order O-${order._id.toString().slice(-4)}.`;
     await this.notificationsService.publishSafe({
       recipientId: orderOwnerId,
       recipientModel: orderOwnerModel,
-      title: accepted ? 'Broker accepted' : 'Broker rejected',
-      message: `${brokerName} ${accepted ? 'accepted' : 'rejected'} your broker assignment for order O-${order._id.toString().slice(-4)}.`,
+      title: notificationTitle,
+      message: notificationMessage,
       type: accepted ? NotificationType.SUCCESS : NotificationType.WARNING,
       channels: ['in_app', 'push'],
       metadata: {
-        event: accepted ? 'broker_order_accepted' : 'broker_order_rejected',
+        event: notificationEvent,
         orderId: order._id.toString(),
         brokerId: brokerUserId,
         brokerName,
         brokerInviteStatus: status,
+        autoRejected: expired,
         side: order.side,
         productName:
           (populated.productId as unknown as { name?: string })?.name ||
@@ -1490,10 +1505,12 @@ export class BrokerOperationsService {
         notes,
       },
       push: {
-        title: accepted ? 'Broker accepted' : 'Broker rejected',
-        body: `${brokerName} ${accepted ? 'accepted' : 'rejected'} your broker assignment.`,
+        title: notificationTitle,
+        body: expired
+          ? `${brokerName}'s broker assignment expired before they responded.`
+          : `${brokerName} ${accepted ? 'accepted' : 'rejected'} your broker assignment.`,
         data: {
-          event: accepted ? 'broker_order_accepted' : 'broker_order_rejected',
+          event: notificationEvent,
           orderId: order._id.toString(),
         },
       },
