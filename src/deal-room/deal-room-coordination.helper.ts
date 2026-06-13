@@ -44,6 +44,7 @@ export function assigneeRolesForSide(side: DealSide): CoordinationAssigneeRole[]
 }
 
 export function hasAcceptedBrokerOnSide(room: DealRoom, side: DealSide): boolean {
+  if (room.commonBrokerId) return true;
   if (side === 'buyer') return !!room.buyerBrokerId;
   return !!room.sellerBrokerId;
 }
@@ -198,8 +199,8 @@ export function syncGlobalDealCompletedChecklist(room: DealRoom) {
 export function applyCommissionTriggerForSide(room: DealRoom, side: DealSide) {
   const brokerId =
     side === 'buyer'
-      ? room.buyerBrokerId?.toString()
-      : room.sellerBrokerId?.toString();
+      ? (room.buyerBrokerId ?? room.commonBrokerId)?.toString()
+      : (room.sellerBrokerId ?? room.commonBrokerId)?.toString();
   if (!brokerId) return;
 
   const participant = room.participants?.find(

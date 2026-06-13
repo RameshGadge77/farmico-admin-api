@@ -15,6 +15,11 @@ export class BrokerDealActionDto {
   @IsString()
   @MaxLength(1000)
   notes?: string;
+
+  /** For common-broker invites: accept for 'buyer', 'seller', or 'both' sides. */
+  @IsOptional()
+  @IsEnum(['buyer', 'seller', 'both'])
+  side?: 'buyer' | 'seller' | 'both';
 }
 
 export class BrokerAssignedDealsQueryDto {

@@ -184,6 +184,15 @@ export class RespondToDealRoomInviteDto {
   @IsString()
   @MaxLength(1000)
   notes?: string;
+
+  /**
+   * Which side a common-broker invite is being accepted for.
+   * 'both' (default) accepts the full common mandate; 'buyer'/'seller'
+   * accepts only that side, leaving the other side invited.
+   */
+  @IsOptional()
+  @IsEnum(['buyer', 'seller', 'both'])
+  side?: 'buyer' | 'seller' | 'both';
 }
 
 export class AddDealRoomMessageDto {

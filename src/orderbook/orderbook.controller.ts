@@ -1098,6 +1098,11 @@ export class OrderbookController {
         if (endDate) filter.createdAt.$lte = new Date(endDate);
       }
 
+      await this.orderBrokerService.expireStaleAssignments({
+        userId: new Types.ObjectId(userId.toString()),
+        status: { $in: ['OPEN', 'PARTIALLY_FILLED', 'FILLED'] },
+      });
+
       // Get orders with pagination
       const [orders, totalOrders] = await Promise.all([
         this.orderModel
