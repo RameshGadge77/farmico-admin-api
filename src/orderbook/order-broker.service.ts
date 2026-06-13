@@ -9,6 +9,7 @@ import { Model, Types } from 'mongoose';
 import { BrokerService } from '../broker/broker.service';
 import { User } from '../users/user.schema';
 import { AssignOrderBrokerDto } from './dto/assign-order-broker.dto';
+import { getBrokerAssignmentResponseWindowMs } from './broker-assignment-expiry';
 import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
 import { Order } from './order.schema';
 
@@ -18,6 +19,8 @@ const BROKER_USER_SELECT =
   'name fullName email phone companyName profilePicture';
 
 const ASSIGNABLE_STATUSES = ['OPEN', 'PARTIALLY_FILLED', 'FILLED'];
+const AUTO_REJECT_NOTES =
+  'Automatically rejected because the broker did not respond before the request expired.';
 
 @Injectable()
 export class OrderBrokerService {
@@ -70,6 +73,44 @@ export class OrderBrokerService {
         `Broker cannot be assigned when order status is ${order.status}`,
       );
     }
+  }
+
+  async expireStaleAssignments(filter: Record<string, unknown>) {
+    const cutoff = new Date(Date.now() - getBrokerAssignmentResponseWindowMs());
+    const staleOrders = await this.orderModel
+      .find({
+        ...filter,
+        brokerAssigned: OrderBrokerAssignedStatus.ASSIGNED,
+        brokerId: { $exists: true, $ne: null },
+        brokerAssignedAt: { $lte: cutoff },
+      })
+      .select('_id brokerId brokerAssignedAt')
+      .exec();
+
+    for (const order of staleOrders) {
+      const respondedAt = new Date();
+      await this.orderModel.findByIdAndUpdate(order._id, {
+        $set: {
+          brokerAssigned: OrderBrokerAssignedStatus.REJECTED,
+          brokerRespondedAt: respondedAt,
+          brokerResponseNotes: AUTO_REJECT_NOTES,
+        },
+        $push: {
+          brokerAssignmentHistory: {
+            brokerId: order.brokerId,
+            status: OrderBrokerAssignedStatus.REJECTED,
+            respondedAt,
+            notes: AUTO_REJECT_NOTES,
+            assignedAt: order.brokerAssignedAt ?? respondedAt,
+          },
+        },
+      });
+      await this.dealRoomService.syncDealRoomBrokersFromOrder(
+        order._id.toString(),
+      );
+    }
+
+    return staleOrders.length;
   }
 
   private async assertBrokerUser(brokerId: string, orderOwnerId: string) {
@@ -225,6 +266,10 @@ export class OrderBrokerService {
     const pageNum = Math.max(1, page);
     const limitNum = Math.min(Math.max(1, limit), 100);
     const skip = (pageNum - 1) * limitNum;
+    await this.expireStaleAssignments({
+      brokerId: new Types.ObjectId(brokerUserId),
+      status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+    });
 
     const filter: Record<string, unknown> = {
       brokerId: new Types.ObjectId(brokerUserId),
@@ -279,6 +324,10 @@ export class OrderBrokerService {
     const pageNum = Math.max(1, page);
     const limitNum = Math.min(Math.max(1, limit), 100);
     const skip = (pageNum - 1) * limitNum;
+    await this.expireStaleAssignments({
+      userId: new Types.ObjectId(userId),
+      status: { $in: ['OPEN', 'PARTIALLY_FILLED', 'FILLED'] },
+    });
 
     const filter: Record<string, unknown> = {
       userId: new Types.ObjectId(userId),

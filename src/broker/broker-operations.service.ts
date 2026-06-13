@@ -27,6 +27,7 @@ import { User } from '../users/user.schema';
 import { Product } from '../products/schemas/product.schema';
 import { Order } from '../orderbook/order.schema';
 import { OrderBrokerAssignedStatus } from '../orderbook/order-broker-assignment.enum';
+import { getBrokerAssignmentResponseWindowMs } from '../orderbook/broker-assignment-expiry';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
 import {
@@ -37,7 +38,6 @@ import {
 
 const USER_SELECT = 'name fullName email phone companyName profilePicture';
 type BrokerDealSide = 'buyer' | 'seller';
-const BROKER_ASSIGNMENT_RESPONSE_WINDOW_MS = 30 * 60 * 1000;
 const AUTO_REJECT_NOTES =
   'Automatically rejected because the broker did not respond before the request expired.';
 
@@ -122,9 +122,22 @@ export class BrokerOperationsService {
   }
 
   private getParticipant(room: DealRoom, brokerUserId: string) {
-    return room.participants?.find(
+    const entries = (room.participants ?? []).filter(
       (p) => this.idString(p.userId) === brokerUserId,
     );
+    if (entries.length <= 1) return entries[0];
+    // The same broker can hold two roles (e.g. seller side accepted while the
+    // buyer side is still invited). Surface the pending invite first.
+    const priority = [
+      DealRoomParticipantStatus.INVITED,
+      DealRoomParticipantStatus.ACCEPTED,
+      DealRoomParticipantStatus.REJECTED,
+    ];
+    for (const status of priority) {
+      const match = entries.find((p) => p.status === status);
+      if (match) return match;
+    }
+    return entries[0];
   }
 
   private getBrokerInviteStatus(room: DealRoom, brokerUserId: string) {
@@ -172,7 +185,7 @@ export class BrokerOperationsService {
   private inviteExpiryFromAssignedAt(assignedAt?: Date | string) {
     const assignedTime = assignedAt ? new Date(assignedAt).getTime() : 0;
     if (!assignedTime || Number.isNaN(assignedTime)) return undefined;
-    return new Date(assignedTime + BROKER_ASSIGNMENT_RESPONSE_WINDOW_MS);
+    return new Date(assignedTime + getBrokerAssignmentResponseWindowMs());
   }
 
   private brokerInviteExpiry(room: DealRoom, brokerUserId: string) {
@@ -206,7 +219,7 @@ export class BrokerOperationsService {
   }
 
   private async expireStaleAssignments(brokerUserId: string) {
-    const cutoff = new Date(Date.now() - BROKER_ASSIGNMENT_RESPONSE_WINDOW_MS);
+    const cutoff = new Date(Date.now() - getBrokerAssignmentResponseWindowMs());
     const brokerObjectId = new Types.ObjectId(brokerUserId);
 
     const rooms = await this.dealRoomModel
@@ -301,6 +314,9 @@ export class BrokerOperationsService {
     brokerUserId: string,
     sideOverride?: BrokerDealSide | null,
   ) {
+    if (!sideOverride && this.isEffectivelyCommonBroker(room, brokerUserId)) {
+      return 'Common broker';
+    }
     const brokerSide =
       sideOverride ?? this.getBrokerPartySide(room, brokerUserId);
     if (brokerSide === 'buyer') return 'Buyer-side';
@@ -345,6 +361,41 @@ export class BrokerOperationsService {
       this.idString(room.commonBrokerId) === brokerUserId ||
       this.idString(room.invitedCommonBrokerId) === brokerUserId
     );
+  }
+
+  /**
+   * Common broker either via the dedicated common fields or because the same
+   * broker sits on both the buyer and seller side (e.g. one side accepted
+   * while the other is still invited).
+   */
+  private isEffectivelyCommonBroker(room: DealRoom, brokerUserId: string) {
+    return (
+      this.isCommonBrokerOnRoom(room, brokerUserId) ||
+      this.getBrokerPartySides(room, brokerUserId).length === 2
+    );
+  }
+
+  /** Sides the broker has accepted vs sides still awaiting their response. */
+  private getBrokerSideStates(room: DealRoom, brokerUserId: string) {
+    const acceptedSides: BrokerDealSide[] = [];
+    const pendingSides: BrokerDealSide[] = [];
+    if (this.idString(room.commonBrokerId) === brokerUserId) {
+      acceptedSides.push('buyer', 'seller');
+    } else if (this.idString(room.invitedCommonBrokerId) === brokerUserId) {
+      pendingSides.push('buyer', 'seller');
+    } else {
+      if (this.idString(room.buyerBrokerId) === brokerUserId) {
+        acceptedSides.push('buyer');
+      } else if (this.idString(room.invitedBuyerBrokerId) === brokerUserId) {
+        pendingSides.push('buyer');
+      }
+      if (this.idString(room.sellerBrokerId) === brokerUserId) {
+        acceptedSides.push('seller');
+      } else if (this.idString(room.invitedSellerBrokerId) === brokerUserId) {
+        pendingSides.push('seller');
+      }
+    }
+    return { acceptedSides, pendingSides };
   }
 
   private getBrokerPartySide(
@@ -539,9 +590,14 @@ export class BrokerOperationsService {
       email?: string;
       phone?: string;
     };
+    const isCommonBroker = this.isEffectivelyCommonBroker(room, brokerUserId);
     const currentSide =
-      sideOverride ?? this.getBrokerPartySide(room, brokerUserId);
-    const isCommonBroker = this.isCommonBrokerOnRoom(room, brokerUserId);
+      sideOverride ??
+      (isCommonBroker ? null : this.getBrokerPartySide(room, brokerUserId));
+    const { acceptedSides, pendingSides } = this.getBrokerSideStates(
+      room,
+      brokerUserId,
+    );
     const peerBroker =
       currentSide === 'seller'
         ? buyerBroker
@@ -586,6 +642,8 @@ export class BrokerOperationsService {
       cardKey: `${room._id.toString()}-${currentSide ?? 'common'}`,
       dealRoomId: room._id,
       isCommonBroker,
+      acceptedSides,
+      pendingSides,
       tradeId: room.tradeId,
       buyOrderId: room.buyOrderId,
       sellOrderId: room.sellOrderId,
@@ -693,7 +751,15 @@ export class BrokerOperationsService {
       email?: string;
       phone?: string;
     };
-    const orderValue = (orderObj.price ?? 0) * (orderObj.quantity ?? 0);
+    // A partially matched order only has its remaining quantity left to
+    // broker; matched portions are represented by their own deal rooms.
+    const totalQuantity = orderObj.quantity ?? 0;
+    const filledQuantity = orderObj.filledQuantity ?? 0;
+    const remainingQuantity =
+      orderObj.remainingQuantity ?? Math.max(totalQuantity - filledQuantity, 0);
+    const effectiveQuantity =
+      remainingQuantity > 0 ? remainingQuantity : totalQuantity;
+    const orderValue = (orderObj.price ?? 0) * effectiveQuantity;
     const commissionAmount = Math.round(
       (orderValue * defaultRatePercent) / 100,
     );
@@ -707,9 +773,9 @@ export class BrokerOperationsService {
       tradeId: null,
       dealCode: `O-${orderObj._id.toString().slice(-4)}`,
       commodity: product?.name ?? orderObj.symbol ?? '—',
-      quantity: orderObj.quantity,
-      quantityLabel: orderObj.quantity
-        ? `${orderObj.quantity} units`
+      quantity: effectiveQuantity,
+      quantityLabel: effectiveQuantity
+        ? `${effectiveQuantity} units${filledQuantity > 0 ? ' (remaining)' : ''}`
         : undefined,
       brokerSide: orderObj.side === 'BUY' ? 'Buyer-side' : 'Seller-side',
       parties: `${owner?.companyName || owner?.fullName || owner?.name || 'Order owner'} / Pending match`,
@@ -846,28 +912,8 @@ export class BrokerOperationsService {
       .select('brokerAssigned createdAt status')
       .lean()
       .exec();
-    const orderAssignmentIds = orderAssignments.map((order) => order._id);
-    const roomsForAssignedOrders = orderAssignmentIds.length
-      ? await this.dealRoomModel
-          .find({
-            $or: [
-              { buyOrderId: { $in: orderAssignmentIds } },
-              { sellOrderId: { $in: orderAssignmentIds } },
-            ],
-          })
-          .select('buyOrderId sellOrderId')
-          .lean()
-          .exec()
-      : [];
-    const roomOrderIds = new Set<string>();
-    for (const room of [...rooms, ...roomsForAssignedOrders]) {
-      if (room.buyOrderId) roomOrderIds.add(room.buyOrderId.toString());
-      if (room.sellOrderId) roomOrderIds.add(room.sellOrderId.toString());
-    }
 
     for (const order of orderAssignments) {
-      if (roomOrderIds.has(order._id.toString())) continue;
-
       if (order.brokerAssigned === OrderBrokerAssignedStatus.ACCEPTED) {
         activeDeals += 1;
       }
@@ -968,11 +1014,6 @@ export class BrokerOperationsService {
     let data: any[] = rooms.map((r) =>
       this.mapDealCard(r as unknown as DealRoom, brokerUserId, defaultRate),
     );
-    const roomOrderIds = new Set<string>();
-    for (const room of rooms) {
-      if (room.buyOrderId) roomOrderIds.add(room.buyOrderId.toString());
-      if (room.sellOrderId) roomOrderIds.add(room.sellOrderId.toString());
-    }
 
     const orderStatuses =
       query.filter === 'pending_acceptance'
@@ -1002,17 +1043,15 @@ export class BrokerOperationsService {
       .lean()
       .exec();
 
+    // Order assignment cards stay visible alongside their matched deal rooms:
+    // a partially filled order still carries a mandate for its remaining
+    // quantity, while each matched portion gets its own deal-room card.
     const orderCards =
       query.filter === 'matched'
         ? []
-        : orderAssignments
-            .filter((order) => !roomOrderIds.has(order._id.toString()))
-            .map((order) =>
-              this.mapOrderAssignmentCard(
-                order as unknown as Order,
-                defaultRate,
-              ),
-            );
+        : orderAssignments.map((order) =>
+            this.mapOrderAssignmentCard(order as unknown as Order, defaultRate),
+          );
 
     if (query.filter === 'pending_acceptance') {
       data = data.filter(
@@ -1347,30 +1386,7 @@ export class BrokerOperationsService {
       .limit(10)
       .lean()
       .exec();
-    const pendingOrderIds = pendingOrders.map((order) => order._id);
-    const pendingOrderRooms = pendingOrderIds.length
-      ? await this.dealRoomModel
-          .find({
-            $or: [
-              { buyOrderId: { $in: pendingOrderIds } },
-              { sellOrderId: { $in: pendingOrderIds } },
-            ],
-          })
-          .select('buyOrderId sellOrderId')
-          .lean()
-          .exec()
-      : [];
-    const pendingOrderIdsInRooms = new Set<string>();
-    for (const room of pendingOrderRooms) {
-      if (room.buyOrderId)
-        pendingOrderIdsInRooms.add(room.buyOrderId.toString());
-      if (room.sellOrderId)
-        pendingOrderIdsInRooms.add(room.sellOrderId.toString());
-    }
-
     for (const order of pendingOrders) {
-      if (pendingOrderIdsInRooms.has(order._id.toString())) continue;
-
       const code = `O-${order._id.toString().slice(-4)}`;
       alerts.push({
         type: 'pending_acceptance',
@@ -1531,6 +1547,7 @@ export class BrokerOperationsService {
     brokerUserId: string,
     dealRoomId: string,
     notes?: string,
+    side?: 'buyer' | 'seller' | 'both',
   ) {
     await this.assertBroker(brokerUserId);
     const room = await this.dealRoomModel.findById(dealRoomId).exec();
@@ -1543,6 +1560,7 @@ export class BrokerOperationsService {
         brokerUserId,
         dealRoomId,
         notes,
+        side,
       );
     }
 
@@ -1559,6 +1577,7 @@ export class BrokerOperationsService {
       brokerUserId,
       dealRoomId,
       notes,
+      side,
     );
   }
 

@@ -12,6 +12,7 @@ import {
   LicenseType,
 } from '../licenses/license.schema';
 import { Order } from '../orderbook/order.schema';
+import { getBrokerAssignmentResponseWindowMs } from '../orderbook/broker-assignment-expiry';
 import { OrderBrokerAssignedStatus } from '../orderbook/order-broker-assignment.enum';
 import { Trade } from '../orderbook/trade.schema';
 import {
@@ -68,6 +69,8 @@ type LeanTradeContext = {
 };
 
 const USER_SELECT = 'name fullName email phone companyName profilePicture';
+const AUTO_REJECT_NOTES =
+  'Automatically rejected because the broker did not respond before the request expired.';
 const CHECKLIST_LABEL_OVERRIDES: Record<string, string> = {
   documents_shared: 'Payment Done',
   delivery_confirmed: 'Goods Received',
@@ -379,6 +382,37 @@ export class DealRoomService {
     return undefined;
   }
 
+  /** True when the broker was assigned directly on the deal room (not via an order). */
+  private hasRoomLevelAssignment(
+    room: DealRoom,
+    brokerId: string,
+    side: DealRoomBrokerSide,
+  ) {
+    return (room.brokerAssignmentHistory ?? []).some(
+      (h) =>
+        h.brokerId?.toString() === brokerId &&
+        (h.side === side || h.side === DealRoomBrokerSide.COMMON) &&
+        !!h.assignedBy,
+    );
+  }
+
+  /** True when the order owner re-invited this broker after their last response. */
+  private orderReinvitedAfter(
+    order: Order | null | undefined,
+    brokerUserId: string,
+    respondedAt?: Date,
+  ) {
+    return !!(
+      order &&
+      order.brokerAssigned === OrderBrokerAssignedStatus.ASSIGNED &&
+      order.brokerId?.toString() === brokerUserId &&
+      order.brokerAssignedAt &&
+      (!respondedAt ||
+        new Date(order.brokerAssignedAt).getTime() >
+          new Date(respondedAt).getTime())
+    );
+  }
+
   private recordBrokerAssignmentHistory(
     room: DealRoom,
     params: {
@@ -425,6 +459,105 @@ export class DealRoomService {
       respondedAt: params.respondedAt,
       notes: params.notes,
     });
+  }
+
+  private getBrokerInviteAssignedAt(
+    room: DealRoom,
+    brokerId: string,
+    role: DealRoomParticipantRole,
+  ) {
+    return [...(room.brokerAssignmentHistory ?? [])]
+      .filter(
+        (item) =>
+          item.brokerId?.toString() === brokerId &&
+          item.role === role &&
+          item.status === DealRoomParticipantStatus.INVITED,
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.assignedAt ?? 0).getTime() -
+          new Date(a.assignedAt ?? 0).getTime(),
+      )[0]?.assignedAt;
+  }
+
+  private async expireStaleBrokerInvitesForRole(
+    userId: string,
+    role: 'buyer' | 'seller' | 'broker',
+  ) {
+    const userObjectId = new Types.ObjectId(userId);
+    const cutoff = new Date(Date.now() - getBrokerAssignmentResponseWindowMs());
+    const roleFilter =
+      role === 'buyer'
+        ? { buyerId: userObjectId }
+        : role === 'seller'
+          ? { sellerId: userObjectId }
+          : {
+              participants: {
+                $elemMatch: {
+                  userId: userObjectId,
+                  status: DealRoomParticipantStatus.INVITED,
+                },
+              },
+            };
+
+    const rooms = await this.dealRoomModel
+      .find({
+        $and: [
+          roleFilter,
+          {
+            participants: {
+              $elemMatch: {
+                role: {
+                  $in: [
+                    DealRoomParticipantRole.BUYER_BROKER,
+                    DealRoomParticipantRole.SELLER_BROKER,
+                    DealRoomParticipantRole.COMMON_BROKER,
+                  ],
+                },
+                status: DealRoomParticipantStatus.INVITED,
+              },
+            },
+          },
+          {
+            brokerAssignmentHistory: {
+              $elemMatch: {
+                status: DealRoomParticipantStatus.INVITED,
+                assignedAt: { $lte: cutoff },
+              },
+            },
+          },
+        ],
+      })
+      .exec();
+
+    for (const room of rooms) {
+      const invitedParticipants = (room.participants ?? []).filter((participant) =>
+        [
+          DealRoomParticipantRole.BUYER_BROKER,
+          DealRoomParticipantRole.SELLER_BROKER,
+          DealRoomParticipantRole.COMMON_BROKER,
+        ].includes(participant.role),
+      );
+
+      for (const participant of invitedParticipants) {
+        if (participant.status !== DealRoomParticipantStatus.INVITED) continue;
+        const brokerId = participant.userId.toString();
+        if (role === 'broker' && brokerId !== userId) continue;
+        const assignedAt = this.getBrokerInviteAssignedAt(
+          room,
+          brokerId,
+          participant.role,
+        );
+        if (!assignedAt || new Date(assignedAt).getTime() > cutoff.getTime()) {
+          continue;
+        }
+        await this.brokerRejectDeal(
+          brokerId,
+          room._id.toString(),
+          AUTO_REJECT_NOTES,
+        );
+      }
+    }
   }
 
   private updateBrokerAssignmentHistoryResponse(
@@ -543,8 +676,30 @@ export class DealRoomService {
     }
 
     const syncedRoomIds: string[] = [];
+    const uniqueRoomIds = [
+      ...new Set(rooms.map((room) => room._id.toString())),
+    ];
 
-    for (const room of rooms) {
+    for (const roomId of uniqueRoomIds) {
+      const synced = await this.syncBrokerStateOnRoom(roomId);
+      if (synced) syncedRoomIds.push(roomId);
+    }
+
+    return {
+      synced: syncedRoomIds.length > 0,
+      dealRoomId: syncedRoomIds[0],
+      dealRoomIds: syncedRoomIds,
+    };
+  }
+
+  private async syncBrokerStateOnRoom(
+    roomId: string,
+    attempt = 1,
+  ): Promise<boolean> {
+    const room = await this.dealRoomModel.findById(roomId).exec();
+    if (!room) return false;
+
+    try {
       const [buyOrder, sellOrder] = await Promise.all([
         room.buyOrderId
           ? this.orderModel.findById(room.buyOrderId).exec()
@@ -554,8 +709,8 @@ export class DealRoomService {
           : null,
       ]);
 
-      const buyerBrokerIdStr = this.brokerIdFromOrderDoc(buyOrder);
-      const sellerBrokerIdStr = this.brokerIdFromOrderDoc(sellOrder);
+      const buyerOrderBrokerId = this.brokerIdFromOrderDoc(buyOrder);
+      const sellerOrderBrokerId = this.brokerIdFromOrderDoc(sellOrder);
       const buyerBrokerStatus = this.brokerParticipantStatusFromOrder(buyOrder);
       const sellerBrokerStatus =
         this.brokerParticipantStatusFromOrder(sellOrder);
@@ -567,22 +722,72 @@ export class DealRoomService {
         sellerBrokerStatus === DealRoomParticipantStatus.REJECTED
           ? sellOrder?.brokerId?.toString()
           : undefined;
-      const commonBrokerIdStr =
-        buyerBrokerIdStr &&
-        sellerBrokerIdStr &&
-        buyerBrokerIdStr === sellerBrokerIdStr
-          ? buyerBrokerIdStr
+
+      // Brokers assigned directly on the deal room (by the buyer/seller from
+      // the deals tab) have no order backing them — preserve those instead of
+      // wiping them every time the room is re-synced from its orders.
+      const roomBuyerCandidate =
+        room.buyerBrokerId?.toString() ??
+        room.invitedBuyerBrokerId?.toString() ??
+        room.commonBrokerId?.toString() ??
+        room.invitedCommonBrokerId?.toString();
+      const roomSellerCandidate =
+        room.sellerBrokerId?.toString() ??
+        room.invitedSellerBrokerId?.toString() ??
+        room.commonBrokerId?.toString() ??
+        room.invitedCommonBrokerId?.toString();
+      const preservedBuyerId =
+        !buyerOrderBrokerId &&
+        roomBuyerCandidate &&
+        roomBuyerCandidate !== rejectedBuyerBrokerIdStr &&
+        this.hasRoomLevelAssignment(
+          room,
+          roomBuyerCandidate,
+          DealRoomBrokerSide.BUYER,
+        )
+          ? roomBuyerCandidate
           : undefined;
-      const buyerSideBrokerIdStr = commonBrokerIdStr
-        ? undefined
-        : buyerBrokerIdStr;
-      const sellerSideBrokerIdStr = commonBrokerIdStr
-        ? undefined
-        : sellerBrokerIdStr;
+      const preservedSellerId =
+        !sellerOrderBrokerId &&
+        roomSellerCandidate &&
+        roomSellerCandidate !== rejectedSellerBrokerIdStr &&
+        this.hasRoomLevelAssignment(
+          room,
+          roomSellerCandidate,
+          DealRoomBrokerSide.SELLER,
+        )
+          ? roomSellerCandidate
+          : undefined;
+
+      const effBuyerBrokerId = buyerOrderBrokerId ?? preservedBuyerId;
+      const effSellerBrokerId = sellerOrderBrokerId ?? preservedSellerId;
+
+      // A side counts as accepted when the broker accepted the order
+      // assignment or already accepted that side on the deal room itself.
+      const buyerAccepted =
+        !!effBuyerBrokerId &&
+        ((buyerOrderBrokerId === effBuyerBrokerId &&
+          buyerBrokerStatus === DealRoomParticipantStatus.ACCEPTED) ||
+          room.buyerBrokerId?.toString() === effBuyerBrokerId ||
+          room.commonBrokerId?.toString() === effBuyerBrokerId);
+      const sellerAccepted =
+        !!effSellerBrokerId &&
+        ((sellerOrderBrokerId === effSellerBrokerId &&
+          sellerBrokerStatus === DealRoomParticipantStatus.ACCEPTED) ||
+          room.sellerBrokerId?.toString() === effSellerBrokerId ||
+          room.commonBrokerId?.toString() === effSellerBrokerId);
+
+      // Same broker on both sides means a common (introducing) broker.
+      const commonBrokerIdStr =
+        effBuyerBrokerId &&
+        effSellerBrokerId &&
+        effBuyerBrokerId === effSellerBrokerId
+          ? effBuyerBrokerId
+          : undefined;
 
       await Promise.all([
-        this.assertActiveBroker(buyerBrokerIdStr),
-        this.assertActiveBroker(sellerBrokerIdStr),
+        this.assertActiveBroker(buyerOrderBrokerId),
+        this.assertActiveBroker(sellerOrderBrokerId),
       ]);
 
       const prevAccBuyer = room.buyerBrokerId?.toString();
@@ -591,98 +796,106 @@ export class DealRoomService {
       const prevInvSeller = room.invitedSellerBrokerId?.toString();
       const prevAccCommon = room.commonBrokerId?.toString();
       const prevInvCommon = room.invitedCommonBrokerId?.toString();
+      const tradeValue = (room.price ?? 0) * (room.quantity ?? 0);
 
-      const syncBuyerSide = async () => {
-        if (buyerSideBrokerIdStr) {
-          if (buyerBrokerStatus === DealRoomParticipantStatus.ACCEPTED) {
-            if (room.buyerBrokerId?.toString() !== buyerSideBrokerIdStr) {
-              room.buyerBrokerId = new Types.ObjectId(buyerSideBrokerIdStr);
-            }
-            room.buyerBrokerCommission = await this.commissionForBroker(
-              buyerSideBrokerIdStr,
-              (room.price ?? 0) * (room.quantity ?? 0),
-              room.buyerBrokerCommission,
-            );
-            room.set('invitedBuyerBrokerId', undefined);
-            return;
-          }
-          if (room.buyerBrokerId?.toString() === buyerSideBrokerIdStr) {
-            room.set('invitedBuyerBrokerId', undefined);
-            return;
-          }
-          if (room.buyerBrokerId) {
-            room.set('buyerBrokerId', undefined);
-            room.buyerBrokerCommission = undefined;
-          }
-          room.invitedBuyerBrokerId = new Types.ObjectId(buyerSideBrokerIdStr);
-        } else {
+      const applyBuyerSide = async (brokerId?: string, accepted?: boolean) => {
+        if (!brokerId) {
           room.set('invitedBuyerBrokerId', undefined);
           if (room.buyerBrokerId) {
             room.set('buyerBrokerId', undefined);
             room.buyerBrokerCommission = undefined;
           }
+          return;
         }
+        if (accepted) {
+          if (room.buyerBrokerId?.toString() !== brokerId) {
+            room.buyerBrokerId = new Types.ObjectId(brokerId);
+          }
+          room.buyerBrokerCommission = await this.commissionForBroker(
+            brokerId,
+            tradeValue,
+            room.buyerBrokerCommission,
+          );
+          room.set('invitedBuyerBrokerId', undefined);
+          return;
+        }
+        if (room.buyerBrokerId) {
+          room.set('buyerBrokerId', undefined);
+          room.buyerBrokerCommission = undefined;
+        }
+        room.invitedBuyerBrokerId = new Types.ObjectId(brokerId);
       };
 
-      const syncSellerSide = async () => {
-        if (sellerSideBrokerIdStr) {
-          if (sellerBrokerStatus === DealRoomParticipantStatus.ACCEPTED) {
-            if (room.sellerBrokerId?.toString() !== sellerSideBrokerIdStr) {
-              room.sellerBrokerId = new Types.ObjectId(sellerSideBrokerIdStr);
-            }
-            room.sellerBrokerCommission = await this.commissionForBroker(
-              sellerSideBrokerIdStr,
-              (room.price ?? 0) * (room.quantity ?? 0),
-              room.sellerBrokerCommission,
-            );
-            room.set('invitedSellerBrokerId', undefined);
-            return;
-          }
-          if (room.sellerBrokerId?.toString() === sellerSideBrokerIdStr) {
-            room.set('invitedSellerBrokerId', undefined);
-            return;
-          }
-          if (room.sellerBrokerId) {
-            room.set('sellerBrokerId', undefined);
-            room.sellerBrokerCommission = undefined;
-          }
-          room.invitedSellerBrokerId = new Types.ObjectId(
-            sellerSideBrokerIdStr,
-          );
-        } else {
+      const applySellerSide = async (brokerId?: string, accepted?: boolean) => {
+        if (!brokerId) {
           room.set('invitedSellerBrokerId', undefined);
           if (room.sellerBrokerId) {
             room.set('sellerBrokerId', undefined);
             room.sellerBrokerCommission = undefined;
           }
+          return;
         }
+        if (accepted) {
+          if (room.sellerBrokerId?.toString() !== brokerId) {
+            room.sellerBrokerId = new Types.ObjectId(brokerId);
+          }
+          room.sellerBrokerCommission = await this.commissionForBroker(
+            brokerId,
+            tradeValue,
+            room.sellerBrokerCommission,
+          );
+          room.set('invitedSellerBrokerId', undefined);
+          return;
+        }
+        if (room.sellerBrokerId) {
+          room.set('sellerBrokerId', undefined);
+          room.sellerBrokerCommission = undefined;
+        }
+        room.invitedSellerBrokerId = new Types.ObjectId(brokerId);
       };
 
-      const syncCommonSide = () => {
-        if (commonBrokerIdStr) {
-          const commonAccepted =
-            buyerBrokerStatus === DealRoomParticipantStatus.ACCEPTED &&
-            sellerBrokerStatus === DealRoomParticipantStatus.ACCEPTED;
-          if (commonAccepted) {
-            room.commonBrokerId = new Types.ObjectId(commonBrokerIdStr);
-            room.set('invitedCommonBrokerId', undefined);
-            return;
-          }
-          if (room.commonBrokerId) {
-            room.set('commonBrokerId', undefined);
-          }
+      if (commonBrokerIdStr) {
+        if (buyerAccepted && sellerAccepted) {
+          room.commonBrokerId = new Types.ObjectId(commonBrokerIdStr);
+          room.set('buyerBrokerId', undefined);
+          room.set('sellerBrokerId', undefined);
+          room.set('invitedBuyerBrokerId', undefined);
+          room.set('invitedSellerBrokerId', undefined);
+          room.set('invitedCommonBrokerId', undefined);
+          room.buyerBrokerCommission = await this.commissionForBroker(
+            commonBrokerIdStr,
+            tradeValue,
+            room.buyerBrokerCommission,
+          );
+          room.sellerBrokerCommission = await this.commissionForBroker(
+            commonBrokerIdStr,
+            tradeValue,
+            room.sellerBrokerCommission,
+          );
+        } else if (!buyerAccepted && !sellerAccepted) {
+          room.set('commonBrokerId', undefined);
+          room.set('buyerBrokerId', undefined);
+          room.set('sellerBrokerId', undefined);
+          room.set('invitedBuyerBrokerId', undefined);
+          room.set('invitedSellerBrokerId', undefined);
           room.invitedCommonBrokerId = new Types.ObjectId(commonBrokerIdStr);
         } else {
+          // Same broker on both sides with exactly one side accepted —
+          // keep per-side fields so the accepted mandate stays visible
+          // while the other side's invite remains pending.
+          room.set('commonBrokerId', undefined);
           room.set('invitedCommonBrokerId', undefined);
-          if (room.commonBrokerId) {
-            room.set('commonBrokerId', undefined);
-          }
+          await applyBuyerSide(commonBrokerIdStr, buyerAccepted);
+          await applySellerSide(commonBrokerIdStr, sellerAccepted);
         }
-      };
-
-      await syncBuyerSide();
-      await syncSellerSide();
-      syncCommonSide();
+      } else {
+        await applyBuyerSide(effBuyerBrokerId, buyerAccepted);
+        await applySellerSide(effSellerBrokerId, sellerAccepted);
+        room.set('invitedCommonBrokerId', undefined);
+        if (room.commonBrokerId) {
+          room.set('commonBrokerId', undefined);
+        }
+      }
 
       const effBuyer =
         room.buyerBrokerId?.toString() ?? room.invitedBuyerBrokerId?.toString();
@@ -723,30 +936,53 @@ export class DealRoomService {
             (np as { notes?: string }).notes = old.notes;
           }
         }
-        if (
-          np.role === DealRoomParticipantRole.BUYER_BROKER &&
-          buyerBrokerStatus === DealRoomParticipantStatus.ACCEPTED
-        ) {
-          np.status = DealRoomParticipantStatus.ACCEPTED;
-          np.respondedAt = buyOrder?.brokerRespondedAt ?? new Date();
+        const npUserId = np.userId.toString();
+        if (np.role === DealRoomParticipantRole.BUYER_BROKER) {
+          if (npUserId === effBuyerBrokerId && buyerAccepted) {
+            np.status = DealRoomParticipantStatus.ACCEPTED;
+            np.respondedAt =
+              old?.respondedAt ?? buyOrder?.brokerRespondedAt ?? new Date();
+          } else if (
+            old?.status === DealRoomParticipantStatus.REJECTED &&
+            this.orderReinvitedAfter(buyOrder, npUserId, old.respondedAt)
+          ) {
+            // The buyer re-invited this broker after a rejection — reopen.
+            np.status = DealRoomParticipantStatus.INVITED;
+            np.respondedAt = undefined;
+            (np as { notes?: string }).notes = undefined;
+          }
         }
-        if (
-          np.role === DealRoomParticipantRole.SELLER_BROKER &&
-          sellerBrokerStatus === DealRoomParticipantStatus.ACCEPTED
-        ) {
-          np.status = DealRoomParticipantStatus.ACCEPTED;
-          np.respondedAt = sellOrder?.brokerRespondedAt ?? new Date();
+        if (np.role === DealRoomParticipantRole.SELLER_BROKER) {
+          if (npUserId === effSellerBrokerId && sellerAccepted) {
+            np.status = DealRoomParticipantStatus.ACCEPTED;
+            np.respondedAt =
+              old?.respondedAt ?? sellOrder?.brokerRespondedAt ?? new Date();
+          } else if (
+            old?.status === DealRoomParticipantStatus.REJECTED &&
+            this.orderReinvitedAfter(sellOrder, npUserId, old.respondedAt)
+          ) {
+            np.status = DealRoomParticipantStatus.INVITED;
+            np.respondedAt = undefined;
+            (np as { notes?: string }).notes = undefined;
+          }
         }
-        if (
-          np.role === DealRoomParticipantRole.COMMON_BROKER &&
-          buyerBrokerStatus === DealRoomParticipantStatus.ACCEPTED &&
-          sellerBrokerStatus === DealRoomParticipantStatus.ACCEPTED
-        ) {
-          np.status = DealRoomParticipantStatus.ACCEPTED;
-          np.respondedAt =
-            buyOrder?.brokerRespondedAt ??
-            sellOrder?.brokerRespondedAt ??
-            new Date();
+        if (np.role === DealRoomParticipantRole.COMMON_BROKER) {
+          if (buyerAccepted && sellerAccepted) {
+            np.status = DealRoomParticipantStatus.ACCEPTED;
+            np.respondedAt =
+              old?.respondedAt ??
+              buyOrder?.brokerRespondedAt ??
+              sellOrder?.brokerRespondedAt ??
+              new Date();
+          } else if (
+            old?.status === DealRoomParticipantStatus.REJECTED &&
+            (this.orderReinvitedAfter(buyOrder, npUserId, old.respondedAt) ||
+              this.orderReinvitedAfter(sellOrder, npUserId, old.respondedAt))
+          ) {
+            np.status = DealRoomParticipantStatus.INVITED;
+            np.respondedAt = undefined;
+            (np as { notes?: string }).notes = undefined;
+          }
         }
       }
       room.participants = fresh;
@@ -755,87 +991,116 @@ export class DealRoomService {
       const nextInvSeller = room.invitedSellerBrokerId?.toString();
       const nextInvCommon = room.invitedCommonBrokerId?.toString();
 
-      if (
-        commonBrokerIdStr &&
-        nextInvCommon &&
-        nextInvCommon !== prevInvCommon
-      ) {
+      if (nextInvCommon && nextInvCommon !== prevInvCommon) {
         this.recordBrokerAssignmentHistory(room, {
-          brokerId: commonBrokerIdStr,
+          brokerId: nextInvCommon,
           side: DealRoomBrokerSide.COMMON,
         });
       }
 
-      if (
-        buyerSideBrokerIdStr &&
-        nextInvBuyer &&
-        nextInvBuyer !== prevInvBuyer
-      ) {
+      if (nextInvBuyer && nextInvBuyer !== prevInvBuyer) {
         this.recordBrokerAssignmentHistory(room, {
-          brokerId: buyerSideBrokerIdStr,
+          brokerId: nextInvBuyer,
           side: DealRoomBrokerSide.BUYER,
-          assignedFromOrderId: buyOrder?._id?.toString(),
+          assignedFromOrderId:
+            buyerOrderBrokerId === nextInvBuyer
+              ? buyOrder?._id?.toString()
+              : undefined,
         });
       }
 
-      if (
-        sellerSideBrokerIdStr &&
-        nextInvSeller &&
-        nextInvSeller !== prevInvSeller
-      ) {
+      if (nextInvSeller && nextInvSeller !== prevInvSeller) {
         this.recordBrokerAssignmentHistory(room, {
-          brokerId: sellerSideBrokerIdStr,
+          brokerId: nextInvSeller,
           side: DealRoomBrokerSide.SELLER,
-          assignedFromOrderId: sellOrder?._id?.toString(),
+          assignedFromOrderId:
+            sellerOrderBrokerId === nextInvSeller
+              ? sellOrder?._id?.toString()
+              : undefined,
         });
       }
+
+      const resolveInviteOutcome = (
+        brokerId: string,
+        accepted: boolean,
+        rejectedId?: string,
+        rejectionNotes?: string,
+        removedNotes?: string,
+      ) =>
+        accepted
+          ? {
+              status: DealRoomParticipantStatus.ACCEPTED,
+              notes: undefined as string | undefined,
+            }
+          : rejectedId === brokerId
+            ? {
+                status: DealRoomParticipantStatus.REJECTED,
+                notes: rejectionNotes,
+              }
+            : {
+                status: DealRoomParticipantStatus.REMOVED,
+                notes: removedNotes,
+              };
 
       if (prevInvBuyer && prevInvBuyer !== nextInvBuyer) {
+        const outcome = resolveInviteOutcome(
+          prevInvBuyer,
+          room.buyerBrokerId?.toString() === prevInvBuyer ||
+            room.commonBrokerId?.toString() === prevInvBuyer,
+          rejectedBuyerBrokerIdStr,
+          buyOrder?.brokerResponseNotes,
+          'Buyer-side broker invite was replaced or removed.',
+        );
         this.recordBrokerAssignmentHistory(room, {
           brokerId: prevInvBuyer,
           side: DealRoomBrokerSide.BUYER,
-          status:
-            rejectedBuyerBrokerIdStr === prevInvBuyer
-              ? DealRoomParticipantStatus.REJECTED
-              : DealRoomParticipantStatus.REMOVED,
-          notes:
-            rejectedBuyerBrokerIdStr === prevInvBuyer
-              ? buyOrder?.brokerResponseNotes
-              : 'Buyer-side broker invite was replaced or removed.',
+          status: outcome.status,
+          notes: outcome.notes,
         });
       }
 
       if (prevInvSeller && prevInvSeller !== nextInvSeller) {
+        const outcome = resolveInviteOutcome(
+          prevInvSeller,
+          room.sellerBrokerId?.toString() === prevInvSeller ||
+            room.commonBrokerId?.toString() === prevInvSeller,
+          rejectedSellerBrokerIdStr,
+          sellOrder?.brokerResponseNotes,
+          'Seller-side broker invite was replaced or removed.',
+        );
         this.recordBrokerAssignmentHistory(room, {
           brokerId: prevInvSeller,
           side: DealRoomBrokerSide.SELLER,
-          status:
-            rejectedSellerBrokerIdStr === prevInvSeller
-              ? DealRoomParticipantStatus.REJECTED
-              : DealRoomParticipantStatus.REMOVED,
-          notes:
-            rejectedSellerBrokerIdStr === prevInvSeller
-              ? sellOrder?.brokerResponseNotes
-              : 'Seller-side broker invite was replaced or removed.',
+          status: outcome.status,
+          notes: outcome.notes,
         });
       }
 
       if (prevInvCommon && prevInvCommon !== nextInvCommon) {
+        const acceptedAsCommon =
+          room.commonBrokerId?.toString() === prevInvCommon;
+        const stillPartiallyEngaged =
+          room.buyerBrokerId?.toString() === prevInvCommon ||
+          room.sellerBrokerId?.toString() === prevInvCommon ||
+          nextInvBuyer === prevInvCommon ||
+          nextInvSeller === prevInvCommon;
         this.recordBrokerAssignmentHistory(room, {
           brokerId: prevInvCommon,
           side: DealRoomBrokerSide.COMMON,
-          status: DealRoomParticipantStatus.REMOVED,
-          notes: 'Common broker invite was replaced or removed.',
+          status: acceptedAsCommon
+            ? DealRoomParticipantStatus.ACCEPTED
+            : DealRoomParticipantStatus.REMOVED,
+          notes: acceptedAsCommon
+            ? undefined
+            : stillPartiallyEngaged
+              ? 'Common broker invite was split into per-side assignments.'
+              : 'Common broker invite was replaced or removed.',
         });
       }
 
-      if (
-        commonBrokerIdStr &&
-        nextInvCommon &&
-        nextInvCommon !== prevInvCommon
-      ) {
+      if (nextInvCommon && nextInvCommon !== prevInvCommon) {
         const broker = await this.userModel
-          .findById(commonBrokerIdStr)
+          .findById(nextInvCommon)
           .select('fullName name')
           .lean()
           .exec();
@@ -843,18 +1108,18 @@ export class DealRoomService {
         this.pushSystemMessage(
           room,
           `${name} was invited as common broker (pending acceptance).`,
-          commonBrokerIdStr,
+          nextInvCommon,
           DealRoomParticipantRole.COMMON_BROKER,
         );
       }
 
       if (
-        buyerSideBrokerIdStr &&
         nextInvBuyer &&
-        nextInvBuyer !== prevInvBuyer
+        nextInvBuyer !== prevInvBuyer &&
+        nextInvBuyer !== prevInvCommon
       ) {
         const broker = await this.userModel
-          .findById(buyerSideBrokerIdStr)
+          .findById(nextInvBuyer)
           .select('fullName name')
           .lean()
           .exec();
@@ -862,18 +1127,18 @@ export class DealRoomService {
         this.pushSystemMessage(
           room,
           `${name} was invited as buyer-side broker (pending acceptance).`,
-          buyerSideBrokerIdStr,
+          nextInvBuyer,
           DealRoomParticipantRole.BUYER_BROKER,
         );
       }
 
       if (
-        sellerSideBrokerIdStr &&
         nextInvSeller &&
-        nextInvSeller !== prevInvSeller
+        nextInvSeller !== prevInvSeller &&
+        nextInvSeller !== prevInvCommon
       ) {
         const broker = await this.userModel
-          .findById(sellerSideBrokerIdStr)
+          .findById(nextInvSeller)
           .select('fullName name')
           .lean()
           .exec();
@@ -881,12 +1146,12 @@ export class DealRoomService {
         this.pushSystemMessage(
           room,
           `${name} was invited as seller-side broker (pending acceptance).`,
-          sellerSideBrokerIdStr,
+          nextInvSeller,
           DealRoomParticipantRole.SELLER_BROKER,
         );
       }
 
-      if (!buyerBrokerIdStr && (prevAccBuyer || prevInvBuyer)) {
+      if (!effBuyerBrokerId && (prevAccBuyer || prevInvBuyer)) {
         this.pushSystemMessage(
           room,
           'Buyer-side broker assignment was removed from the order.',
@@ -895,7 +1160,7 @@ export class DealRoomService {
         );
       }
 
-      if (!sellerBrokerIdStr && (prevAccSeller || prevInvSeller)) {
+      if (!effSellerBrokerId && (prevAccSeller || prevInvSeller)) {
         this.pushSystemMessage(
           room,
           'Seller-side broker assignment was removed from the order.',
@@ -916,14 +1181,44 @@ export class DealRoomService {
       syncAllCommissionTriggers(room);
       this.syncBrokerCoordinationStatus(room);
       await room.save();
-      syncedRoomIds.push(room._id.toString());
+      return true;
+    } catch (error) {
+      const versionError =
+        error instanceof Error && error.name === 'VersionError';
+      if (versionError && attempt < 3) {
+        return this.syncBrokerStateOnRoom(roomId, attempt + 1);
+      }
+      throw error;
     }
+  }
 
-    return {
-      synced: true,
-      dealRoomId: syncedRoomIds[0],
-      dealRoomIds: syncedRoomIds,
-    };
+  private async syncDealRoomBrokersFromRoomOrders(
+    room: Pick<DealRoom, '_id' | 'buyOrderId' | 'sellOrderId'>,
+  ) {
+    const roomId = this.idString(room._id);
+    if (roomId) {
+      await this.syncBrokerStateOnRoom(roomId);
+    }
+  }
+
+  private async syncDealRoomsForView(filter: Record<string, unknown>) {
+    const rooms = await this.dealRoomModel
+      .find(filter)
+      .select('_id')
+      .lean()
+      .exec();
+
+    const roomIds = [
+      ...new Set(
+        rooms
+          .map((room) => this.idString(room._id))
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+
+    for (const roomId of roomIds) {
+      await this.syncBrokerStateOnRoom(roomId);
+    }
   }
 
   private hasBrokerOnRoom(room: DealRoom) {
@@ -1612,7 +1907,9 @@ export class DealRoomService {
     role: 'buyer' | 'seller' | 'broker',
     query: DealRoomQueryDto,
   ) {
+    await this.expireStaleBrokerInvitesForRole(userId, role);
     const filter = this.roomQueryForRole(userId, role, query);
+    await this.syncDealRoomsForView(filter);
     const data = await this.dealRoomModel
       .find(filter)
       .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
@@ -1642,6 +1939,8 @@ export class DealRoomService {
   }
 
   async findOne(id: string, userId: string) {
+    const initialRoom = await this.findRoomForUser(id, userId);
+    await this.syncDealRoomBrokersFromRoomOrders(initialRoom);
     const room = await this.findRoomForUser(id, userId);
     const populated = await room.populate([
       {
@@ -1866,16 +2165,74 @@ export class DealRoomService {
       }
     }
 
-    room.assignmentMode = nextAssignmentMode;
+    // If the same broker now sits on both sides, merge the assignment into a
+    // common-broker mandate instead of two separate side invites.
+    let effBuyer =
+      room.buyerBrokerId?.toString() ?? room.invitedBuyerBrokerId?.toString();
+    let effSeller =
+      room.sellerBrokerId?.toString() ?? room.invitedSellerBrokerId?.toString();
+    let effCommon =
+      room.commonBrokerId?.toString() ?? room.invitedCommonBrokerId?.toString();
+
+    if (!effCommon && effBuyer && effSeller && effBuyer === effSeller) {
+      const sameBrokerId = effBuyer;
+      const buyerAccepted = room.buyerBrokerId?.toString() === sameBrokerId;
+      const sellerAccepted = room.sellerBrokerId?.toString() === sameBrokerId;
+      const tradeValue = (room.price ?? 0) * (room.quantity ?? 0);
+
+      if (buyerAccepted && sellerAccepted) {
+        room.commonBrokerId = new Types.ObjectId(sameBrokerId);
+        room.set('buyerBrokerId', undefined);
+        room.set('sellerBrokerId', undefined);
+        room.set('invitedBuyerBrokerId', undefined);
+        room.set('invitedSellerBrokerId', undefined);
+        room.buyerBrokerCommission = await this.commissionForBroker(
+          sameBrokerId,
+          tradeValue,
+          room.buyerBrokerCommission,
+        );
+        room.sellerBrokerCommission = await this.commissionForBroker(
+          sameBrokerId,
+          tradeValue,
+          room.sellerBrokerCommission,
+        );
+        this.recordBrokerAssignmentHistory(room, {
+          brokerId: sameBrokerId,
+          side: DealRoomBrokerSide.COMMON,
+          status: DealRoomParticipantStatus.ACCEPTED,
+          assignedBy: userId,
+          respondedAt: new Date(),
+          notes: 'Broker holds both sides — merged into common mandate.',
+        });
+        effCommon = sameBrokerId;
+        effBuyer = undefined;
+        effSeller = undefined;
+      } else if (!buyerAccepted && !sellerAccepted) {
+        room.invitedCommonBrokerId = new Types.ObjectId(sameBrokerId);
+        room.set('invitedBuyerBrokerId', undefined);
+        room.set('invitedSellerBrokerId', undefined);
+        this.recordBrokerAssignmentHistory(room, {
+          brokerId: sameBrokerId,
+          side: DealRoomBrokerSide.COMMON,
+          assignedBy: userId,
+        });
+        effCommon = sameBrokerId;
+        effBuyer = undefined;
+        effSeller = undefined;
+      }
+      // If exactly one side is already accepted, keep per-side fields so the
+      // accepted mandate stays visible while the other side invite is pending.
+    }
+
+    room.assignmentMode = this.inferAssignmentMode(
+      effBuyer,
+      effSeller,
+      effCommon,
+    );
     room.coordinationChecklist = mergeChecklistPreservingProgress(
       room.coordinationChecklist,
-      buildCoordinationChecklist(nextAssignmentMode),
+      buildCoordinationChecklist(room.assignmentMode),
     );
-
-    const effBuyer =
-      room.buyerBrokerId?.toString() ?? room.invitedBuyerBrokerId?.toString();
-    const effSeller =
-      room.sellerBrokerId?.toString() ?? room.invitedSellerBrokerId?.toString();
 
     const freshParticipants = this.participantPayload(
       room.buyerId.toString(),
@@ -1883,10 +2240,14 @@ export class DealRoomService {
       {
         buyerBrokerId: effBuyer,
         sellerBrokerId: effSeller,
-        commonBrokerId:
-          room.commonBrokerId?.toString() ??
-          room.invitedCommonBrokerId?.toString(),
+        commonBrokerId: effCommon,
       },
+    );
+
+    const reInvitedIds = new Set(
+      [dto.buyerBrokerId, dto.sellerBrokerId, dto.commonBrokerId].filter(
+        Boolean,
+      ) as string[],
     );
 
     const oldParticipantMap = new Map(
@@ -1901,6 +2262,17 @@ export class DealRoomService {
         participant.respondedAt = old.respondedAt;
         if (old.notes !== undefined) {
           (participant as { notes?: string }).notes = old.notes;
+        }
+        // A previously-rejected broker who is explicitly re-assigned gets a
+        // fresh invite instead of staying stuck in the rejected state.
+        if (
+          old.status === DealRoomParticipantStatus.REJECTED &&
+          this.isBrokerRole(participant.role) &&
+          reInvitedIds.has(participant.userId.toString())
+        ) {
+          participant.status = DealRoomParticipantStatus.INVITED;
+          participant.respondedAt = undefined;
+          (participant as { notes?: string }).notes = undefined;
         }
       }
     }
@@ -1978,13 +2350,18 @@ export class DealRoomService {
     const room = await this.dealRoomModel.findById(id).exec();
     if (!room) throw new NotFoundException('Deal room not found');
 
-    const participant = this.getBrokerParticipant(room, userId);
-    if (!participant || !this.isBrokerRole(participant.role)) {
+    const brokerEntries = room.participants.filter(
+      (p) => p.userId.toString() === userId && this.isBrokerRole(p.role),
+    );
+    if (!brokerEntries.length) {
       throw new ForbiddenException(
         'Only an invited broker can accept or reject this deal',
       );
     }
-    if (participant.status !== DealRoomParticipantStatus.INVITED) {
+    const invitedEntries = brokerEntries.filter(
+      (p) => p.status === DealRoomParticipantStatus.INVITED,
+    );
+    if (!invitedEntries.length) {
       throw new BadRequestException(
         'This deal assignment has already been accepted or rejected',
       );
@@ -2000,56 +2377,7 @@ export class DealRoomService {
       );
     }
 
-    participant.status = dto.status;
-    participant.respondedAt = new Date();
-    participant.notes = dto.notes;
-    this.updateBrokerAssignmentHistoryResponse(
-      room,
-      userId,
-      participant.role,
-      dto.status,
-      dto.notes,
-    );
-
     const tradeValue = (room.price ?? 0) * (room.quantity ?? 0);
-
-    if (dto.status === DealRoomParticipantStatus.ACCEPTED) {
-      if (participant.role === DealRoomParticipantRole.BUYER_BROKER) {
-        room.buyerBrokerId = new Types.ObjectId(userId);
-        room.set('invitedBuyerBrokerId', undefined);
-        room.buyerBrokerCommission = await this.commissionForBroker(
-          userId,
-          tradeValue,
-        );
-      } else if (participant.role === DealRoomParticipantRole.SELLER_BROKER) {
-        room.sellerBrokerId = new Types.ObjectId(userId);
-        room.set('invitedSellerBrokerId', undefined);
-        room.sellerBrokerCommission = await this.commissionForBroker(
-          userId,
-          tradeValue,
-        );
-      } else if (participant.role === DealRoomParticipantRole.COMMON_BROKER) {
-        room.commonBrokerId = new Types.ObjectId(userId);
-        if (room.invitedCommonBrokerId?.toString() === userId) {
-          room.set('invitedCommonBrokerId', undefined);
-        }
-      }
-    } else if (dto.status === DealRoomParticipantStatus.REJECTED) {
-      if (participant.role === DealRoomParticipantRole.BUYER_BROKER) {
-        if (room.invitedBuyerBrokerId?.toString() === userId) {
-          room.set('invitedBuyerBrokerId', undefined);
-        }
-      } else if (participant.role === DealRoomParticipantRole.SELLER_BROKER) {
-        if (room.invitedSellerBrokerId?.toString() === userId) {
-          room.set('invitedSellerBrokerId', undefined);
-        }
-      } else if (participant.role === DealRoomParticipantRole.COMMON_BROKER) {
-        if (room.invitedCommonBrokerId?.toString() === userId) {
-          room.set('invitedCommonBrokerId', undefined);
-        }
-      }
-    }
-
     const broker = await this.userModel
       .findById(userId)
       .select('fullName name')
@@ -2057,34 +2385,301 @@ export class DealRoomService {
       .exec();
     const name = broker?.fullName || broker?.name || 'Broker';
 
-    if (dto.status === DealRoomParticipantStatus.ACCEPTED) {
+    const commonInvite = invitedEntries.find(
+      (p) => p.role === DealRoomParticipantRole.COMMON_BROKER,
+    );
+    const requestedSide =
+      dto.side && dto.side !== 'both' ? dto.side : undefined;
+    const respondedRoles: DealRoomParticipantRole[] = [];
+
+    if (
+      dto.status === DealRoomParticipantStatus.ACCEPTED &&
+      commonInvite &&
+      requestedSide
+    ) {
+      // Accept only one side of a common-broker invite. The broker becomes
+      // that side's broker; the other side stays invited so they can accept
+      // (becoming common) or reject it later.
+      const acceptedRole =
+        requestedSide === 'buyer'
+          ? DealRoomParticipantRole.BUYER_BROKER
+          : DealRoomParticipantRole.SELLER_BROKER;
+      const pendingRole =
+        requestedSide === 'buyer'
+          ? DealRoomParticipantRole.SELLER_BROKER
+          : DealRoomParticipantRole.BUYER_BROKER;
+      const respondedAt = new Date();
+
+      room.set('invitedCommonBrokerId', undefined);
+      room.set('commonBrokerId', undefined);
+      if (requestedSide === 'buyer') {
+        room.buyerBrokerId = new Types.ObjectId(userId);
+        room.set('invitedBuyerBrokerId', undefined);
+        room.buyerBrokerCommission = await this.commissionForBroker(
+          userId,
+          tradeValue,
+          room.buyerBrokerCommission,
+        );
+        room.invitedSellerBrokerId = new Types.ObjectId(userId);
+      } else {
+        room.sellerBrokerId = new Types.ObjectId(userId);
+        room.set('invitedSellerBrokerId', undefined);
+        room.sellerBrokerCommission = await this.commissionForBroker(
+          userId,
+          tradeValue,
+          room.sellerBrokerCommission,
+        );
+        room.invitedBuyerBrokerId = new Types.ObjectId(userId);
+      }
+
+      room.participants = [
+        ...room.participants.filter(
+          (p) =>
+            !(
+              p.userId.toString() === userId &&
+              p.role === DealRoomParticipantRole.COMMON_BROKER
+            ),
+        ),
+        {
+          userId: new Types.ObjectId(userId),
+          role: acceptedRole,
+          status: DealRoomParticipantStatus.ACCEPTED,
+          respondedAt,
+          notes: dto.notes,
+        },
+        {
+          userId: new Types.ObjectId(userId),
+          role: pendingRole,
+          status: DealRoomParticipantStatus.INVITED,
+          respondedAt: undefined,
+        },
+      ];
+
+      this.updateBrokerAssignmentHistoryResponse(
+        room,
+        userId,
+        DealRoomParticipantRole.COMMON_BROKER,
+        DealRoomParticipantStatus.ACCEPTED,
+        `Accepted ${requestedSide}-side only.${dto.notes ? ` ${dto.notes}` : ''}`,
+      );
+      this.recordBrokerAssignmentHistory(room, {
+        brokerId: userId,
+        side:
+          requestedSide === 'buyer'
+            ? DealRoomBrokerSide.BUYER
+            : DealRoomBrokerSide.SELLER,
+        status: DealRoomParticipantStatus.ACCEPTED,
+        respondedAt,
+        notes: dto.notes,
+      });
+      // Fresh invite entry for the remaining side (restarts the response window).
+      this.recordBrokerAssignmentHistory(room, {
+        brokerId: userId,
+        side:
+          requestedSide === 'buyer'
+            ? DealRoomBrokerSide.SELLER
+            : DealRoomBrokerSide.BUYER,
+      });
+
+      room.assignmentMode = this.inferAssignmentMode(
+        room.buyerBrokerId?.toString() ??
+          room.invitedBuyerBrokerId?.toString(),
+        room.sellerBrokerId?.toString() ??
+          room.invitedSellerBrokerId?.toString(),
+        undefined,
+      );
+      room.coordinationChecklist = mergeChecklistPreservingProgress(
+        room.coordinationChecklist,
+        buildCoordinationChecklist(room.assignmentMode),
+      );
+
+      this.pushSystemMessage(
+        room,
+        `${name} accepted the ${requestedSide}-side assignment. ${
+          requestedSide === 'buyer' ? 'Seller' : 'Buyer'
+        }-side acceptance is still pending.${dto.notes ? ` Note: ${dto.notes}` : ''}`,
+        userId,
+        acceptedRole,
+      );
+      respondedRoles.push(acceptedRole);
+    } else if (dto.status === DealRoomParticipantStatus.ACCEPTED) {
+      const targets = requestedSide
+        ? invitedEntries.filter(
+            (p) =>
+              p.role ===
+              (requestedSide === 'buyer'
+                ? DealRoomParticipantRole.BUYER_BROKER
+                : DealRoomParticipantRole.SELLER_BROKER),
+          )
+        : invitedEntries;
+      if (!targets.length) {
+        throw new BadRequestException(
+          'No pending invite for the requested side',
+        );
+      }
+
+      for (const participant of targets) {
+        participant.status = DealRoomParticipantStatus.ACCEPTED;
+        participant.respondedAt = new Date();
+        participant.notes = dto.notes;
+        this.updateBrokerAssignmentHistoryResponse(
+          room,
+          userId,
+          participant.role,
+          DealRoomParticipantStatus.ACCEPTED,
+          dto.notes,
+        );
+
+        if (participant.role === DealRoomParticipantRole.BUYER_BROKER) {
+          room.buyerBrokerId = new Types.ObjectId(userId);
+          room.set('invitedBuyerBrokerId', undefined);
+          room.buyerBrokerCommission = await this.commissionForBroker(
+            userId,
+            tradeValue,
+            room.buyerBrokerCommission,
+          );
+        } else if (participant.role === DealRoomParticipantRole.SELLER_BROKER) {
+          room.sellerBrokerId = new Types.ObjectId(userId);
+          room.set('invitedSellerBrokerId', undefined);
+          room.sellerBrokerCommission = await this.commissionForBroker(
+            userId,
+            tradeValue,
+            room.sellerBrokerCommission,
+          );
+        } else if (participant.role === DealRoomParticipantRole.COMMON_BROKER) {
+          room.commonBrokerId = new Types.ObjectId(userId);
+          if (room.invitedCommonBrokerId?.toString() === userId) {
+            room.set('invitedCommonBrokerId', undefined);
+          }
+          room.buyerBrokerCommission = await this.commissionForBroker(
+            userId,
+            tradeValue,
+            room.buyerBrokerCommission,
+          );
+          room.sellerBrokerCommission = await this.commissionForBroker(
+            userId,
+            tradeValue,
+            room.sellerBrokerCommission,
+          );
+        }
+        respondedRoles.push(participant.role);
+      }
+
       this.pushSystemMessage(
         room,
         `${name} accepted the deal assignment.${dto.notes ? ` Note: ${dto.notes}` : ''}`,
         userId,
-        participant.role,
+        respondedRoles[0],
       );
+
+      // The same broker has now accepted both sides separately —
+      // promote to a single common-broker mandate with both commissions.
+      if (
+        room.buyerBrokerId?.toString() === userId &&
+        room.sellerBrokerId?.toString() === userId
+      ) {
+        const respondedAt = new Date();
+        room.commonBrokerId = new Types.ObjectId(userId);
+        room.set('buyerBrokerId', undefined);
+        room.set('sellerBrokerId', undefined);
+        room.set('invitedBuyerBrokerId', undefined);
+        room.set('invitedSellerBrokerId', undefined);
+        room.set('invitedCommonBrokerId', undefined);
+        room.buyerBrokerCommission = await this.commissionForBroker(
+          userId,
+          tradeValue,
+          room.buyerBrokerCommission,
+        );
+        room.sellerBrokerCommission = await this.commissionForBroker(
+          userId,
+          tradeValue,
+          room.sellerBrokerCommission,
+        );
+        room.participants = [
+          ...room.participants.filter(
+            (p) =>
+              !(p.userId.toString() === userId && this.isBrokerRole(p.role)),
+          ),
+          {
+            userId: new Types.ObjectId(userId),
+            role: DealRoomParticipantRole.COMMON_BROKER,
+            status: DealRoomParticipantStatus.ACCEPTED,
+            respondedAt,
+            notes: dto.notes,
+          },
+        ];
+        this.recordBrokerAssignmentHistory(room, {
+          brokerId: userId,
+          side: DealRoomBrokerSide.COMMON,
+          status: DealRoomParticipantStatus.ACCEPTED,
+          respondedAt,
+          notes: 'Accepted both sides as common broker.',
+        });
+        room.assignmentMode = BrokerAssignmentMode.COMMON_INTRODUCING;
+        room.coordinationChecklist = mergeChecklistPreservingProgress(
+          room.coordinationChecklist,
+          buildCoordinationChecklist(room.assignmentMode),
+        );
+        this.pushSystemMessage(
+          room,
+          `${name} is now the common broker for both buyer and seller.`,
+          userId,
+          DealRoomParticipantRole.COMMON_BROKER,
+        );
+      }
     } else {
+      // Reject all currently invited roles for this broker. Already-accepted
+      // mandates (e.g. a previously accepted side) are not affected.
+      for (const participant of invitedEntries) {
+        participant.status = DealRoomParticipantStatus.REJECTED;
+        participant.respondedAt = new Date();
+        participant.notes = dto.notes;
+        this.updateBrokerAssignmentHistoryResponse(
+          room,
+          userId,
+          participant.role,
+          DealRoomParticipantStatus.REJECTED,
+          dto.notes,
+        );
+
+        if (participant.role === DealRoomParticipantRole.BUYER_BROKER) {
+          if (room.invitedBuyerBrokerId?.toString() === userId) {
+            room.set('invitedBuyerBrokerId', undefined);
+          }
+        } else if (participant.role === DealRoomParticipantRole.SELLER_BROKER) {
+          if (room.invitedSellerBrokerId?.toString() === userId) {
+            room.set('invitedSellerBrokerId', undefined);
+          }
+        } else if (participant.role === DealRoomParticipantRole.COMMON_BROKER) {
+          if (room.invitedCommonBrokerId?.toString() === userId) {
+            room.set('invitedCommonBrokerId', undefined);
+          }
+        }
+        respondedRoles.push(participant.role);
+      }
+
       this.pushSystemMessage(
         room,
         `${name} rejected the deal assignment.${dto.notes ? ` Reason: ${dto.notes}` : ''}`,
         userId,
-        participant.role,
+        respondedRoles[0],
       );
     }
 
     syncAllCommissionTriggers(room);
     this.syncBrokerCoordinationStatus(room);
     await room.save();
-    await this.notifyBrokerInviteResponse(
-      room,
-      name,
-      participant.role,
-      dto.status as
-        | DealRoomParticipantStatus.ACCEPTED
-        | DealRoomParticipantStatus.REJECTED,
-      dto.notes,
-    );
+    for (const role of respondedRoles) {
+      await this.notifyBrokerInviteResponse(
+        room,
+        name,
+        role,
+        dto.status as
+          | DealRoomParticipantStatus.ACCEPTED
+          | DealRoomParticipantStatus.REJECTED,
+        dto.notes,
+      );
+    }
 
     if (dto.status === DealRoomParticipantStatus.REJECTED) {
       return {
@@ -2101,10 +2696,16 @@ export class DealRoomService {
     return this.findOne(id, userId);
   }
 
-  async brokerAcceptDeal(userId: string, id: string, notes?: string) {
+  async brokerAcceptDeal(
+    userId: string,
+    id: string,
+    notes?: string,
+    side?: 'buyer' | 'seller' | 'both',
+  ) {
     return this.respondToInvite(userId, id, {
       status: DealRoomParticipantStatus.ACCEPTED,
       notes,
+      side,
     });
   }
 
@@ -2132,7 +2733,7 @@ export class DealRoomService {
           'Only the buyer can update buyer-broker commission payment',
         );
       }
-      if (!room.buyerBrokerId) {
+      if (!room.buyerBrokerId && !room.commonBrokerId) {
         throw new BadRequestException('This deal has no buyer-side broker');
       }
       if (!isSideChecklistComplete(room, 'buyer')) {
@@ -2154,7 +2755,7 @@ export class DealRoomService {
           'Only the seller can update seller-broker commission payment',
         );
       }
-      if (!room.sellerBrokerId) {
+      if (!room.sellerBrokerId && !room.commonBrokerId) {
         throw new BadRequestException('This deal has no seller-side broker');
       }
       if (!isSideChecklistComplete(room, 'seller')) {

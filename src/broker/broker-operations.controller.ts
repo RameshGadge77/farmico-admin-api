@@ -97,6 +97,7 @@ export class BrokerOperationsController {
       req.user._id.toString(),
       dealRoomId,
       dto.notes,
+      dto.side,
     );
   }
 
