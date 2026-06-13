@@ -557,6 +557,12 @@ export class UsersController {
     return this.usersService.getUserApprovalStatus(req.user._id);
   }
 
+  @Post('status/reapply')
+  @UseGuards(JwtUserAuthGuard)
+  async reapplyForApproval(@Request() req: any) {
+    return this.usersService.reapplyForApproval(req.user._id);
+  }
+
   @Get('status/redirection-details')
   @UseGuards(JwtUserAuthGuard)
   async getRedirectionDetails(@Request() req: any) {

@@ -1307,6 +1307,9 @@ export class UsersService {
   async getUserApprovalStatus(userId: string) {
     const user = await this.userModel.findById(userId);
     if (user) {
+      const isRejected = user.status === 'rejected';
+      const rejectionReason = isRejected ? user.rejectionReason || '' : '';
+
       // return {
       //   success: true,
       //   status: user.status,
@@ -1317,6 +1320,9 @@ export class UsersService {
           profileCompleted: false,
           licensePurchased: false,
           status: user.status,
+          rejectionReason,
+          canReapply: isRejected,
+          refundAvailable: false,
           message: 'Profile Not Completed',
         };
       }
@@ -1324,12 +1330,16 @@ export class UsersService {
         userId: new Types.ObjectId(userId),
         status: LicenseStatus.ACTIVE,
       });
+      const hasActiveLicense = !!existingActiveLicense;
       if (!existingActiveLicense) {
         return {
           success: true,
           profileCompleted: true,
           licensePurchased: false,
           status: user.status,
+          rejectionReason,
+          canReapply: isRejected,
+          refundAvailable: false,
           message: 'License Not Purchased',
         };
       } else {
@@ -1338,6 +1348,10 @@ export class UsersService {
           profileCompleted: true,
           licensePurchased: true,
           status: user.status,
+          rejectionReason,
+          canReapply: isRejected,
+          refundAvailable: isRejected && hasActiveLicense,
+          refundStatus: isRejected && hasActiveLicense ? 'manual_review' : '',
           message: '',
         };
       }
@@ -1347,6 +1361,93 @@ export class UsersService {
       success: false,
       message: 'User Does Not Exists!',
     };
+  }
+
+  async reapplyForApproval(userId: string) {
+    const session = await this.userModel.db.startSession();
+
+    try {
+      session.startTransaction();
+
+      const user = await this.userModel.findById(userId).session(session);
+      if (!user) {
+        throw new NotFoundException('User not found');
+      }
+
+      if (user.status !== 'rejected') {
+        throw new BadRequestException(
+          'Only rejected applications can be resubmitted',
+        );
+      }
+
+      const verificationReset = {
+        verification_status: VerificationStatus.PENDING,
+      };
+
+      await Promise.all([
+        this.userModel.findByIdAndUpdate(
+          userId,
+          {
+            $set: { status: 'pending' },
+            $unset: {
+              rejectionReason: '',
+              approvedBy: '',
+              approvedAt: '',
+            },
+          },
+          { session },
+        ),
+        this.aadhaarModel.findOneAndUpdate(
+          { user: userId },
+          {
+            $set: verificationReset,
+            $unset: {
+              rejected_by: '',
+              rejected_at: '',
+              rejection_reason: '',
+            },
+          },
+          { session },
+        ),
+        this.panModel.findOneAndUpdate(
+          { user: userId },
+          {
+            $set: verificationReset,
+            $unset: {
+              rejected_by: '',
+              rejected_at: '',
+              rejection_reason: '',
+            },
+          },
+          { session },
+        ),
+        this.gstModel.findOneAndUpdate(
+          { user: userId },
+          {
+            $set: verificationReset,
+            $unset: {
+              rejected_by: '',
+              rejected_at: '',
+              rejection_reason: '',
+            },
+          },
+          { session },
+        ),
+      ]);
+
+      await session.commitTransaction();
+
+      return {
+        success: true,
+        status: 'pending',
+        message: 'Your application has been resubmitted for admin review.',
+      };
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      session.endSession();
+    }
   }
 
   async getUserRedirectionDetails(userId: string) {
