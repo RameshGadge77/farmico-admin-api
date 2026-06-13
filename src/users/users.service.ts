@@ -628,7 +628,7 @@ export class UsersService {
     };
   }
 
-  async unbanUser(id: string): Promise<User> {
+  async unbanUser(id: string): Promise<any> {
     const user = await this.userModel.findByIdAndUpdate(
       id,
       {
@@ -642,7 +642,38 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    return user;
+    const now = new Date();
+    const baseLicenseFilter = {
+      userId: new Types.ObjectId(id),
+      status: LicenseStatus.SUSPENDED,
+    };
+
+    const [restoredLicenses, expiredLicenses] = await Promise.all([
+      this.licenseModel.updateMany(
+        {
+          ...baseLicenseFilter,
+          $or: [
+            { expiryDate: { $exists: false } },
+            { expiryDate: null },
+            { expiryDate: { $gt: now } },
+          ],
+        },
+        { $set: { status: LicenseStatus.ACTIVE } },
+      ),
+      this.licenseModel.updateMany(
+        {
+          ...baseLicenseFilter,
+          expiryDate: { $lte: now },
+        },
+        { $set: { status: LicenseStatus.EXPIRED } },
+      ),
+    ]);
+
+    return {
+      user,
+      restoredLicenses: restoredLicenses.modifiedCount ?? 0,
+      expiredLicenses: expiredLicenses.modifiedCount ?? 0,
+    };
   }
 
   async remove(id: string): Promise<void> {

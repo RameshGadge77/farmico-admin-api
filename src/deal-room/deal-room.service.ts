@@ -1111,6 +1111,139 @@ export class DealRoomService {
     );
   }
 
+  private brokerRoleLabel(role: DealRoomParticipantRole) {
+    if (role === DealRoomParticipantRole.BUYER_BROKER) {
+      return 'buyer-side broker';
+    }
+    if (role === DealRoomParticipantRole.SELLER_BROKER) {
+      return 'seller-side broker';
+    }
+    return 'common broker';
+  }
+
+  private brokerRoleSide(role: DealRoomParticipantRole) {
+    if (role === DealRoomParticipantRole.BUYER_BROKER) return 'buyer';
+    if (role === DealRoomParticipantRole.SELLER_BROKER) return 'seller';
+    return 'common';
+  }
+
+  private async notifyBrokerAssignmentChanged(
+    room: DealRoom,
+    brokerId: string | undefined,
+    role: DealRoomParticipantRole,
+    action: 'invited' | 'removed',
+    actorUserId: string,
+    notes?: string,
+  ) {
+    if (!brokerId) return;
+
+    const title =
+      action === 'invited' ? 'Broker invite' : 'Broker assignment removed';
+    const roleLabel = this.brokerRoleLabel(role);
+    const message =
+      action === 'invited'
+        ? `You have been invited as ${roleLabel} for ${this.dealRoomCode(room)}.`
+        : `Your ${roleLabel} assignment was removed from ${this.dealRoomCode(room)}.`;
+
+    await this.publishDealRoomNotification(room, brokerId, {
+      title,
+      message,
+      type:
+        action === 'invited'
+          ? NotificationType.INFO
+          : NotificationType.WARNING,
+      event:
+        action === 'invited' ? 'broker_deal_invited' : 'broker_deal_removed',
+      side: this.brokerRoleSide(role),
+      metadata: {
+        actorUserId,
+        brokerRole: role,
+        notes,
+      },
+    });
+  }
+
+  private async notifyBrokerCommissionPaymentUpdated(
+    room: DealRoom,
+    brokerId: Types.ObjectId | string | undefined,
+    paymentStatus: BrokerCommissionPaymentStatus,
+    side: 'buyer' | 'seller',
+    actorUserId: string,
+    notes?: string,
+  ) {
+    const recipientId = this.idString(brokerId);
+    if (!recipientId) return;
+
+    const label =
+      paymentStatus === BrokerCommissionPaymentStatus.PAID
+        ? 'paid'
+        : paymentStatus === BrokerCommissionPaymentStatus.MANUAL_APPROVAL
+          ? 'sent for manual review'
+          : 'reset to pending';
+    const event =
+      paymentStatus === BrokerCommissionPaymentStatus.PAID
+        ? 'broker_commission_paid'
+        : paymentStatus === BrokerCommissionPaymentStatus.MANUAL_APPROVAL
+          ? 'broker_commission_review'
+          : 'broker_commission_pending';
+
+    await this.publishDealRoomNotification(room, recipientId, {
+      title: 'Commission updated',
+      message: `Your ${side}-side broker commission was ${label} for ${this.dealRoomCode(room)}.`,
+      type:
+        paymentStatus === BrokerCommissionPaymentStatus.PAID
+          ? NotificationType.SUCCESS
+          : NotificationType.INFO,
+      event,
+      side,
+      metadata: {
+        actorUserId,
+        paymentStatus,
+        notes,
+      },
+    });
+  }
+
+  private async notifyBrokerCoordinationComplete(
+    room: DealRoom,
+    brokerUserId: string,
+    brokerName: string,
+    role: DealRoomParticipantRole,
+    notes?: string,
+  ) {
+    const recipients = room.participants
+      .filter((participant) => {
+        const recipientId = this.idString(participant.userId);
+        return (
+          recipientId &&
+          recipientId !== brokerUserId &&
+          participant.status !== DealRoomParticipantStatus.REMOVED
+        );
+      })
+      .map((participant) => ({
+        id: participant.userId,
+        side: this.sideForParticipantRole(participant.role),
+      }));
+
+    await Promise.all(
+      recipients.map((recipient) =>
+        this.publishDealRoomNotification(room, recipient.id, {
+          title: 'Coordination complete',
+          message: `${brokerName} completed ${this.brokerRoleLabel(role)} coordination for ${this.dealRoomCode(room)}.`,
+          type: NotificationType.SUCCESS,
+          event: 'broker_coordination_complete',
+          side: recipient.side,
+          metadata: {
+            brokerId: brokerUserId,
+            brokerName,
+            brokerRole: role,
+            notes,
+          },
+        }),
+      ),
+    );
+  }
+
   private async notifyCheckpointUpdated(
     room: DealRoom,
     actorUserId: string,
@@ -1917,6 +2050,82 @@ export class DealRoomService {
     }
 
     await room.save();
+
+    await Promise.all([
+      dto.buyerBrokerId !== undefined &&
+      dto.buyerBrokerId &&
+      previousBuyerBrokerId !== dto.buyerBrokerId
+        ? this.notifyBrokerAssignmentChanged(
+            room,
+            dto.buyerBrokerId,
+            DealRoomParticipantRole.BUYER_BROKER,
+            'invited',
+            userId,
+            dto.notes,
+          )
+        : Promise.resolve(),
+      dto.buyerBrokerId !== undefined &&
+      previousBuyerBrokerId &&
+      previousBuyerBrokerId !== dto.buyerBrokerId
+        ? this.notifyBrokerAssignmentChanged(
+            room,
+            previousBuyerBrokerId,
+            DealRoomParticipantRole.BUYER_BROKER,
+            'removed',
+            userId,
+            dto.notes,
+          )
+        : Promise.resolve(),
+      dto.sellerBrokerId !== undefined &&
+      dto.sellerBrokerId &&
+      previousSellerBrokerId !== dto.sellerBrokerId
+        ? this.notifyBrokerAssignmentChanged(
+            room,
+            dto.sellerBrokerId,
+            DealRoomParticipantRole.SELLER_BROKER,
+            'invited',
+            userId,
+            dto.notes,
+          )
+        : Promise.resolve(),
+      dto.sellerBrokerId !== undefined &&
+      previousSellerBrokerId &&
+      previousSellerBrokerId !== dto.sellerBrokerId
+        ? this.notifyBrokerAssignmentChanged(
+            room,
+            previousSellerBrokerId,
+            DealRoomParticipantRole.SELLER_BROKER,
+            'removed',
+            userId,
+            dto.notes,
+          )
+        : Promise.resolve(),
+      dto.commonBrokerId !== undefined &&
+      dto.commonBrokerId &&
+      previousCommonBrokerId !== dto.commonBrokerId
+        ? this.notifyBrokerAssignmentChanged(
+            room,
+            dto.commonBrokerId,
+            DealRoomParticipantRole.COMMON_BROKER,
+            'invited',
+            userId,
+            dto.notes,
+          )
+        : Promise.resolve(),
+      dto.commonBrokerId !== undefined &&
+      previousCommonBrokerId &&
+      previousCommonBrokerId !== dto.commonBrokerId
+        ? this.notifyBrokerAssignmentChanged(
+            room,
+            previousCommonBrokerId,
+            DealRoomParticipantRole.COMMON_BROKER,
+            'removed',
+            userId,
+            dto.notes,
+          )
+        : Promise.resolve(),
+    ]);
+
     return this.findOne(id, userId);
   }
 
@@ -2200,6 +2409,14 @@ export class DealRoomService {
     );
 
     await room.save();
+    await this.notifyBrokerCommissionPaymentUpdated(
+      room,
+      dto.side === 'buyer_broker' ? room.buyerBrokerId : room.sellerBrokerId,
+      dto.paymentStatus,
+      paymentSide,
+      userId,
+      dto.notes,
+    );
     return this.findOne(id, userId);
   }
 
@@ -2401,6 +2618,13 @@ export class DealRoomService {
     );
 
     await room.save();
+    await this.notifyBrokerCoordinationComplete(
+      room,
+      userId,
+      name,
+      participant.role,
+      notes,
+    );
     return this.findOne(id, userId);
   }
 

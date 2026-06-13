@@ -23,6 +23,8 @@ import {
   BROKER_PROFILE_FIELD_SCHEMA,
   BrokerProfileFieldDefinition,
 } from './broker-profile-field-schema';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 
 const isNonEmptyString = (v: unknown): boolean =>
   typeof v === 'string' && v.trim().length > 0;
@@ -52,6 +54,7 @@ export class BrokerService {
     private brokerProfileModel: Model<BrokerProfile>,
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(DealRoom.name) private dealRoomModel: Model<DealRoom>,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   private validActiveLicenseFilter() {
@@ -327,6 +330,17 @@ export class BrokerService {
       throw new NotFoundException('Broker license not found');
     }
 
+    await this.notifyBrokerAccountStatus(
+      userId,
+      'broker_banned',
+      'Broker suspended',
+      reason?.trim()
+        ? `Your broker access has been suspended. Reason: ${reason.trim()}`
+        : 'Your broker access has been suspended.',
+      NotificationType.WARNING,
+      { reason },
+    );
+
     return {
       success: true,
       suspendedLicenses: result.modifiedCount ?? 0,
@@ -334,24 +348,76 @@ export class BrokerService {
   }
 
   async unbanBroker(userId: string) {
-    const result = await this.licenseModel.updateMany(
-      {
-        userId: new Types.ObjectId(userId),
-        type: LicenseType.BROKER,
-        status: LicenseStatus.SUSPENDED,
-      },
-      {
-        $set: { status: LicenseStatus.ACTIVE },
-      },
-    );
+    const now = new Date();
+    const baseFilter = {
+      userId: new Types.ObjectId(userId),
+      type: LicenseType.BROKER,
+      status: LicenseStatus.SUSPENDED,
+    };
 
-    if ((result.matchedCount ?? 0) === 0) {
+    const [restoredResult, expiredResult] = await Promise.all([
+      this.licenseModel.updateMany(
+        {
+          ...baseFilter,
+          $or: [
+            { expiryDate: { $exists: false } },
+            { expiryDate: null },
+            { expiryDate: { $gt: now } },
+          ],
+        },
+        {
+          $set: { status: LicenseStatus.ACTIVE },
+        },
+      ),
+      this.licenseModel.updateMany(
+        {
+          ...baseFilter,
+          expiryDate: { $lte: now },
+        },
+        {
+          $set: { status: LicenseStatus.EXPIRED },
+        },
+      ),
+    ]);
+
+    const matchedCount =
+      (restoredResult.matchedCount ?? 0) + (expiredResult.matchedCount ?? 0);
+
+    if (matchedCount === 0) {
       throw new NotFoundException('Suspended broker license not found');
     }
 
+    if ((restoredResult.modifiedCount ?? 0) === 0) {
+      await this.notifyBrokerAccountStatus(
+        userId,
+        'broker_unban_expired',
+        'Broker license expired',
+        'Your broker access could not be restored because the broker license is expired.',
+        NotificationType.WARNING,
+        { expiredLicenses: expiredResult.modifiedCount ?? 0 },
+      );
+
+      throw new BadRequestException(
+        'Suspended broker license is expired and cannot be restored',
+      );
+    }
+
+    await this.notifyBrokerAccountStatus(
+      userId,
+      'broker_unbanned',
+      'Broker restored',
+      'Your broker access has been restored.',
+      NotificationType.SUCCESS,
+      {
+        restoredLicenses: restoredResult.modifiedCount ?? 0,
+        expiredLicenses: expiredResult.modifiedCount ?? 0,
+      },
+    );
+
     return {
       success: true,
-      restoredLicenses: result.modifiedCount ?? 0,
+      restoredLicenses: restoredResult.modifiedCount ?? 0,
+      expiredLicenses: expiredResult.modifiedCount ?? 0,
     };
   }
 
@@ -575,6 +641,41 @@ export class BrokerService {
     );
     const completion = this.buildCompletionPayload(sectionFields);
 
+    await this.notificationsService.publishSafe({
+      recipientId: userId,
+      recipientModel: 'User',
+      title: completion.brokerProfileComplete
+        ? 'Broker profile complete'
+        : 'Broker profile updated',
+      message: completion.brokerProfileComplete
+        ? 'Your broker profile is complete.'
+        : `Your broker profile is ${completion.progressPercentage}% complete.`,
+      type: completion.brokerProfileComplete
+        ? NotificationType.SUCCESS
+        : NotificationType.INFO,
+      channels: ['in_app', 'push'],
+      metadata: {
+        event: completion.brokerProfileComplete
+          ? 'broker_profile_complete'
+          : 'broker_profile_updated',
+        progressPercentage: completion.progressPercentage,
+        incompleteSections: completion.incompleteSections,
+      },
+      push: {
+        title: completion.brokerProfileComplete
+          ? 'Broker profile complete'
+          : 'Broker profile updated',
+        body: completion.brokerProfileComplete
+          ? 'Your broker profile is complete.'
+          : `Your broker profile is ${completion.progressPercentage}% complete.`,
+        data: {
+          event: completion.brokerProfileComplete
+            ? 'broker_profile_complete'
+            : 'broker_profile_updated',
+        },
+      },
+    });
+
     return {
       success: true,
       profile: updated.toObject(),
@@ -585,5 +686,32 @@ export class BrokerService {
         brokerProfileComplete: completion.brokerProfileComplete,
       },
     };
+  }
+
+  private async notifyBrokerAccountStatus(
+    userId: string,
+    event: string,
+    title: string,
+    message: string,
+    type: NotificationType,
+    metadata?: Record<string, unknown>,
+  ) {
+    await this.notificationsService.publishSafe({
+      recipientId: userId,
+      recipientModel: 'User',
+      title,
+      message,
+      type,
+      channels: ['in_app', 'push'],
+      metadata: {
+        event,
+        ...metadata,
+      },
+      push: {
+        title,
+        body: message,
+        data: { event },
+      },
+    });
   }
 }

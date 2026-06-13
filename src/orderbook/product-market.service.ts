@@ -463,6 +463,22 @@ export class ProductMarketService {
           createdAt: { $max: '$createdAt' },
           updatedAt: { $max: '$updatedAt' },
           productListingId: { $first: '$productListingId' },
+          brokerId: { $first: '$brokerId' },
+          brokerAssigned: { $first: '$brokerAssigned' },
+          brokerAssistedCount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $ne: ['$brokerId', null] },
+                    { $in: ['$brokerAssigned', ['assigned', 'accepted']] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
           listing: { $first: '$listing' },
           product: { $first: '$product' },
           commodity: { $first: '$commodity' },
@@ -479,6 +495,7 @@ export class ProductMarketService {
           remainingQuantity: {
             $subtract: ['$quantity', { $ifNull: ['$filledQuantity', 0] }],
           },
+          brokerAssisted: { $gt: ['$brokerAssistedCount', 0] },
           status: {
             $switch: {
               branches: [
@@ -512,6 +529,9 @@ export class ProductMarketService {
           quantity: 1,
           filledQuantity: 1,
           remainingQuantity: 1,
+          brokerId: 1,
+          brokerAssigned: 1,
+          brokerAssisted: 1,
           createdAt: 1,
           updatedAt: 1,
           listing: 1,

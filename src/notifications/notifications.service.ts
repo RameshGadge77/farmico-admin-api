@@ -69,12 +69,14 @@ export class NotificationsService {
       this.buildNotificationPayload(input),
     );
 
+    const notificationTitle = this.resolveNotificationTitle(input);
+
     if (channels.includes('push')) {
       const pushJob: PushNotificationJob = {
         notificationId: notification._id.toString(),
         recipientId: input.recipientId,
         recipientModel: input.recipientModel,
-        title: input.push?.title || input.title,
+        title: notificationTitle,
         body: input.push?.body || input.message,
         data: {
           notificationId: notification._id.toString(),
@@ -96,7 +98,7 @@ export class NotificationsService {
       const deliveryInput = {
         recipientId: input.recipientId,
         recipientModel: input.recipientModel,
-        title: input.push?.title || input.title,
+        title: notificationTitle,
         message: input.push?.body || input.message,
       };
 
@@ -241,5 +243,93 @@ export class NotificationsService {
       type: createDto.type || NotificationType.INFO,
       metadata: createDto.metadata,
     };
+  }
+
+  private resolveNotificationTitle(input: PublishNotificationInput) {
+    const event = this.normalizeNotificationEvent(
+      input.push?.data?.event ?? input.metadata?.event,
+    );
+    const mappedTitle = this.getShortNotificationTitleForEvent(event);
+
+    if (mappedTitle) {
+      return mappedTitle;
+    }
+
+    return this.shortenNotificationTitle(input.push?.title || input.title);
+  }
+
+  private normalizeNotificationEvent(value: unknown) {
+    if (typeof value !== 'string') return undefined;
+
+    const normalized = value.trim().toLowerCase();
+    return normalized || undefined;
+  }
+
+  private getShortNotificationTitleForEvent(event?: string) {
+    if (!event) return undefined;
+
+    const titles: Record<string, string> = {
+      order_placed: 'Order placed',
+      order_matched: 'Order matched',
+      price_dropped: 'Price alert',
+      inventory_added: 'Inventory added',
+      broker_order_accepted: 'Broker accepted',
+      broker_order_rejected: 'Broker rejected',
+      broker_deal_invited: 'Broker invite',
+      broker_deal_removed: 'Broker removed',
+      broker_deal_accepted: 'Broker accepted',
+      broker_deal_rejected: 'Broker rejected',
+      broker_commission_paid: 'Commission paid',
+      broker_commission_review: 'Commission review',
+      broker_commission_pending: 'Commission pending',
+      broker_coordination_complete: 'Coordination done',
+      broker_banned: 'Broker suspended',
+      broker_unbanned: 'Broker restored',
+      broker_profile_updated: 'Profile updated',
+      broker_profile_complete: 'Profile complete',
+      deal_checkpoint_updated: 'Deal update',
+      balance_topup_requested: 'Top-up requested',
+      balance_topup_approved: 'Top-up approved',
+      balance_topup_rejected: 'Top-up rejected',
+      funds_added: 'Funds added',
+      listing_stage1_submitted: 'Listing submitted',
+      listing_stage1_approved: 'Listing approved',
+      listing_stage1_rejected: 'Listing rejected',
+      listing_stage2_approved: 'Listing live',
+      listing_stage2_rejected: 'Listing rejected',
+    };
+
+    return titles[event];
+  }
+
+  private shortenNotificationTitle(title: string) {
+    const cleanedTitle = title.trim() || 'Farmico update';
+    const lowerTitle = cleanedTitle.toLowerCase();
+
+    if (lowerTitle.includes('matched')) return 'Order matched';
+    if (lowerTitle.includes('placed')) return 'Order placed';
+    if (lowerTitle.includes('price')) return 'Price alert';
+    if (lowerTitle.includes('inventory')) return 'Inventory added';
+    if (lowerTitle.includes('broker') && lowerTitle.includes('accepted')) {
+      return 'Broker accepted';
+    }
+    if (lowerTitle.includes('broker') && lowerTitle.includes('rejected')) {
+      return 'Broker rejected';
+    }
+    if (lowerTitle.includes('commission') && lowerTitle.includes('paid')) {
+      return 'Commission paid';
+    }
+    if (lowerTitle.includes('commission')) return 'Commission update';
+    if (lowerTitle.includes('coordination')) return 'Coordination update';
+    if (lowerTitle.includes('top-up') && lowerTitle.includes('requested')) {
+      return 'Top-up requested';
+    }
+    if (lowerTitle.includes('top-up') && lowerTitle.includes('approved')) {
+      return 'Top-up approved';
+    }
+
+    return cleanedTitle.length <= 28
+      ? cleanedTitle
+      : `${cleanedTitle.slice(0, 25).trimEnd()}...`;
   }
 }

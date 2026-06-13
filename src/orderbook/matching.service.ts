@@ -85,6 +85,31 @@ export class MatchingService {
     });
   }
 
+  private async validateLowestTradeableUnit(
+    productId: string,
+    quantity: number,
+  ) {
+    if (!Types.ObjectId.isValid(productId)) {
+      throw new Error('Invalid product ID');
+    }
+
+    const product = await this.productModel
+      .findById(productId)
+      .select('lowestTradeableUnit')
+      .lean();
+
+    if (!product) {
+      throw new Error('Product not found');
+    }
+
+    const lowestTradeableUnit = Number(product.lowestTradeableUnit || 0);
+    if (lowestTradeableUnit > 0 && quantity < lowestTradeableUnit) {
+      throw new Error(
+        `Quantity must be at least ${lowestTradeableUnit} kg for this product`,
+      );
+    }
+  }
+
   private async notifyWatchlistPriceDrop(
     symbol: string,
     previousPrice: number | null,
@@ -180,6 +205,11 @@ export class MatchingService {
       console.warn('âŒ Invalid limit order: price is required');
       throw new Error('Limit orders must specify a price');
     }
+
+    await this.validateLowestTradeableUnit(
+      orderDto.productId,
+      orderDto.quantity,
+    );
 
     // For sell orders, validate inventory availability
     if (orderDto.side === 'SELL') {
@@ -332,34 +362,41 @@ export class MatchingService {
       );
     }
 
-    // Handle market orders immediately
-    if (orderDto.orderType === 'MARKET') {
-      await this.executeMarketOrder(order);
-    } else {
-      // Handle limit orders - add to order book and try to match
-      console.log(
-        'Adding limit order to order book:',
-        order._id,
-        'symbol:',
-        orderDto.symbol,
-      );
-      await OrderBookManager.addOrder({
-        ...order.toObject(),
-        symbol: orderDto.symbol,
-      });
+    try {
+      // Handle market orders immediately
+      if (orderDto.orderType === 'MARKET') {
+        await this.executeMarketOrder(order);
+      } else {
+        // Handle limit orders - add to order book and try to match
+        console.log(
+          'Adding limit order to order book:',
+          order._id,
+          'symbol:',
+          orderDto.symbol,
+        );
+        await OrderBookManager.addOrder({
+          ...order.toObject(),
+          symbol: orderDto.symbol,
+        });
 
-      // Try to match immediately after placing order
-      console.log('Attempting to match orders for symbol:', orderDto.symbol);
-      try {
-        // Add small delay to prevent race conditions
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        await this.match(orderDto.symbol);
-        console.log('Matching completed for symbol:', orderDto.symbol);
-      } catch (matchError) {
-        console.error('Error during automatic matching:', matchError.message);
-        console.error('Order was placed successfully but matching failed');
-        // Don't throw error - order placement should succeed even if matching fails
+        // Try to match immediately after placing order
+        console.log('Attempting to match orders for symbol:', orderDto.symbol);
+        try {
+          // Add small delay to prevent race conditions
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          await this.match(orderDto.symbol);
+          console.log('Matching completed for symbol:', orderDto.symbol);
+        } catch (matchError) {
+          console.error('Error during automatic matching:', matchError.message);
+          console.error('Order was placed successfully but matching failed');
+          // Don't throw error - order placement should succeed even if matching fails
+        }
       }
+    } catch (postSaveError) {
+      console.error(
+        'Order was placed successfully but post-save processing failed:',
+        postSaveError?.message,
+      );
     }
 
     // Broadcast WebSocket updates for new order
