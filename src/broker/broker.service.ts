@@ -29,17 +29,13 @@ import { NotificationType } from '../notifications/schemas/notification.schema';
 const isNonEmptyString = (v: unknown): boolean =>
   typeof v === 'string' && v.trim().length > 0;
 
-/** Checklist sections counted toward broker profile completion (bank is optional). */
+/** Checklist sections counted toward broker profile completion (bank + kyc/references/reputation/dispute excluded). */
 export const BROKER_PROFILE_COMPLETION_SECTIONS = [
-  'kyc',
   'cityTagging',
   'commoditySpecialization',
   'yearsInMarket',
   'businessDetailsGst',
-  'references',
-  'reputationChecks',
   'languagesHandled',
-  'disputeHistoryReview',
   'brokerOnboardingAgreement',
 ] as const;
 
@@ -437,7 +433,7 @@ export class BrokerService {
   private evaluateSectionCompletion(
     profile: BrokerProfile | null,
     userGstNumber?: string | null,
-  ): Record<BrokerProfileCompletionSection, boolean> {
+  ): Record<string, boolean> {
     const gstOnUser = isNonEmptyString(userGstNumber);
     const gstOnBroker = isNonEmptyString(profile?.gstNumber);
     const refs = profile?.references ?? [];
@@ -468,9 +464,7 @@ export class BrokerService {
     };
   }
 
-  private buildCompletionPayload(
-    sectionFields: Record<BrokerProfileCompletionSection, boolean>,
-  ) {
+  private buildCompletionPayload(sectionFields: Record<string, boolean>) {
     const keys = BROKER_PROFILE_COMPLETION_SECTIONS;
     const completed = keys.filter((k) => sectionFields[k]).length;
     const total = keys.length;

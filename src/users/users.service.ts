@@ -757,9 +757,20 @@ export class UsersService {
 
   async getPendingUsers(): Promise<any[]> {
     try {
-      // First, get all pending users
+      const licensedUserIds = await this.licenseModel.distinct('userId', {
+        status: LicenseStatus.ACTIVE,
+        expiryDate: { $gt: new Date() },
+      });
+
+      if (licensedUserIds.length === 0) {
+        return [];
+      }
+
       const pendingUsers = await this.userModel
-        .find({ status: 'pending' })
+        .find({
+          status: 'pending',
+          _id: { $in: licensedUserIds },
+        })
         .sort({ createdAt: -1 })
         .select(
           'name email designation companyName dateOfBirth createdAt updatedAt',
@@ -1661,9 +1672,8 @@ export class UsersService {
 
   /**
    * Get profile completion progress percentage.
-   * Includes: details (fullName, email, dateOfBirth, designation, panNumber, gstNumber, companyName),
-   * any active license, and — when the user has an active broker license — broker onboarding checklist slots.
-   * Excludes: aadhar.
+   * Includes: personal info, business info, active license, and — for broker users —
+   * broker marketplace profile as section-based completion (4 sections total).
    */
   async getProfileCompletionProgress(userId: string) {
     const user = await this.userModel.findById(userId).select('-password');
@@ -1732,15 +1742,23 @@ export class UsersService {
       incompleteSections.push('brokerProfile');
     }
 
-    // Base: 8 detail fields + 1 license slot; add broker checklist slots when broker license is active
-    let totalSlots = detailsTotal + 1;
-    let completedSlots = detailsCompleted + (hasActiveLicense ? 1 : 0);
+    // Progress: broker users use section-based completion (personal, business, license, broker profile).
+    // Non-broker users keep field-level detail slots plus license.
+    let progressPercentage: number;
     if (brokerCompletion.hasActiveBrokerLicense) {
-      totalSlots += brokerCompletion.details.total;
-      completedSlots += brokerCompletion.details.completed;
+      const completedSections = [
+        profileDetailsComplete,
+        businessDetailsComplete,
+        hasActiveLicense,
+        brokerCompletion.brokerProfileComplete,
+      ].filter(Boolean).length;
+      const totalSections = 4;
+      progressPercentage = Math.round((completedSections / totalSections) * 100);
+    } else {
+      const totalSlots = detailsTotal + 1;
+      const completedSlots = detailsCompleted + (hasActiveLicense ? 1 : 0);
+      progressPercentage = Math.round((completedSlots / totalSlots) * 100);
     }
-
-    const progressPercentage = Math.round((completedSlots / totalSlots) * 100);
 
     return {
       success: true,

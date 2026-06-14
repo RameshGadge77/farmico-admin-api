@@ -27,7 +27,7 @@ export const BROKER_PROFILE_FIELD_SCHEMA: BrokerProfileFieldDefinition[] = [
     label: 'KYC',
     description: 'Mark when KYC is complete',
     kind: 'boolean',
-    requiredForCompletion: true,
+    requiredForCompletion: false,
   },
   {
     sectionKey: 'cityTagging',
@@ -79,7 +79,7 @@ export const BROKER_PROFILE_FIELD_SCHEMA: BrokerProfileFieldDefinition[] = [
     key: 'references',
     label: 'References',
     kind: 'reference[]',
-    requiredForCompletion: true,
+    requiredForCompletion: false,
   },
   {
     sectionKey: 'bankDetails',
@@ -107,7 +107,7 @@ export const BROKER_PROFILE_FIELD_SCHEMA: BrokerProfileFieldDefinition[] = [
     key: 'reputationCheckCompleted',
     label: 'Reputation checks',
     kind: 'boolean',
-    requiredForCompletion: true,
+    requiredForCompletion: false,
   },
   {
     sectionKey: 'languagesHandled',
@@ -121,7 +121,7 @@ export const BROKER_PROFILE_FIELD_SCHEMA: BrokerProfileFieldDefinition[] = [
     key: 'disputeHistoryReviewAcknowledged',
     label: 'Dispute history review',
     kind: 'boolean',
-    requiredForCompletion: true,
+    requiredForCompletion: false,
   },
   {
     sectionKey: 'brokerOnboardingAgreement',
