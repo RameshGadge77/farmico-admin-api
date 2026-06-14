@@ -37,6 +37,10 @@ export class UpdateAttributeDto {
   @IsOptional()
   value?: string;
 
+  @IsEnum(AttributeType)
+  @IsOptional()
+  type?: AttributeType;
+
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;

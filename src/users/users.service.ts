@@ -39,6 +39,8 @@ import { Order } from '../orderbook/order.schema';
 import { UserAddressesService } from '../user-addresses/user-addresses.service';
 import { BrokerService } from '../broker/broker.service';
 import { ProductListing } from '../products/schemas/product-listing.schema';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 
 @Injectable()
 export class UsersService {
@@ -56,6 +58,7 @@ export class UsersService {
     private jwtService: JwtService,
     private userAddressesService: UserAddressesService,
     private brokerService: BrokerService,
+    private notificationsService: NotificationsService,
   ) {
     this.transporter = nodemailer.createTransport({
       host: 'smtp.gmail.com',
@@ -66,6 +69,65 @@ export class UsersService {
         pass: process.env.EMAIL_PASS,
       },
     });
+  }
+
+  private async notifyProfilePendingApproval(userId: string) {
+    const title = 'Profile pending approval';
+    const message = 'Your profile is pending for approval.';
+
+    await this.notificationsService.publishSafe({
+      recipientId: userId,
+      recipientModel: 'User',
+      title,
+      message,
+      type: NotificationType.INFO,
+      channels: ['in_app', 'push'],
+      metadata: {
+        event: 'profile_pending_approval',
+        userId,
+      },
+      push: {
+        title,
+        body: message,
+        data: {
+          event: 'profile_pending_approval',
+          userId,
+        },
+      },
+    });
+  }
+
+  private async notifyProfileApproved(userId: string) {
+    const title = 'Profile approved';
+    const message = 'Your profile has been approved.';
+    const payload = {
+      recipientId: userId,
+      recipientModel: 'User' as const,
+      title,
+      message,
+      type: NotificationType.SUCCESS,
+      metadata: {
+        event: 'profile_approved',
+        userId,
+      },
+    };
+
+    const result = await this.notificationsService.publishSafe({
+      ...payload,
+      channels: ['in_app', 'push'],
+      push: {
+        title,
+        body: message,
+        data: {
+          event: 'profile_approved',
+          userId,
+        },
+      },
+    });
+
+    if (!result) {
+      await this.notificationsService.createSystemSafe(payload);
+    }
   }
 
   private async getAddressFromGstRecord(userId: string, gstNumber?: string) {
@@ -290,6 +352,10 @@ export class UsersService {
       }
     }
 
+    if (!existingUser.profileCompleted && updatedUser.status === 'pending') {
+      await this.notifyProfilePendingApproval(updatedUser._id.toString());
+    }
+
     return updatedUser;
   }
 
@@ -488,12 +554,18 @@ export class UsersService {
         this.gstModel.findOne({ user: id }).lean(),
       ]);
 
-      return {
+      const response = {
         ...updatedUser.toObject(),
         aadhaar,
         pan,
         gst,
       };
+
+      if (approveUserDto.status === 'approved') {
+        await this.notifyProfileApproved(id);
+      }
+
+      return response;
     } catch (error) {
       await session.abortTransaction();
       throw error;
@@ -1436,6 +1508,8 @@ export class UsersService {
       ]);
 
       await session.commitTransaction();
+
+      await this.notifyProfilePendingApproval(userId);
 
       return {
         success: true,

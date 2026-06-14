@@ -110,6 +110,52 @@ export class MatchingService {
     }
   }
 
+  private getOrderUserId(order: any): string {
+    return order?.userId?.toString?.() ?? String(order?.userId ?? '');
+  }
+
+  private isSameOrderOwner(firstOrder: any, secondOrder: any): boolean {
+    const firstUserId = this.getOrderUserId(firstOrder);
+    const secondUserId = this.getOrderUserId(secondOrder);
+    return !!firstUserId && !!secondUserId && firstUserId === secondUserId;
+  }
+
+  private async getTopCompatibleOrder(
+    symbol: string,
+    side: 'BUY' | 'SELL',
+    userId?: string,
+  ) {
+    if (!userId) {
+      return OrderBookManager.getTopOrder(symbol, side);
+    }
+
+    const orders = await OrderBookManager.getAllOrders(symbol, side);
+    return (
+      orders.find((order) => this.getOrderUserId(order) !== userId.toString()) ??
+      null
+    );
+  }
+
+  private async getBestMatchingPair(symbol: string) {
+    const [buyOrders, sellOrders] = await Promise.all([
+      OrderBookManager.getAllOrders(symbol, 'BUY'),
+      OrderBookManager.getAllOrders(symbol, 'SELL'),
+    ]);
+
+    for (const buyOrder of buyOrders) {
+      for (const sellOrder of sellOrders) {
+        if (buyOrder.price < sellOrder.price) {
+          break;
+        }
+        if (!this.isSameOrderOwner(buyOrder, sellOrder)) {
+          return { bestBuy: buyOrder, bestSell: sellOrder };
+        }
+      }
+    }
+
+    return { bestBuy: null, bestSell: null };
+  }
+
   private async notifyWatchlistPriceDrop(
     symbol: string,
     previousPrice: number | null,
@@ -211,6 +257,13 @@ export class MatchingService {
       orderDto.quantity,
     );
 
+    if (orderDto.side === 'BUY' && orderDto.productListingId) {
+      await this.productListingsService.assertUserDoesNotOwnListing(
+        orderDto.productListingId,
+        orderDto.userId,
+      );
+    }
+
     // For sell orders, validate inventory availability
     if (orderDto.side === 'SELL') {
       if (orderDto.productListingId) {
@@ -260,6 +313,7 @@ export class MatchingService {
       const marketPrice = await this.getExecutionPrice(
         orderDto.symbol,
         orderDto.side,
+        orderDto.userId,
       );
       if (!marketPrice) {
         throw new Error('No market price available for market order');
@@ -461,11 +515,13 @@ export class MatchingService {
   async getExecutionPrice(
     symbol: string,
     side: 'BUY' | 'SELL',
+    userId?: string,
   ): Promise<number | null> {
     const oppositeSide = side === 'BUY' ? 'SELL' : 'BUY';
-    const bestOpposite = await OrderBookManager.getTopOrder(
+    const bestOpposite = await this.getTopCompatibleOrder(
       symbol,
       oppositeSide,
+      userId,
     );
     return bestOpposite ? bestOpposite.price : null;
   }
@@ -475,9 +531,10 @@ export class MatchingService {
     let remainingQuantity = order.remainingQuantity;
 
     while (remainingQuantity > 0) {
-      const bestOpposite = await OrderBookManager.getTopOrder(
+      const bestOpposite = await this.getTopCompatibleOrder(
         order.symbol,
         oppositeSide,
+        this.getOrderUserId(order),
       );
       if (!bestOpposite) break; // No more orders to match against
 
@@ -584,6 +641,10 @@ export class MatchingService {
       // Ensure we have the correct buy and sell orders
       const actualBuyOrder = buyOrder.side === 'BUY' ? buyOrder : sellOrder;
       const actualSellOrder = buyOrder.side === 'SELL' ? buyOrder : sellOrder;
+
+      if (this.isSameOrderOwner(actualBuyOrder, actualSellOrder)) {
+        throw new Error('Users cannot trade with their own orders');
+      }
 
       const trade = await this.tradeModel.create({
         buyOrderId: new Types.ObjectId(actualBuyOrder._id),
@@ -1059,8 +1120,7 @@ export class MatchingService {
 
         console.log(`ðŸ” Match iteration ${iterations} for ${symbol}...`);
 
-        const bestBuy = await OrderBookManager.getTopOrder(symbol, 'BUY');
-        const bestSell = await OrderBookManager.getTopOrder(symbol, 'SELL');
+        const { bestBuy, bestSell } = await this.getBestMatchingPair(symbol);
 
         console.log(`Match iteration ${iterations} for ${symbol}:`, {
           bestBuy: bestBuy
@@ -1080,8 +1140,10 @@ export class MatchingService {
         });
 
         if (!bestBuy || !bestSell) {
-          console.log(`NO MORE CROSSED ORDERS for ${symbol}: missing side`);
-          console.log('No matching orders found, exiting loop');
+          console.log(
+            `NO MORE ELIGIBLE CROSSED ORDERS for ${symbol}: missing compatible side`,
+          );
+          console.log('No compatible matching orders found, exiting loop');
           break;
         }
 

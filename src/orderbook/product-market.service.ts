@@ -18,6 +18,37 @@ export class ProductMarketService {
     private attributeModel: Model<ProductAttribute>,
   ) {}
 
+  private async resolveAttributeId(
+    value: string | undefined,
+    type: string,
+  ): Promise<Types.ObjectId | null> {
+    const normalized = value?.trim();
+    if (!normalized) return null;
+
+    if (Types.ObjectId.isValid(normalized)) {
+      return new Types.ObjectId(normalized);
+    }
+
+    const escapedValue = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const attribute = await this.attributeModel
+      .findOne({
+        type,
+        $or: [
+          { value: normalized },
+          { name: normalized },
+          { value: new RegExp(`^${escapedValue}$`, 'i') },
+          { name: new RegExp(`^${escapedValue}$`, 'i') },
+        ],
+      })
+      .select('_id')
+      .lean()
+      .exec();
+
+    return attribute?._id
+      ? new Types.ObjectId(attribute._id.toString())
+      : null;
+  }
+
   /**
    * Get all products that can be traded (have active listings)
    */
@@ -291,9 +322,10 @@ export class ProductMarketService {
         'product.commodity': new Types.ObjectId(commodity),
       });
     }
-    if (category) {
+    const categoryObjectId = await this.resolveAttributeId(category, 'category');
+    if (categoryObjectId) {
       andMatch.push({
-        'product.category': new Types.ObjectId(category),
+        'product.category': categoryObjectId,
       });
     }
     const gradeFilter = grade || qualityGrade;
@@ -600,9 +632,10 @@ export class ProductMarketService {
         'product.commodity': new Types.ObjectId(commodity),
       });
     }
-    if (category) {
+    const categoryObjectId = await this.resolveAttributeId(category, 'category');
+    if (categoryObjectId) {
       andMatch.push({
-        'product.category': new Types.ObjectId(category),
+        'product.category': categoryObjectId,
       });
     }
     const gradeFilter = grade || qualityGrade;

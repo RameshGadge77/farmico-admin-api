@@ -51,6 +51,10 @@ async function safeRedisOperation(
 }
 
 export class OrderBookManager {
+  private static normalizeId(id: any) {
+    return id?.toString?.() ?? String(id);
+  }
+
   static getBuyKey(symbol: string) {
     return `orderbook:${symbol}:buy`;
   }
@@ -59,6 +63,8 @@ export class OrderBookManager {
   }
 
   static async addOrder(order: any) {
+    await this.removeOrderById(order.symbol, order.side, order._id);
+
     const key =
       order.side === 'BUY'
         ? this.getBuyKey(order.symbol)
@@ -117,25 +123,42 @@ export class OrderBookManager {
     return result.length ? JSON.parse(result[0]) : null;
   }
 
-  static async removeOrder(order: any) {
+  static async removeOrder(order: any): Promise<any> {
+    return this.removeOrderById(order.symbol, order.side, order._id, true);
+  }
+
+  static async removeOrderById(
+    symbol: string,
+    side: 'BUY' | 'SELL',
+    orderId: any,
+    warnIfMissing = false,
+  ): Promise<any> {
     const key =
-      order.side === 'BUY'
-        ? this.getBuyKey(order.symbol)
-        : this.getSellKey(order.symbol);
+      side === 'BUY' ? this.getBuyKey(symbol) : this.getSellKey(symbol);
 
     // Get all orders and find the one with matching ID
-    const allOrders = await this.getAllOrders(order.symbol, order.side);
-    const orderToRemove = allOrders.find((o) => o._id === order._id);
-    
-    if (orderToRemove) {
-      return safeRedisOperation(
+    const targetId = this.normalizeId(orderId);
+    const allOrders = await this.getAllOrders(symbol, side);
+    const ordersToRemove = allOrders.filter(
+      (o) => this.normalizeId(o?._id) === targetId,
+    );
+
+    if (ordersToRemove.length === 0) {
+      if (warnIfMissing) {
+        console.warn(`Order ${targetId} not found in Redis for removal`);
+      }
+      return 0;
+    }
+
+    let removedCount = 0;
+    for (const orderToRemove of ordersToRemove) {
+      const removed = await safeRedisOperation(
         () => redis.zrem(key, JSON.stringify(orderToRemove)),
         () => fallbackOrderBook.zrem(key, JSON.stringify(orderToRemove)),
       );
-    } else {
-      console.warn(`Order ${order._id} not found in Redis for removal`);
-      return Promise.resolve(0);
+      removedCount += Number(removed) || 0;
     }
+    return removedCount;
   }
 
   static async getAllOrders(symbol: string, side: 'BUY' | 'SELL') {

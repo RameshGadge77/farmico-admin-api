@@ -364,6 +364,10 @@ export class ProductListingsController {
     );
   }
 
+  @Get('sku/:skuId/media')
+  async getListingMediaBySku(@Param('skuId') skuId: string) {
+    return this.listingsService.getMediaBySkuId(skuId);
+  }
   @Get(':id')
   async findOne(@Param('id') id: string) {
     return this.listingsService.findOne(id);

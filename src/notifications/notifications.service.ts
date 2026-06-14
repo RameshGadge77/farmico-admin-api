@@ -87,7 +87,11 @@ export class NotificationsService {
         attemptsMade: 0,
       };
 
-      await this.notificationQueueService.enqueuePush(pushJob);
+      try {
+        await this.notificationQueueService.enqueuePush(pushJob);
+      } catch (error) {
+        console.error('Failed to enqueue push notification:', error?.message);
+      }
     }
 
     const shouldSendEmail =
@@ -290,6 +294,8 @@ export class NotificationsService {
       broker_unbanned: 'Broker restored',
       broker_profile_updated: 'Profile updated',
       broker_profile_complete: 'Profile complete',
+      profile_pending_approval: 'Profile pending',
+      profile_approved: 'Profile approved',
       deal_checkpoint_updated: 'Deal update',
       balance_topup_requested: 'Top-up requested',
       balance_topup_approved: 'Top-up approved',

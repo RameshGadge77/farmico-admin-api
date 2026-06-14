@@ -77,6 +77,20 @@ export class ProductAttributesService {
     adminId: string,
   ): Promise<ProductAttribute> {
     try {
+      const existingAttribute = await this.attributeModel.findById(id);
+      if (!existingAttribute) {
+        throw new NotFoundException('Attribute not found');
+      }
+
+      if (updateDto.value) {
+        const type = updateDto.type ?? existingAttribute.type;
+        updateDto.value = await this.getAvailableUpdateValue(
+          updateDto.value,
+          type,
+          id,
+        );
+      }
+
       const attribute = await this.attributeModel.findByIdAndUpdate(
         id,
         {
@@ -97,6 +111,41 @@ export class ProductAttributesService {
       }
       throw error;
     }
+  }
+
+  private async getAvailableUpdateValue(
+    value: string,
+    type: AttributeType,
+    id: string,
+  ) {
+    const normalizedValue = value.trim();
+    const attributeObjectId = new Types.ObjectId(id);
+    const existing = await this.attributeModel.findOne({
+      value: normalizedValue,
+      type,
+      _id: { $ne: attributeObjectId },
+    });
+
+    if (!existing) {
+      return normalizedValue;
+    }
+
+    const idSuffix = id.slice(-6);
+    let candidate = `${normalizedValue}-${idSuffix}`;
+    let counter = 2;
+
+    while (
+      await this.attributeModel.findOne({
+        value: candidate,
+        type,
+        _id: { $ne: attributeObjectId },
+      })
+    ) {
+      candidate = `${normalizedValue}-${idSuffix}-${counter}`;
+      counter += 1;
+    }
+
+    return candidate;
   }
 
   async remove(id: string): Promise<{ message: string }> {

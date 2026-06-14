@@ -274,8 +274,8 @@ export class ApproveListingDto {
 
 export class RejectListingDto {
   @IsMongoId()
-  @IsNotEmpty()
-  listingId: string;
+  @IsOptional()
+  listingId?: string;
 
   @IsString()
   @IsNotEmpty()
@@ -291,8 +291,8 @@ export class ApproveListingStage1Dto {
 
 export class RejectListingStage1Dto {
   @IsMongoId()
-  @IsNotEmpty()
-  listingId: string;
+  @IsOptional()
+  listingId?: string;
 
   @IsString()
   @IsNotEmpty()
@@ -307,8 +307,8 @@ export class ApproveListingStage2Dto {
 
 export class RejectListingStage2Dto {
   @IsMongoId()
-  @IsNotEmpty()
-  listingId: string;
+  @IsOptional()
+  listingId?: string;
 
   @IsString()
   @IsNotEmpty()

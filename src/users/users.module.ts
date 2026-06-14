@@ -18,6 +18,7 @@ import {
   ProductListing,
   ProductListingSchema,
 } from '../products/schemas/product-listing.schema';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import {
     }),
     UserAddressesModule,
     BrokerModule,
+    NotificationsModule,
   ],
   controllers: [UsersController],
   providers: [UsersService, S3Service],

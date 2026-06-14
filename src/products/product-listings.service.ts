@@ -284,6 +284,91 @@ export class ProductListingsService {
     });
   }
 
+  private toObjectIdString(value: any): string | undefined {
+    if (!value) return undefined;
+    if (value instanceof Types.ObjectId) return value.toString();
+    if (value._id) return this.toObjectIdString(value._id);
+    if (typeof value.toString === 'function') return value.toString();
+    return undefined;
+  }
+
+  private getListingProductLabel(listing: any): string {
+    const product = listing?.productId;
+    if (product?.name) return product.name;
+    if (listing?.skuId) return listing.skuId;
+    return 'your listing';
+  }
+
+  private getMissingRequiredListingMedia(listing: any): string[] {
+    const missing: string[] = [];
+    if ((listing?.images?.length || 0) < 1) missing.push('one image');
+    if ((listing?.videos?.length || 0) < 1) missing.push('one video');
+    if ((listing?.documents?.length || 0) < 1) missing.push('one document');
+    return missing;
+  }
+
+  private assertRequiredListingMedia(listing: any) {
+    const missing = this.getMissingRequiredListingMedia(listing);
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `Upload at least ${missing.join(', ')} before submitting for approval`,
+      );
+    }
+  }
+
+  private async getRecipientModel(
+    recipientId: string,
+  ): Promise<'User' | 'Admin'> {
+    const admin = await this.adminModel.exists({ _id: recipientId });
+    return admin ? 'Admin' : 'User';
+  }
+
+  private async notifyListingApprovalStage(listing: any, stage: 1 | 2) {
+    const recipientId = this.toObjectIdString(
+      listing?.seller || listing?.createdBy,
+    );
+
+    if (!recipientId) return;
+
+    const listingId = this.toObjectIdString(listing?._id);
+    const productId = this.toObjectIdString(listing?.productId);
+    const skuId = listing?.skuId;
+    const productLabel = this.getListingProductLabel(listing);
+    const event =
+      stage === 1 ? 'listing_stage1_approved' : 'listing_stage2_approved';
+    const title = stage === 1 ? 'Listing approved' : 'Listing live';
+    const message =
+      stage === 1
+        ? `${productLabel} passed Stage 1 review. You can now upload media for final approval.`
+        : `${productLabel} is fully approved and live on the marketplace.`;
+
+    await this.notificationsService.publishSafe({
+      recipientId,
+      recipientModel: await this.getRecipientModel(recipientId),
+      title,
+      message,
+      type: NotificationType.SUCCESS,
+      channels: ['in_app', 'push'],
+      metadata: {
+        event,
+        listingId,
+        productId,
+        skuId,
+        approvalStage: stage === 1 ? 'approved_stage1' : 'approved_stage2',
+      },
+      push: {
+        title,
+        body: message,
+        data: {
+          event,
+          listingId,
+          productId,
+          skuId,
+        },
+      },
+    });
+  }
+
   private async validateAvailableUnits(
     productId: Types.ObjectId,
     availableUnits: number,
@@ -1156,6 +1241,48 @@ export class ProductListingsService {
     await this.populateCreatedBy(listingObj);
 
     return listingObj;
+  }
+
+  async getMediaBySkuId(skuId: string) {
+    const listings = await this.listingModel
+      .find({
+        skuId,
+        approvalStage: 'approved_stage2',
+        status: { $in: ['active', 'fully_listed'] },
+      })
+      .select('skuId images videos documents availableUnits listedQuantity soldQuantity')
+      .lean();
+
+    const unique = (values: unknown[]) =>
+      Array.from(
+        new Set(
+          values
+            .flat()
+            .filter(
+              (value): value is string =>
+                typeof value === 'string' && !!value.trim(),
+            ),
+        ),
+      );
+
+    return {
+      skuId,
+      images: unique(listings.map((listing) => listing.images || [])),
+      videos: unique(listings.map((listing) => listing.videos || [])),
+      documents: unique(listings.map((listing) => listing.documents || [])),
+      availableUnits: listings.reduce(
+        (sum, listing) => sum + (Number(listing.availableUnits) || 0),
+        0,
+      ),
+      listedQuantity: listings.reduce(
+        (sum, listing) => sum + (Number(listing.listedQuantity) || 0),
+        0,
+      ),
+      soldQuantity: listings.reduce(
+        (sum, listing) => sum + (Number(listing.soldQuantity) || 0),
+        0,
+      ),
+    };
   }
 
   /**
@@ -2783,6 +2910,33 @@ export class ProductListingsService {
     return this.listingModel.findById(id).select('storageUnit').exec();
   }
 
+  async assertUserDoesNotOwnListing(listingId: string, userId: string) {
+    if (!Types.ObjectId.isValid(listingId)) {
+      throw new BadRequestException('Invalid product listing ID');
+    }
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user ID');
+    }
+
+    const listing = await this.listingModel
+      .findById(listingId)
+      .select('seller createdBy')
+      .lean()
+      .exec();
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    const requesterId = userId.toString();
+    if (
+      listing.seller?.toString() === requesterId ||
+      listing.createdBy?.toString() === requesterId
+    ) {
+      throw new BadRequestException('You cannot buy your own listing');
+    }
+  }
+
   async getListingTradeAssistance(listingId: string) {
     return this.listingModel
       .findById(listingId)
@@ -3506,7 +3660,7 @@ export class ProductListingsService {
 
     if (existingPendingListing) {
       throw new ConflictException(
-        'you have a pending listing approval, please try after sometime',
+        'You have a pending listing approval, please try after sometime',
       );
     }
 
@@ -3609,12 +3763,16 @@ export class ProductListingsService {
 
     const updatedListing = await listing.save();
 
-    return this.listingModel
+    const populatedListing = await this.listingModel
       .findById(updatedListing._id)
       .populate('productId', 'name category qualityType packagingUnit')
       .populate('storageUnit', 'name location city')
       .populate('stage1ApprovedBy', 'email name')
       .exec();
+
+    await this.notifyListingApprovalStage(populatedListing, 1);
+
+    return populatedListing;
   }
 
   /**
@@ -3731,6 +3889,9 @@ export class ProductListingsService {
     listing.images = imageUrls;
     listing.videos = videoUrls;
     listing.documents = documentUrls;
+
+    this.assertRequiredListingMedia(listing);
+
     listing.approvalStage = 'pending_stage2'; // Move to Stage 2 pending
 
     if (additionalData?.description) {
@@ -3771,16 +3932,7 @@ export class ProductListingsService {
       );
     }
 
-    const hasAnyMedia =
-      (listing.images?.length || 0) > 0 ||
-      (listing.videos?.length || 0) > 0 ||
-      (listing.documents?.length || 0) > 0;
-
-    if (!hasAnyMedia) {
-      throw new BadRequestException(
-        'Upload at least one media item before confirmation',
-      );
-    }
+    this.assertRequiredListingMedia(listing);
 
     listing.approvalStage = 'pending_stage2';
     const updatedListing = await listing.save();
@@ -3875,12 +4027,16 @@ export class ProductListingsService {
       );
     }
 
-    return this.listingModel
+    const populatedListing = await this.listingModel
       .findById(updatedListing._id)
       .populate('productId', 'name category qualityType packagingUnit')
       .populate('storageUnit', 'name location city')
       .populate('stage2ApprovedBy', 'email name')
       .exec();
+
+    await this.notifyListingApprovalStage(populatedListing, 2);
+
+    return populatedListing;
   }
 
   /**
