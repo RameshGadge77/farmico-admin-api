@@ -17,13 +17,51 @@ import {
   UpgradeLicenseDto,
 } from './license.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 
 @Injectable()
 export class LicensesService {
   constructor(
     @InjectModel(License.name) private licenseModel: Model<License>,
     @InjectModel(User.name) private userModel: Model<User>,
+    private notificationsService: NotificationsService,
   ) {}
+
+  private async notifyProfilePendingApprovalIfReady(userId: string) {
+    const user = await this.userModel
+      .findById(userId)
+      .select('_id status profileCompleted')
+      .lean();
+
+    if (!user || user.status !== 'pending' || !user.profileCompleted) {
+      return;
+    }
+
+    const title = 'Profile pending approval';
+    const message = 'Your profile is pending for approval.';
+
+    await this.notificationsService.publishSafe({
+      recipientId: user._id.toString(),
+      recipientModel: 'User',
+      title,
+      message,
+      type: NotificationType.INFO,
+      channels: ['in_app', 'push'],
+      metadata: {
+        event: 'profile_pending_approval',
+        userId: user._id.toString(),
+      },
+      push: {
+        title,
+        body: message,
+        data: {
+          event: 'profile_pending_approval',
+          userId: user._id.toString(),
+        },
+      },
+    });
+  }
 
   /**
    * "Valid active" means status is ACTIVE and not expired.
@@ -86,6 +124,7 @@ export class LicensesService {
 
     // Update user's activeLicense field
     await this.updateUserActiveLicense(userId, savedLicense._id.toString());
+    await this.notifyProfilePendingApprovalIfReady(userId);
 
     return savedLicense;
   }
@@ -122,6 +161,7 @@ export class LicensesService {
 
     // Update user's activeLicense field
     await this.updateUserActiveLicense(userId, savedLicense._id.toString());
+    await this.notifyProfilePendingApprovalIfReady(userId);
 
     return savedLicense;
   }

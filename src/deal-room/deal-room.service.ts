@@ -1299,6 +1299,13 @@ export class DealRoomService {
     return room.dealCode ?? `D-${room._id.toString().slice(-4)}`;
   }
 
+  private formatInr(amount?: number | null) {
+    const value = Number(amount);
+    if (!Number.isFinite(value)) return '₹0.00';
+
+    return `₹${value.toFixed(2)}`;
+  }
+
   private sideForParticipantRole(role?: DealRoomParticipantRole) {
     if (
       role === DealRoomParticipantRole.BUYER ||
@@ -1313,6 +1320,30 @@ export class DealRoomService {
       return 'seller';
     }
     return undefined;
+  }
+
+  private addNotificationRecipient(
+    recipients: Array<{
+      id: Types.ObjectId | string;
+      side?: string;
+      role: 'buyer' | 'seller' | 'broker';
+    }>,
+    recipient: {
+      id?: Types.ObjectId | string;
+      side?: string;
+      role: 'buyer' | 'seller' | 'broker';
+    },
+  ) {
+    const id = this.idString(recipient.id);
+    if (!id || recipients.some((existing) => this.idString(existing.id) === id)) {
+      return;
+    }
+
+    recipients.push({
+      id,
+      side: recipient.side,
+      role: recipient.role,
+    });
   }
 
   private async publishDealRoomNotification(
@@ -1477,9 +1508,6 @@ export class DealRoomService {
     actorUserId: string,
     notes?: string,
   ) {
-    const recipientId = this.idString(brokerId);
-    if (!recipientId) return;
-
     const label =
       paymentStatus === BrokerCommissionPaymentStatus.PAID
         ? 'paid'
@@ -1492,22 +1520,72 @@ export class DealRoomService {
         : paymentStatus === BrokerCommissionPaymentStatus.MANUAL_APPROVAL
           ? 'broker_commission_review'
           : 'broker_commission_pending';
+    const commission =
+      side === 'buyer'
+        ? room.buyerBrokerCommission
+        : room.sellerBrokerCommission;
+    const amountLabel = this.formatInr(commission?.amount);
+    const dealCode = this.dealRoomCode(room);
+    const payerLabel = side === 'buyer' ? 'Buyer' : 'Seller';
+    const title =
+      paymentStatus === BrokerCommissionPaymentStatus.PAID
+        ? 'Commission paid'
+        : 'Commission updated';
+    const type =
+      paymentStatus === BrokerCommissionPaymentStatus.PAID
+        ? NotificationType.SUCCESS
+        : NotificationType.INFO;
+    const brokerRecipientId =
+      this.idString(brokerId) || this.idString(room.commonBrokerId);
+    const recipients: Array<{
+      id: Types.ObjectId | string;
+      side?: string;
+      role: 'buyer' | 'seller' | 'broker';
+    }> = [];
 
-    await this.publishDealRoomNotification(room, recipientId, {
-      title: 'Commission updated',
-      message: `Your ${side}-side broker commission was ${label} for ${this.dealRoomCode(room)}.`,
-      type:
-        paymentStatus === BrokerCommissionPaymentStatus.PAID
-          ? NotificationType.SUCCESS
-          : NotificationType.INFO,
-      event,
+    this.addNotificationRecipient(recipients, {
+      id: brokerRecipientId,
       side,
-      metadata: {
-        actorUserId,
-        paymentStatus,
-        notes,
-      },
+      role: 'broker',
     });
+    this.addNotificationRecipient(recipients, {
+      id: room.buyerId,
+      side: 'buyer',
+      role: 'buyer',
+    });
+    this.addNotificationRecipient(recipients, {
+      id: room.sellerId,
+      side: 'seller',
+      role: 'seller',
+    });
+
+    await Promise.all(
+      recipients.map((recipient) => {
+        const message =
+          recipient.role === 'broker'
+            ? `Your ${side}-side broker commission of ${amountLabel} was ${label} for ${dealCode}.`
+            : this.idString(recipient.id) === actorUserId
+              ? `You marked the ${side}-side broker commission of ${amountLabel} as ${label} for ${dealCode}.`
+              : `${payerLabel} marked the ${side}-side broker commission of ${amountLabel} as ${label} for ${dealCode}.`;
+
+        return this.publishDealRoomNotification(room, recipient.id, {
+          title,
+          message,
+          type,
+          event,
+          side: recipient.side,
+          metadata: {
+            actorUserId,
+            paymentStatus,
+            commissionSide: side,
+            brokerId: brokerRecipientId,
+            commissionAmount: commission?.amount,
+            commissionAmountLabel: amountLabel,
+            notes,
+          },
+        });
+      }),
+    );
   }
 
   private async notifyBrokerCoordinationComplete(
@@ -3177,6 +3255,7 @@ export class DealRoomService {
     }
 
     await room.save();
+    await this.notifyCheckpointUpdated(room, userId, participant.role, item);
     return this.findOne(id, userId);
   }
 

@@ -4,6 +4,7 @@ import { LicensesService } from './licenses.service';
 import { LicensesController } from './licenses.controller';
 import { License, LicenseSchema } from './license.schema';
 import { User, UserSchema } from 'src/users/user.schema';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -11,6 +12,7 @@ import { User, UserSchema } from 'src/users/user.schema';
       { name: License.name, schema: LicenseSchema },
       { name: User.name, schema: UserSchema },
     ]),
+    NotificationsModule,
   ],
   controllers: [LicensesController],
   providers: [LicensesService],

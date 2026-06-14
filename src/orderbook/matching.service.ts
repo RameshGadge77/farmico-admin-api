@@ -8,7 +8,10 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { ProductMarketService } from './product-market.service';
 import { SellerInventoryService } from '../products/seller-inventory.service';
 import { ProductListingsService } from '../products/product-listings.service';
-import { ListingTradeAssistanceMode } from '../products/schemas/product-listing.schema';
+import {
+  ListingTradeAssistanceMode,
+  ProductListing,
+} from '../products/schemas/product-listing.schema';
 import { FundsService } from '../funds/funds.service';
 import { OrderbookGateway } from './orderbook.gateway';
 import { AtomicOrderService } from '../atomic-orders/atomic-order.service';
@@ -35,6 +38,8 @@ export class MatchingService {
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
     @InjectModel(Product.name) private productModel: Model<Product>,
+    @InjectModel(ProductListing.name)
+    private productListingModel: Model<ProductListing>,
     @InjectModel(Watchlist.name) private watchlistModel: Model<Watchlist>,
     private productMarketService: ProductMarketService,
     private sellerInventoryService: SellerInventoryService,
@@ -52,17 +57,154 @@ export class MatchingService {
     private orderBrokerService: OrderBrokerService,
   ) {}
 
+  private getAttributeLabel(attribute: any) {
+    if (!attribute) return null;
+    if (typeof attribute === 'string') return attribute;
+
+    return attribute.name || attribute.value || attribute.label || null;
+  }
+
+  private formatMoney(value?: number | null) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return null;
+
+    return `₹${amount.toFixed(2)}`;
+  }
+
+  private formatTradeType(orderType?: string) {
+    return orderType === 'MARKET' ? 'Market' : 'Limit';
+  }
+
+  private formatSide(side?: string) {
+    return side === 'SELL' ? 'SELL' : 'BUY';
+  }
+
+  private pluralizeUnit(unit: string, quantity: number) {
+    const normalizedUnit = unit?.trim() || 'Unit';
+    if (Number(quantity) === 1) return normalizedUnit;
+
+    if (/s$/i.test(normalizedUnit)) return normalizedUnit;
+    if (/(x|ch|sh)$/i.test(normalizedUnit)) return `${normalizedUnit}es`;
+    if (/[^aeiou]y$/i.test(normalizedUnit)) {
+      return `${normalizedUnit.slice(0, -1)}ies`;
+    }
+
+    return `${normalizedUnit}s`;
+  }
+
+  private async getOrderNotificationContext(order: any) {
+    const symbol = order?.skuId || order?.symbol;
+    const productListingId = order?.productListingId?.toString?.();
+    const productId = order?.productId?.toString?.();
+
+    let listing: any = null;
+    if (productListingId && Types.ObjectId.isValid(productListingId)) {
+      listing = await this.productListingModel
+        .findById(productListingId)
+        .select('productId skuId qualityGrade')
+        .lean();
+    }
+
+    if (!listing && symbol) {
+      listing = await this.productListingModel
+        .findOne({ skuId: symbol })
+        .select('productId skuId qualityGrade')
+        .lean();
+    }
+
+    const resolvedProductId =
+      productId || listing?.productId?.toString?.() || null;
+
+    let product: any = null;
+    if (resolvedProductId && Types.ObjectId.isValid(resolvedProductId)) {
+      product = await this.productModel
+        .findById(resolvedProductId)
+        .populate('packagingUnit category qualityType')
+        .select('name packagingUnit category qualityType')
+        .lean();
+    }
+
+    if (!product && symbol) {
+      const activeSku = await this.activeSkuModel
+        .findOne({ skuId: symbol })
+        .select('productId')
+        .lean();
+
+      const activeSkuProductId = activeSku?.productId?.toString?.();
+      if (activeSkuProductId && Types.ObjectId.isValid(activeSkuProductId)) {
+        product = await this.productModel
+          .findById(activeSkuProductId)
+          .populate('packagingUnit category qualityType')
+          .select('name packagingUnit category qualityType')
+          .lean();
+      }
+    }
+
+    const productName = product?.name || 'this product';
+    const grade = listing?.qualityGrade || this.getAttributeLabel(product?.qualityType);
+    const packagingUnit =
+      this.getAttributeLabel(product?.packagingUnit) || 'Unit';
+    const packagingQuantity = Number(product?.packagingUnit?.defaultQuantity);
+    const packagingLabel =
+      Number.isFinite(packagingQuantity) && packagingQuantity > 0
+        ? `${packagingQuantity} kg/${packagingUnit}`
+        : packagingUnit;
+    const category = this.getAttributeLabel(product?.category);
+
+    const attributes = [grade, packagingLabel, category].filter(Boolean);
+    const productDescriptor = attributes.length
+      ? `${productName} (${attributes.join(', ')})`
+      : productName;
+
+    return {
+      productName,
+      productDescriptor,
+      grade,
+      packagingUnit,
+      packagingQuantity: Number.isFinite(packagingQuantity)
+        ? packagingQuantity
+        : undefined,
+      packagingLabel,
+      category,
+    };
+  }
+
+  private async buildOrderNotificationDetails(
+    order: any,
+    overrides: { quantity?: number; price?: number } = {},
+  ) {
+    const context = await this.getOrderNotificationContext(order);
+    const quantity = Number(overrides.quantity ?? order?.quantity ?? 0);
+    const price = overrides.price ?? order?.price;
+    const unit = context.packagingUnit || 'Unit';
+    const unitLabel = this.pluralizeUnit(unit, quantity);
+    const priceLabel = this.formatMoney(price);
+
+    return {
+      ...context,
+      sideLabel: this.formatSide(order?.side),
+      orderTypeLabel: this.formatTradeType(order?.orderType),
+      quantity,
+      quantityLabel: `${quantity} ${unitLabel}`,
+      price,
+      priceLabel: priceLabel ? `${priceLabel}/${unit}` : null,
+    };
+  }
+
   private async notifyOrderPlaced(order: any) {
     const recipientModel: 'User' | 'Admin' =
       ((order.userModel as 'User' | 'Admin') || 'User') === 'Admin'
         ? 'Admin'
         : 'User';
+    const details = await this.buildOrderNotificationDetails(order);
+    const priceText = details.priceLabel ? ` @ ${details.priceLabel}` : '';
+    const message = `Your ${details.sideLabel} ${details.orderTypeLabel} order for ${details.productDescriptor} has been placed: ${details.quantityLabel}${priceText}.`;
 
     await this.notificationsService.publishSafe({
       recipientId: order.userId.toString(),
       recipientModel,
       title: 'Order Placed',
-      message: `Your order has been placed successfully for ${order.quantity} ${order.symbol}${order.price ? ` @ ₹${order.price}` : ''}.`,
+      message,
       type: NotificationType.SUCCESS,
       channels: ['in_app', 'push'],
       metadata: {
@@ -72,10 +214,15 @@ export class MatchingService {
         symbol: order.symbol,
         quantity: order.quantity,
         price: order.price,
+        productName: details.productName,
+        productDescriptor: details.productDescriptor,
+        grade: details.grade,
+        packagingUnit: details.packagingUnit,
+        packagingQuantity: details.packagingQuantity,
       },
       push: {
         title: 'Order Placed',
-        body: `Your order has been placed successfully.`,
+        body: message,
         data: {
           event: 'order_placed',
           orderId: order._id.toString(),
@@ -729,6 +876,27 @@ export class MatchingService {
       // Notify both buyer and seller when trade is matched
       try {
         const tradeValue = price * quantity;
+        const buyerDetails = await this.buildOrderNotificationDetails(
+          actualBuyOrder,
+          { quantity, price },
+        );
+        const sellerDetails = await this.buildOrderNotificationDetails(
+          actualSellOrder,
+          { quantity, price },
+        );
+        const totalLabel = this.formatMoney(tradeValue);
+        const buyerPriceText = buyerDetails.priceLabel
+          ? ` @ ${buyerDetails.priceLabel}`
+          : '';
+        const sellerPriceText = sellerDetails.priceLabel
+          ? ` @ ${sellerDetails.priceLabel}`
+          : '';
+        const buyerMessage = `Your ${buyerDetails.sideLabel} ${buyerDetails.orderTypeLabel} order for ${buyerDetails.productDescriptor} has been matched with a seller: ${buyerDetails.quantityLabel}${buyerPriceText}${
+          totalLabel ? ` (Total: ${totalLabel})` : ''
+        }.`;
+        const sellerMessage = `Your ${sellerDetails.sideLabel} ${sellerDetails.orderTypeLabel} order for ${sellerDetails.productDescriptor} has been matched with a buyer: ${sellerDetails.quantityLabel}${sellerPriceText}${
+          totalLabel ? ` (Total: ${totalLabel})` : ''
+        }.`;
         const buyerModel =
           ((actualBuyOrder.userModel as 'User' | 'Admin') || 'User') === 'Admin'
             ? 'Admin'
@@ -744,9 +912,7 @@ export class MatchingService {
             recipientId: actualBuyOrder.userId.toString(),
             recipientModel: buyerModel,
             title: 'Order Matched',
-            message: `Your order has been matched with a seller for ${quantity} ${trade.symbol} @ ₹${price} (Total: ₹${tradeValue.toFixed(
-              2,
-            )}).`,
+            message: buyerMessage,
             type: NotificationType.SUCCESS,
             channels: ['in_app', 'push'],
             metadata: {
@@ -757,10 +923,15 @@ export class MatchingService {
               price,
               quantity,
               value: tradeValue,
+              productName: buyerDetails.productName,
+              productDescriptor: buyerDetails.productDescriptor,
+              grade: buyerDetails.grade,
+              packagingUnit: buyerDetails.packagingUnit,
+              packagingQuantity: buyerDetails.packagingQuantity,
             },
             push: {
               title: 'Order Matched',
-              body: `Your order has been matched with a seller.`,
+              body: buyerMessage,
               data: {
                 event: 'order_matched',
                 tradeId: trade._id.toString(),
@@ -773,9 +944,7 @@ export class MatchingService {
             recipientId: actualSellOrder.userId.toString(),
             recipientModel: sellerModel,
             title: 'Order Matched',
-            message: `Your order has been matched with a buyer for ${quantity} ${trade.symbol} @ ₹${price} (Total: ₹${tradeValue.toFixed(
-              2,
-            )}).`,
+            message: sellerMessage,
             type: NotificationType.SUCCESS,
             channels: ['in_app', 'push'],
             metadata: {
@@ -786,10 +955,15 @@ export class MatchingService {
               price,
               quantity,
               value: tradeValue,
+              productName: sellerDetails.productName,
+              productDescriptor: sellerDetails.productDescriptor,
+              grade: sellerDetails.grade,
+              packagingUnit: sellerDetails.packagingUnit,
+              packagingQuantity: sellerDetails.packagingQuantity,
             },
             push: {
               title: 'Order Matched',
-              body: `Your order has been matched with a buyer.`,
+              body: sellerMessage,
               data: {
                 event: 'order_matched',
                 tradeId: trade._id.toString(),

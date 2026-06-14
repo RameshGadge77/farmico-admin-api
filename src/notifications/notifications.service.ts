@@ -296,6 +296,7 @@ export class NotificationsService {
       broker_profile_complete: 'Profile complete',
       profile_pending_approval: 'Profile pending',
       profile_approved: 'Profile approved',
+      profile_rejected: 'Profile rejected',
       deal_checkpoint_updated: 'Deal update',
       balance_topup_requested: 'Top-up requested',
       balance_topup_approved: 'Top-up approved',

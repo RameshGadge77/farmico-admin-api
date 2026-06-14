@@ -97,37 +97,31 @@ export class UsersService {
     });
   }
 
-  private async notifyProfileApproved(userId: string) {
-    const title = 'Profile approved';
-    const message = 'Your profile has been approved.';
-    const payload = {
+  private async notifyProfileDecision(
+    userId: string,
+    status: 'approved' | 'rejected',
+    rejectionReason?: string,
+  ) {
+    const isApproved = status === 'approved';
+    const title = isApproved ? 'Profile approved' : 'Profile rejected';
+    const message = isApproved
+      ? 'Your profile has been approved.'
+      : `Your profile was rejected.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`;
+    const event = isApproved ? 'profile_approved' : 'profile_rejected';
+
+    await this.notificationsService.publishSafe({
       recipientId: userId,
-      recipientModel: 'User' as const,
+      recipientModel: 'User',
       title,
       message,
-      type: NotificationType.SUCCESS,
+      type: isApproved ? NotificationType.SUCCESS : NotificationType.WARNING,
+      channels: ['in_app', 'email'],
       metadata: {
-        event: 'profile_approved',
+        event,
         userId,
-      },
-    };
-
-    const result = await this.notificationsService.publishSafe({
-      ...payload,
-      channels: ['in_app', 'push'],
-      push: {
-        title,
-        body: message,
-        data: {
-          event: 'profile_approved',
-          userId,
-        },
+        ...(rejectionReason ? { rejectionReason } : {}),
       },
     });
-
-    if (!result) {
-      await this.notificationsService.createSystemSafe(payload);
-    }
   }
 
   private async getAddressFromGstRecord(userId: string, gstNumber?: string) {
@@ -416,6 +410,8 @@ export class UsersService {
     adminId: string,
   ): Promise<any> {
     const session = await this.userModel.db.startSession();
+    let response: any;
+    const decisionStatus = approveUserDto.status;
 
     try {
       session.startTransaction();
@@ -554,24 +550,29 @@ export class UsersService {
         this.gstModel.findOne({ user: id }).lean(),
       ]);
 
-      const response = {
+      response = {
         ...updatedUser.toObject(),
         aadhaar,
         pan,
         gst,
       };
 
-      if (approveUserDto.status === 'approved') {
-        await this.notifyProfileApproved(id);
-      }
-
-      return response;
     } catch (error) {
-      await session.abortTransaction();
+      if (session.inTransaction()) {
+        await session.abortTransaction();
+      }
       throw error;
     } finally {
       session.endSession();
     }
+
+    await this.notifyProfileDecision(
+      id,
+      decisionStatus,
+      approveUserDto.rejectionReason,
+    );
+
+    return response;
   }
 
   async findAll(filters: UserFilterDto): Promise<PaginatedResponse<User>> {
