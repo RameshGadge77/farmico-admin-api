@@ -257,15 +257,19 @@ export class OrderbookController {
         ),
       ];
       const skus = skuIds.length
-        ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+        ? await this.skuModel
+            .find({ skuId: { $in: skuIds } })
+            .lean()
+            .exec()
         : [];
       const skuMap = new Map(skus.map((s: any) => [s.skuId, s]));
 
       return orders.map((order: any) => ({
         ...order,
-        sku: order.skuId || order.symbol
-          ? skuMap.get(order.skuId || order.symbol) ?? null
-          : null,
+        sku:
+          order.skuId || order.symbol
+            ? (skuMap.get(order.skuId || order.symbol) ?? null)
+            : null,
       }));
     } catch (error) {
       throw new BadRequestException(
@@ -308,15 +312,19 @@ export class OrderbookController {
         ),
       ];
       const skus = skuIds.length
-        ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+        ? await this.skuModel
+            .find({ skuId: { $in: skuIds } })
+            .lean()
+            .exec()
         : [];
       const skuMap = new Map(skus.map((s: any) => [s.skuId, s]));
 
       return orders.map((order: any) => ({
         ...order,
-        sku: order.skuId || order.symbol
-          ? skuMap.get(order.skuId || order.symbol) ?? null
-          : null,
+        sku:
+          order.skuId || order.symbol
+            ? (skuMap.get(order.skuId || order.symbol) ?? null)
+            : null,
       }));
     } catch (error) {
       throw new BadRequestException(
@@ -359,15 +367,19 @@ export class OrderbookController {
         ),
       ];
       const skus = skuIds.length
-        ? await this.skuModel.find({ skuId: { $in: skuIds } }).lean().exec()
+        ? await this.skuModel
+            .find({ skuId: { $in: skuIds } })
+            .lean()
+            .exec()
         : [];
       const skuMap = new Map(skus.map((s: any) => [s.skuId, s]));
 
       return orders.map((order: any) => ({
         ...order,
-        sku: order.skuId || order.symbol
-          ? skuMap.get(order.skuId || order.symbol) ?? null
-          : null,
+        sku:
+          order.skuId || order.symbol
+            ? (skuMap.get(order.skuId || order.symbol) ?? null)
+            : null,
       }));
     } catch (error) {
       throw new BadRequestException(
@@ -411,6 +423,7 @@ export class OrderbookController {
   @UseGuards(JwtUserAuthGuard)
   async dispatchOrder(@Param('orderId') orderId: string, @Request() req) {
     try {
+      console.log({ orderId });
       const userId = req.user._id;
 
       // Find the order and verify it belongs to the user and is a BUY order
@@ -436,8 +449,11 @@ export class OrderbookController {
       }
 
       // Find trades for this buy order
-      const trades = await this.tradeModel.find({ buyOrderId: orderId }).exec();
+      const trades = await this.tradeModel
+        .find({ buyOrderId: new Types.ObjectId(orderId) })
+        .exec();
 
+      console.log({ trades, buyOrderId: orderId });
       if (trades.length === 0) {
         throw new BadRequestException(
           'No trades found for this order. Order must be filled before dispatch.',
@@ -460,8 +476,9 @@ export class OrderbookController {
         throw new NotFoundException('Buyer not found');
       }
 
-      const deliveryAddress =
-        await this.userAddressesService.getDefaultByUser(userId.toString());
+      const deliveryAddress = await this.userAddressesService.getDefaultByUser(
+        userId.toString(),
+      );
 
       if (!deliveryAddress) {
         throw new BadRequestException(
