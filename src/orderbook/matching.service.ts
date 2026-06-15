@@ -303,6 +303,83 @@ export class MatchingService {
     return { bestBuy: null, bestSell: null };
   }
 
+  private async estimateMarketExecution(
+    symbol: string,
+    side: 'BUY' | 'SELL',
+    quantity: number,
+    userId?: string,
+  ): Promise<{
+    filledQuantity: number;
+    totalCost: number;
+    averagePrice: number | null;
+  }> {
+    const oppositeSide = side === 'BUY' ? 'SELL' : 'BUY';
+    const orders = await OrderBookManager.getAllOrders(symbol, oppositeSide);
+    let remainingQuantity = quantity;
+    let filledQuantity = 0;
+    let totalCost = 0;
+
+    for (const order of orders) {
+      if (remainingQuantity <= 0) break;
+      if (userId && this.getOrderUserId(order) === userId.toString()) {
+        continue;
+      }
+
+      const availableQuantity =
+        Number(order.remainingQuantity) ||
+        Math.max(
+          0,
+          Number(order.quantity || 0) - Number(order.filledQuantity || 0),
+        );
+      if (availableQuantity <= 0) continue;
+
+      const fillQuantity = Math.min(remainingQuantity, availableQuantity);
+      totalCost += fillQuantity * Number(order.price || 0);
+      filledQuantity += fillQuantity;
+      remainingQuantity -= fillQuantity;
+    }
+
+    return {
+      filledQuantity,
+      totalCost,
+      averagePrice: filledQuantity > 0 ? totalCost / filledQuantity : null,
+    };
+  }
+
+  private async recordOrderExecutionAccounting(
+    order: any,
+    price: number,
+    quantity: number,
+  ) {
+    const tradeCost = price * quantity;
+    const executedAmount = Number(order.executedAmount || 0) + tradeCost;
+    const executedQuantity = Number(order.executedQuantity || 0) + quantity;
+    const averageExecutedPrice =
+      executedQuantity > 0 ? executedAmount / executedQuantity : undefined;
+
+    order.executedAmount = executedAmount;
+    order.executedQuantity = executedQuantity;
+    order.averageExecutedPrice = averageExecutedPrice;
+
+    const update: any = {
+      $inc: {
+        executedAmount: tradeCost,
+        executedQuantity: quantity,
+      },
+    };
+
+    if (averageExecutedPrice !== undefined) {
+      update.$set = {
+        averageExecutedPrice: Number(averageExecutedPrice.toFixed(2)),
+      };
+    }
+
+    await this.orderModel.updateOne(
+      { _id: new Types.ObjectId(order._id) },
+      update,
+    );
+  }
+
   private async notifyWatchlistPriceDrop(
     symbol: string,
     previousPrice: number | null,
@@ -426,24 +503,6 @@ export class MatchingService {
         );
       }
     }
-    // For buy orders, validate and reserve funds
-    if (orderDto.side === 'BUY' && orderDto.price) {
-      const totalCost = orderDto.price * orderDto.quantity;
-      const hasFunds = await this.fundsService.checkFunds(
-        orderDto.userId,
-        totalCost,
-      );
-
-      if (!hasFunds) {
-        const fundDetails = await this.fundsService.getFundDetails(
-          orderDto.userId,
-        );
-        throw new Error(
-          `Insufficient funds. Required: ₹${totalCost.toFixed(2)}, Available: ₹${fundDetails.availableFunds.toFixed(2)}`,
-        );
-      }
-    }
-
     // Generate symbol if not provided
     if (!orderDto.symbol) {
       orderDto.symbol = orderDto.productListingId
@@ -455,17 +514,41 @@ export class MatchingService {
           );
     }
 
+    let buyReserveAmount = 0;
+
     // For market orders, determine the execution price
     if (orderDto.orderType === 'MARKET') {
-      const marketPrice = await this.getExecutionPrice(
+      const marketEstimate = await this.estimateMarketExecution(
         orderDto.symbol,
         orderDto.side,
+        orderDto.quantity,
         orderDto.userId,
       );
-      if (!marketPrice) {
+      if (!marketEstimate.averagePrice || marketEstimate.filledQuantity <= 0) {
         throw new Error('No market price available for market order');
       }
-      orderDto.price = marketPrice;
+      orderDto.price = Number(marketEstimate.averagePrice.toFixed(2));
+      buyReserveAmount =
+        orderDto.side === 'BUY' ? marketEstimate.totalCost : 0;
+    } else if (orderDto.side === 'BUY' && orderDto.price) {
+      buyReserveAmount = orderDto.price * orderDto.quantity;
+    }
+
+    // For buy orders, validate and reserve funds
+    if (orderDto.side === 'BUY' && buyReserveAmount > 0) {
+      const hasFunds = await this.fundsService.checkFunds(
+        orderDto.userId,
+        buyReserveAmount,
+      );
+
+      if (!hasFunds) {
+        const fundDetails = await this.fundsService.getFundDetails(
+          orderDto.userId,
+        );
+        throw new Error(
+          `Insufficient funds. Required: ₹${buyReserveAmount.toFixed(2)}, Available: ₹${fundDetails.availableFunds.toFixed(2)}`,
+        );
+      }
     }
 
     if (orderDto.deliveryAddressId) {
@@ -488,6 +571,10 @@ export class MatchingService {
         : undefined,
       symbol: orderDto.symbol,
       skuId: orderDto.symbol,
+      originalPrice: orderDto.price,
+      reservedAmount: orderDto.side === 'BUY' ? buyReserveAmount : 0,
+      executedAmount: 0,
+      executedQuantity: 0,
       filledQuantity: 0,
       remainingQuantity: orderDto.quantity,
     };
@@ -553,11 +640,10 @@ export class MatchingService {
     }
 
     // For buy orders, reserve funds
-    if (orderDto.side === 'BUY' && orderDto.price) {
-      const totalCost = orderDto.price * orderDto.quantity;
+    if (orderDto.side === 'BUY' && buyReserveAmount > 0) {
       await this.fundsService.reserveFunds(
         orderDto.userId,
-        totalCost,
+        buyReserveAmount,
         order._id.toString(),
         `Funds reserved for buy order: ${orderDto.quantity} kg @ ₹${orderDto.price}`,
       );
@@ -610,9 +696,10 @@ export class MatchingService {
       );
     }
 
-    await this.notifyOrderPlaced(order);
+    const latestOrder = await this.orderModel.findById(order._id).lean();
+    await this.notifyOrderPlaced(latestOrder || order);
 
-    return order;
+    return latestOrder || order;
   }
 
   async getMarketPrice(
@@ -702,6 +789,10 @@ export class MatchingService {
 
       if (bestOpposite.remainingQuantity === 0) {
         await OrderBookManager.removeOrder(bestOpposite);
+        const finalOppositePrice =
+          Number(bestOpposite.averageExecutedPrice || 0) > 0
+            ? Number(bestOpposite.averageExecutedPrice.toFixed(2))
+            : bestOpposite.price;
         await this.orderModel.updateOne(
           { _id: bestOpposite._id },
           {
@@ -709,6 +800,7 @@ export class MatchingService {
               status: 'FILLED',
               remainingQuantity: 0,
               filledQuantity: bestOpposite.quantity,
+              price: finalOppositePrice,
             },
           },
         );
@@ -731,6 +823,10 @@ export class MatchingService {
     // Update market order status
     const finalStatus = remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED';
     const filledQty = order.quantity - remainingQuantity;
+    const finalMarketPrice =
+      Number(order.averageExecutedPrice || 0) > 0
+        ? Number(order.averageExecutedPrice.toFixed(2))
+        : order.price;
 
     await this.orderModel.updateOne(
       { _id: order._id },
@@ -739,6 +835,7 @@ export class MatchingService {
           status: finalStatus,
           remainingQuantity: remainingQuantity,
           filledQuantity: filledQty,
+          ...(finalStatus === 'FILLED' ? { price: finalMarketPrice } : {}),
         },
       },
     );
@@ -817,6 +914,11 @@ export class MatchingService {
       );
       await OrderBookManager.setLastTradedPrice(trade.symbol, trade.price);
 
+      await Promise.all([
+        this.recordOrderExecutionAccounting(actualBuyOrder, price, quantity),
+        this.recordOrderExecutionAccounting(actualSellOrder, price, quantity),
+      ]);
+
       // Process fund spending for the buyer
       try {
         const tradeCost = price * quantity;
@@ -835,20 +937,43 @@ export class MatchingService {
           `Trade executed: ${quantity} kg @ ₹${price}`,
         );
 
-        const reservedUnitPrice = Number(actualBuyOrder.price || 0);
-        const executedUnitPrice = Number(price || 0);
-        const priceImprovement =
-          reservedUnitPrice > executedUnitPrice
-            ? (reservedUnitPrice - executedUnitPrice) * quantity
-            : 0;
-
-        if (priceImprovement > 0) {
-          await this.fundsService.releaseFunds(
-            actualBuyOrder.userId.toString(),
-            priceImprovement,
-            actualBuyOrder._id.toString(),
-            `Price improvement released for trade ${trade._id.toString()}: ${quantity} kg @ ₹${executedUnitPrice} instead of ₹${reservedUnitPrice}`,
+        if (actualBuyOrder.orderType === 'LIMIT') {
+          const reservedUnitPrice = Number(
+            actualBuyOrder.originalPrice || actualBuyOrder.price || 0,
           );
+          const executedUnitPrice = Number(price || 0);
+          const priceImprovement =
+            reservedUnitPrice > executedUnitPrice
+              ? (reservedUnitPrice - executedUnitPrice) * quantity
+              : 0;
+
+          if (priceImprovement > 0) {
+            await this.fundsService.releaseFunds(
+              actualBuyOrder.userId.toString(),
+              priceImprovement,
+              actualBuyOrder._id.toString(),
+              `Price improvement released for trade ${trade._id.toString()}: ${quantity} kg @ ₹${executedUnitPrice} instead of ₹${reservedUnitPrice}`,
+            );
+          }
+        }
+
+        const isBuyOrderFullyFilled =
+          Number(actualBuyOrder.executedQuantity || 0) >=
+          Number(actualBuyOrder.quantity || 0);
+        if (isBuyOrderFullyFilled && actualBuyOrder.orderType === 'MARKET') {
+          const reservedAmount = Number(actualBuyOrder.reservedAmount || 0);
+          const executedAmount = Number(actualBuyOrder.executedAmount || 0);
+          const leftoverReserved = Number(
+            (reservedAmount - executedAmount).toFixed(2),
+          );
+          if (leftoverReserved > 0) {
+            await this.fundsService.releaseFunds(
+              actualBuyOrder.userId.toString(),
+              leftoverReserved,
+              actualBuyOrder._id.toString(),
+              `Unused market order reservation released for order ${actualBuyOrder._id.toString()}`,
+            );
+          }
         }
 
         console.log('âœ… Payment processed successfully');
@@ -1372,15 +1497,22 @@ export class MatchingService {
           filled: bestBuy.filledQuantity,
           remaining: bestBuy.remainingQuantity,
         });
+        const buyOrderFilled = bestBuy.remainingQuantity === 0;
+        const buyUpdateFields: any = {
+          filledQuantity: bestBuy.filledQuantity,
+          remainingQuantity: bestBuy.remainingQuantity,
+          status: buyOrderFilled ? 'FILLED' : 'PARTIALLY_FILLED',
+        };
+        if (
+          buyOrderFilled &&
+          Number(bestBuy.averageExecutedPrice || 0) > 0
+        ) {
+          buyUpdateFields.price = Number(bestBuy.averageExecutedPrice.toFixed(2));
+        }
         const buyUpdateResult = await this.orderModel.updateOne(
           { _id: new Types.ObjectId(bestBuy._id) },
           {
-            $set: {
-              filledQuantity: bestBuy.filledQuantity,
-              remainingQuantity: bestBuy.remainingQuantity,
-              status:
-                bestBuy.remainingQuantity === 0 ? 'FILLED' : 'PARTIALLY_FILLED',
-            },
+            $set: buyUpdateFields,
           },
         );
         console.log('Buy order update result:', buyUpdateResult);
@@ -1390,17 +1522,22 @@ export class MatchingService {
           filled: bestSell.filledQuantity,
           remaining: bestSell.remainingQuantity,
         });
+        const sellOrderFilled = bestSell.remainingQuantity === 0;
+        const sellUpdateFields: any = {
+          filledQuantity: bestSell.filledQuantity,
+          remainingQuantity: bestSell.remainingQuantity,
+          status: sellOrderFilled ? 'FILLED' : 'PARTIALLY_FILLED',
+        };
+        if (
+          sellOrderFilled &&
+          Number(bestSell.averageExecutedPrice || 0) > 0
+        ) {
+          sellUpdateFields.price = Number(bestSell.averageExecutedPrice.toFixed(2));
+        }
         const sellUpdateResult = await this.orderModel.updateOne(
           { _id: new Types.ObjectId(bestSell._id) },
           {
-            $set: {
-              filledQuantity: bestSell.filledQuantity,
-              remainingQuantity: bestSell.remainingQuantity,
-              status:
-                bestSell.remainingQuantity === 0
-                  ? 'FILLED'
-                  : 'PARTIALLY_FILLED',
-            },
+            $set: sellUpdateFields,
           },
         );
         console.log('Sell order update result:', sellUpdateResult);

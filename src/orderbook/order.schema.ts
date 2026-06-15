@@ -85,6 +85,21 @@ export class Order extends Document {
   @Prop({ required: false }) // Market orders may not have a price initially
   price: number;
 
+  @Prop({ required: false })
+  originalPrice?: number;
+
+  @Prop({ type: Number, default: 0 })
+  reservedAmount: number;
+
+  @Prop({ type: Number, default: 0 })
+  executedAmount: number;
+
+  @Prop({ type: Number, default: 0 })
+  executedQuantity: number;
+
+  @Prop({ required: false })
+  averageExecutedPrice?: number;
+
   @Prop({ required: true })
   quantity: number;
 

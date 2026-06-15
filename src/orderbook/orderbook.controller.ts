@@ -2469,7 +2469,9 @@ export class OrderbookController {
 
       // Get listing to find symbol (skuId)
       // Accept listingId (preferred), productId, or skuId for backwards compatibility.
-      let listing = await this.listingModel.findById(productId);
+      let listing = Types.ObjectId.isValid(productId)
+        ? await this.listingModel.findById(productId)
+        : null;
 
       if (!listing) {
         if (Types.ObjectId.isValid(productId)) {
