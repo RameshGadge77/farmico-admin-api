@@ -5,6 +5,14 @@ import { User, UserSchema } from '../users/user.schema';
 import { BrokerProfile, BrokerProfileSchema } from './broker-profile.schema';
 import { DealRoomModule } from '../deal-room/deal-room.module';
 import { Product, ProductSchema } from '../products/schemas/product.schema';
+import {
+  ProductListing,
+  ProductListingSchema,
+} from '../products/schemas/product-listing.schema';
+import {
+  ProductAttribute,
+  ProductAttributeSchema,
+} from '../product-attributes/schemas/attribute.schema';
 import { BrokerService } from './broker.service';
 import { BrokerController } from './broker.controller';
 import { BrokerOperationsController } from './broker-operations.controller';
@@ -25,6 +33,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: DealRoom.name, schema: DealRoomSchema },
       { name: Order.name, schema: OrderSchema },
       { name: Product.name, schema: ProductSchema },
+      { name: ProductListing.name, schema: ProductListingSchema },
+      { name: ProductAttribute.name, schema: ProductAttributeSchema },
     ]),
     DealRoomModule,
     NotificationsModule,

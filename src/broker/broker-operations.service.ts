@@ -25,6 +25,7 @@ import { BrokerService } from './broker.service';
 import { BrokerProfile } from './broker-profile.schema';
 import { User } from '../users/user.schema';
 import { Product } from '../products/schemas/product.schema';
+import { ProductListing } from '../products/schemas/product-listing.schema';
 import { Order } from '../orderbook/order.schema';
 import { OrderBrokerAssignedStatus } from '../orderbook/order-broker-assignment.enum';
 import { getBrokerAssignmentResponseWindowMs } from '../orderbook/broker-assignment-expiry';
@@ -50,6 +51,8 @@ export class BrokerOperationsService {
     private brokerProfileModel: Model<BrokerProfile>,
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(Product.name) private productModel: Model<Product>,
+    @InjectModel(ProductListing.name)
+    private productListingModel: Model<ProductListing>,
     private readonly brokerService: BrokerService,
     private readonly dealRoomService: DealRoomService,
     private readonly notificationsService: NotificationsService,
@@ -212,10 +215,7 @@ export class BrokerOperationsService {
 
   private secondsRemaining(expiresAt?: Date) {
     if (!expiresAt) return undefined;
-    return Math.max(
-      0,
-      Math.ceil((expiresAt.getTime() - Date.now()) / 1000),
-    );
+    return Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / 1000));
   }
 
   private async expireStaleAssignments(brokerUserId: string) {
@@ -559,7 +559,17 @@ export class BrokerOperationsService {
       brokerUserId,
       defaultRatePercent,
     );
-    const product = room.productId as unknown as { name?: string };
+    const product = room.productId as unknown as {
+      name?: string;
+      images?: string[];
+      packagingUnit?: { name?: string; defaultQuantity?: number } | null;
+    };
+    const listing = room.productListingId as unknown as { images?: string[] } | null;
+    const packagingUnit = product?.packagingUnit;
+    const productImages =
+      (listing?.images && listing.images.length > 0
+        ? listing.images
+        : product?.images) ?? [];
     const buyer = room.buyerId as unknown as {
       fullName?: string;
       name?: string;
@@ -641,6 +651,7 @@ export class BrokerOperationsService {
     return {
       cardKey: `${room._id.toString()}-${currentSide ?? 'common'}`,
       dealRoomId: room._id,
+      productListingId: this.idString(room.productListingId) ?? null,
       isCommonBroker,
       acceptedSides,
       pendingSides,
@@ -653,7 +664,11 @@ export class BrokerOperationsService {
       dealCode: room.dealCode ?? `D-${room._id.toString().slice(-4)}`,
       commodity: product?.name ?? room.symbol ?? '—',
       quantity: room.quantity,
-      quantityLabel: room.quantity ? `${room.quantity} kg` : undefined,
+      quantityLabel: this.formatQuantityLabel(room.quantity, packagingUnit),
+      productImages,
+      packagingName: packagingUnit?.name,
+      packagingQtyPerUnit: packagingUnit?.defaultQuantity,
+      pricePerUnit: room.price,
       brokerSide: this.brokerSideLabel(room, brokerUserId, currentSide),
       parties: `${seller?.companyName || seller?.fullName || seller?.name || 'Seller'} / ${buyer?.companyName || buyer?.fullName || buyer?.name || 'Buyer'}`,
       buyerName: buyer?.fullName || buyer?.name,
@@ -688,6 +703,18 @@ export class BrokerOperationsService {
       updatedAt: (room as DealRoom & { updatedAt?: Date }).updatedAt,
       createdAt: (room as DealRoom & { createdAt?: Date }).createdAt,
     };
+  }
+
+  private formatQuantityLabel(
+    quantity: number | undefined,
+    packagingUnit?: { name?: string; defaultQuantity?: number } | null,
+    suffix?: string,
+  ): string | undefined {
+    if (!quantity) return undefined;
+    const name = packagingUnit?.name;
+    // Show "500 Bag" — the detail (1 Bag = 10kg) is shown in the info popup
+    const label = name ? `${quantity} ${name}` : `${quantity} units`;
+    return suffix ? `${label} ${suffix}` : label;
   }
 
   private formatInr(amount: number) {
@@ -743,7 +770,19 @@ export class BrokerOperationsService {
   private mapOrderAssignmentCard(order: Order, defaultRatePercent = 1) {
     const orderObj =
       typeof order.toObject === 'function' ? order.toObject() : order;
-    const product = orderObj.productId as unknown as { name?: string };
+    const product = orderObj.productId as unknown as {
+      name?: string;
+      images?: string[];
+      packagingUnit?: { name?: string; defaultQuantity?: number } | null;
+    };
+    const orderListing = orderObj.productListingId as unknown as {
+      images?: string[];
+    } | null;
+    const orderPackagingUnit = product?.packagingUnit;
+    const orderProductImages =
+      (orderListing?.images && orderListing.images.length > 0
+        ? orderListing.images
+        : product?.images) ?? [];
     const owner = orderObj.userId as unknown as {
       fullName?: string;
       name?: string;
@@ -770,13 +809,20 @@ export class BrokerOperationsService {
       entityType: 'order',
       orderId: orderObj._id,
       dealRoomId: null,
+      productListingId: this.idString(orderObj.productListingId) ?? null,
       tradeId: null,
       dealCode: `O-${orderObj._id.toString().slice(-4)}`,
       commodity: product?.name ?? orderObj.symbol ?? '—',
       quantity: effectiveQuantity,
-      quantityLabel: effectiveQuantity
-        ? `${effectiveQuantity} units${filledQuantity > 0 ? ' (remaining)' : ''}`
-        : undefined,
+      quantityLabel: this.formatQuantityLabel(
+        effectiveQuantity,
+        orderPackagingUnit,
+        filledQuantity > 0 ? '(remaining)' : undefined,
+      ),
+      productImages: orderProductImages,
+      packagingName: orderPackagingUnit?.name,
+      packagingQtyPerUnit: orderPackagingUnit?.defaultQuantity,
+      pricePerUnit: orderObj.price,
       brokerSide: orderObj.side === 'BUY' ? 'Buyer-side' : 'Seller-side',
       parties: `${owner?.companyName || owner?.fullName || owner?.name || 'Order owner'} / Pending match`,
       buyerName:
@@ -999,7 +1045,12 @@ export class BrokerOperationsService {
       .populate('sellerBrokerId', USER_SELECT)
       .populate('invitedBuyerBrokerId', USER_SELECT)
       .populate('invitedSellerBrokerId', USER_SELECT)
-      .populate('productId', 'name category')
+      .populate({
+        path: 'productId',
+        select: 'name category images packagingUnit',
+        populate: { path: 'packagingUnit', select: 'name defaultQuantity type value' },
+      })
+      .populate('productListingId', 'images')
       .sort({ updatedAt: -1 })
       .lean()
       .exec();
@@ -1038,7 +1089,12 @@ export class BrokerOperationsService {
     const orderAssignments = await this.orderModel
       .find(orderFilter)
       .populate('userId', USER_SELECT)
-      .populate('productId', 'name category')
+      .populate({
+        path: 'productId',
+        select: 'name category images packagingUnit',
+        populate: { path: 'packagingUnit', select: 'name defaultQuantity type value' },
+      })
+      .populate('productListingId', 'images')
       .sort({ updatedAt: -1 })
       .lean()
       .exec();
@@ -1108,7 +1164,12 @@ export class BrokerOperationsService {
       .populate('sellerBrokerId', USER_SELECT)
       .populate('invitedBuyerBrokerId', USER_SELECT)
       .populate('invitedSellerBrokerId', USER_SELECT)
-      .populate('productId', 'name category')
+      .populate({
+        path: 'productId',
+        select: 'name category images packagingUnit',
+        populate: { path: 'packagingUnit', select: 'name defaultQuantity type value' },
+      })
+      .populate('productListingId', 'images')
       .sort({ closedAt: -1, updatedAt: -1 })
       .skip(skip)
       .limit(limit)

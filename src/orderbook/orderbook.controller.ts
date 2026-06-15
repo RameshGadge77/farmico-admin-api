@@ -1124,7 +1124,14 @@ export class OrderbookController {
       const [orders, totalOrders] = await Promise.all([
         this.orderModel
           .find(filter)
-          .populate('productId', 'name category images')
+          .populate({
+            path: 'productId',
+            select: 'name category images packagingUnit',
+            populate: {
+              path: 'packagingUnit',
+              select: 'name defaultQuantity type value',
+            },
+          })
           .populate('brokerId', 'name fullName companyName email phone')
           .sort({ createdAt: -1 })
           .skip(skip)
@@ -1133,16 +1140,96 @@ export class OrderbookController {
         this.orderModel.countDocuments(filter),
       ]);
 
+      const orderIds = orders.map((order) => order._id);
+      const packagingByOrderId = new Map<string, any>();
+
+      if (orderIds.length > 0) {
+        const packagingRows = await this.orderModel.aggregate([
+          { $match: { _id: { $in: orderIds } } },
+          {
+            $lookup: {
+              from: 'products',
+              localField: 'productId',
+              foreignField: '_id',
+              as: 'product',
+            },
+          },
+          { $unwind: { path: '$product', preserveNullAndEmptyArrays: true } },
+          {
+            $lookup: {
+              from: 'productattributes',
+              localField: 'product.packagingUnit',
+              foreignField: '_id',
+              as: 'packagingUnit',
+            },
+          },
+          {
+            $project: {
+              _id: 1,
+              productId: {
+                _id: '$product._id',
+                name: '$product.name',
+                category: '$product.category',
+                images: '$product.images',
+                packagingUnit: { $arrayElemAt: ['$packagingUnit', 0] },
+              },
+              packagingUnit: { $arrayElemAt: ['$packagingUnit', 0] },
+            },
+          },
+        ]);
+
+        packagingRows.forEach((row) => {
+          packagingByOrderId.set(String(row._id), row);
+        });
+      }
+
       const totalPages = Math.ceil(totalOrders / limitNum);
 
       return {
-        orders: orders.map((order) => ({
-          ...order.toObject(),
-          filledQuantity: order.filledQuantity || 0,
-          remainingQuantity:
-            order.remainingQuantity ??
-            order.quantity - (order.filledQuantity || 0),
-        })),
+        orders: orders.map((order) => {
+          const obj = order.toObject() as any;
+          const packagingRow = packagingByOrderId.get(String(order._id));
+          if (
+            packagingRow?.productId &&
+            (!obj.productId ||
+              typeof obj.productId !== 'object' ||
+              !obj.productId?.packagingUnit?.name)
+          ) {
+            obj.productId = packagingRow.productId;
+          }
+
+          const packaging =
+            (obj.productId?.packagingUnit?.name
+              ? obj.productId.packagingUnit
+              : null) ||
+            packagingRow?.packagingUnit ||
+            null;
+          const packagingLabel =
+            packaging?.defaultQuantity != null && packaging?.name
+              ? `${packaging.defaultQuantity}/${packaging.name}`
+              : 'kg';
+
+          return {
+            ...obj,
+            filledQuantity: order.filledQuantity || 0,
+            remainingQuantity:
+              order.remainingQuantity ??
+              order.quantity - (order.filledQuantity || 0),
+            packaging: packaging
+              ? {
+                  name: packaging.name ?? '',
+                  value: packaging.value ?? '',
+                  type: packaging.type ?? 'packaging',
+                  defaultQuantity: packaging.defaultQuantity ?? null,
+                }
+              : null,
+            quantityDetails: {
+              value: order.quantity ?? 0,
+              unit: packaging?.name ?? 'kg',
+              packagingLabel,
+            },
+          };
+        }),
         pagination: {
           currentPage: pageNum,
           totalPages,
@@ -1244,7 +1331,14 @@ export class OrderbookController {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limitNum)
-        .populate('productId', 'name category')
+        .populate({
+          path: 'productId',
+          select: 'name category packagingUnit',
+          populate: {
+            path: 'packagingUnit',
+            select: 'name defaultQuantity type value',
+          },
+        })
         .exec();
 
       return orders.map((order) => ({

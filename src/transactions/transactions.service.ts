@@ -1,4 +1,4 @@
-﻿import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Transaction, TransactionDocument } from './schemas/transaction.schema';
@@ -18,6 +18,38 @@ function convertToIST(date: Date | string): string {
   const istOffset = 5.5 * 60 * 60 * 1000; // 5 hours 30 minutes in milliseconds
   const istDate = new Date(utcDate.getTime() + istOffset);
   return istDate.toISOString().replace('Z', '+05:30');
+}
+
+function toIstDateKey(value: Date | string): string {
+  if (typeof value === 'string') {
+    return value.split('T')[0];
+  }
+  const year = value.getUTCFullYear();
+  const month = String(value.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(value.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function parseIstCalendarBoundary(
+  value: Date | string,
+  boundary: 'start' | 'end',
+): Date {
+  const [year, month, day] = toIstDateKey(value).split('-').map(Number);
+  const istOffset = 5.5 * 60 * 60 * 1000;
+  const hours = boundary === 'start' ? 0 : 23;
+  const minutes = boundary === 'start' ? 0 : 59;
+  const seconds = boundary === 'start' ? 0 : 59;
+  const milliseconds = boundary === 'start' ? 0 : 999;
+  const istWallClockUtc = Date.UTC(
+    year,
+    month - 1,
+    day,
+    hours,
+    minutes,
+    seconds,
+    milliseconds,
+  );
+  return new Date(istWallClockUtc - istOffset);
 }
 
 // Helper function to get date range based on filter in IST
@@ -86,11 +118,8 @@ function getDateRangeIST(
           'Start date and end date are required for custom filter',
         );
       }
-      // Assume input dates are in IST, convert to UTC for query
-      const startIST = new Date(startDate);
-      const endIST = new Date(endDate);
-      start = new Date(startIST.getTime() - istOffset);
-      end = new Date(endIST.getTime() - istOffset);
+      start = parseIstCalendarBoundary(startDate, 'start');
+      end = parseIstCalendarBoundary(endDate, 'end');
       break;
   }
 

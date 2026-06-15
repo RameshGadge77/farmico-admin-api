@@ -2147,7 +2147,14 @@ export class DealRoomService {
       .populate('commonBrokerId', USER_SELECT)
       .populate('participants.userId', USER_SELECT)
       .populate('brokerAssignmentHistory.brokerId', USER_SELECT)
-      .populate('productId', 'name category')
+      .populate('productId', 'name category packagingUnit')
+      .populate({
+        path: 'productId',
+        populate: {
+          path: 'packagingUnit',
+          select: 'name defaultQuantity type value',
+        },
+      })
       .sort({ createdAt: -1 })
       .lean()
       .exec();
@@ -2187,7 +2194,14 @@ export class DealRoomService {
       { path: 'commonBrokerId', select: USER_SELECT },
       { path: 'participants.userId', select: USER_SELECT },
       { path: 'brokerAssignmentHistory.brokerId', select: USER_SELECT },
-      { path: 'productId', select: 'name category' },
+      {
+        path: 'productId',
+        select: 'name category packagingUnit',
+        populate: {
+          path: 'packagingUnit',
+          select: 'name defaultQuantity type value',
+        },
+      },
       { path: 'productListingId' },
     ]);
     return { success: true, data: this.enrichDealRoomView(populated) };
