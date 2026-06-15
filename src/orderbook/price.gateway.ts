@@ -114,7 +114,7 @@ export class PriceGateway implements OnGatewayConnection, OnGatewayDisconnect {
         ? lowestSellOrder.productListingId.toString()
         : null;
 
-      const ltp = lastTrade?.price ?? lowestSellOrder?.price ?? null;
+      const marketPrice = lastTrade?.price ?? lowestSellOrder?.price ?? null;
       const priceSource = lastTrade
         ? 'TRADE'
         : lowestSellOrder
@@ -129,7 +129,8 @@ export class PriceGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       const payload = {
         skuId,
-        ltp,
+        marketPrice,
+        ltp: marketPrice,
         priceSource,
         priceChange,
         priceDirection,

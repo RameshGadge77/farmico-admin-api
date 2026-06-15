@@ -835,6 +835,22 @@ export class MatchingService {
           `Trade executed: ${quantity} kg @ ₹${price}`,
         );
 
+        const reservedUnitPrice = Number(actualBuyOrder.price || 0);
+        const executedUnitPrice = Number(price || 0);
+        const priceImprovement =
+          reservedUnitPrice > executedUnitPrice
+            ? (reservedUnitPrice - executedUnitPrice) * quantity
+            : 0;
+
+        if (priceImprovement > 0) {
+          await this.fundsService.releaseFunds(
+            actualBuyOrder.userId.toString(),
+            priceImprovement,
+            actualBuyOrder._id.toString(),
+            `Price improvement released for trade ${trade._id.toString()}: ${quantity} kg @ ₹${executedUnitPrice} instead of ₹${reservedUnitPrice}`,
+          );
+        }
+
         console.log('âœ… Payment processed successfully');
       } catch (error) {
         console.error('âŒ Payment processing failed:', {
