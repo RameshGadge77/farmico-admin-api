@@ -6,6 +6,7 @@ import {
   IsIn,
   IsPositive,
   MaxLength,
+  IsEmail,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -116,4 +117,23 @@ export class ProcessFundRequestDto {
   @IsOptional()
   @MaxLength(500)
   adminComments?: string;
+}
+
+export class UpsertFundLeadFormDto {
+  @IsString()
+  @MaxLength(150)
+  name: string;
+
+  @IsString()
+  @MaxLength(32)
+  phoneNumber: string;
+
+  @IsEmail()
+  @MaxLength(200)
+  email: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  description?: string;
 }

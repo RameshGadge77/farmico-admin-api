@@ -2,7 +2,10 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -28,7 +31,10 @@ import { Product } from '../products/schemas/product.schema';
 import { ProductListing } from '../products/schemas/product-listing.schema';
 import { Order } from '../orderbook/order.schema';
 import { OrderBrokerAssignedStatus } from '../orderbook/order-broker-assignment.enum';
-import { getBrokerAssignmentResponseWindowMs } from '../orderbook/broker-assignment-expiry';
+import {
+  getBrokerAssignmentResponseWindowMs,
+  getBrokerAssignmentSweepIntervalMs,
+} from '../orderbook/broker-assignment-expiry';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
 import {
@@ -43,7 +49,11 @@ const AUTO_REJECT_NOTES =
   'Automatically rejected because the broker did not respond before the request expired.';
 
 @Injectable()
-export class BrokerOperationsService {
+export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(BrokerOperationsService.name);
+  private autoRejectSweepTimer: NodeJS.Timeout | null = null;
+  private autoRejectSweepRunning = false;
+
   constructor(
     @InjectModel(DealRoom.name) private dealRoomModel: Model<DealRoom>,
     @InjectModel(Order.name) private orderModel: Model<Order>,
@@ -57,6 +67,35 @@ export class BrokerOperationsService {
     private readonly dealRoomService: DealRoomService,
     private readonly notificationsService: NotificationsService,
   ) {}
+
+  onModuleInit() {
+    const enabled =
+      String(process.env.BROKER_ASSIGNMENT_AUTO_REJECT_CRON_ENABLED ?? 'true')
+        .trim()
+        .toLowerCase() !== 'false';
+    if (!enabled) {
+      this.logger.log('Broker assignment auto-reject sweep is disabled');
+      return;
+    }
+
+    const sweepMs = getBrokerAssignmentSweepIntervalMs();
+    this.autoRejectSweepTimer = setInterval(() => {
+      void this.runAutoRejectSweep();
+    }, sweepMs);
+    this.autoRejectSweepTimer.unref?.();
+    this.logger.log(
+      `Broker assignment auto-reject sweep started (${sweepMs}ms interval, window ${getBrokerAssignmentResponseWindowMs()}ms)`,
+    );
+
+    void this.runAutoRejectSweep();
+  }
+
+  onModuleDestroy() {
+    if (this.autoRejectSweepTimer) {
+      clearInterval(this.autoRejectSweepTimer);
+      this.autoRejectSweepTimer = null;
+    }
+  }
 
   private async assertBroker(userId: string) {
     const license = await this.brokerService.findActiveBrokerLicense(userId);
@@ -185,6 +224,60 @@ export class BrokerOperationsService {
     );
   }
 
+  private async recordBrokerResponseSpeed(
+    brokerUserId: string,
+    assignedAt: Date | string | undefined,
+    respondedAt: Date,
+  ) {
+    const assignedTime = assignedAt ? new Date(assignedAt).getTime() : NaN;
+    const respondedTime = respondedAt.getTime();
+    if (
+      Number.isNaN(assignedTime) ||
+      Number.isNaN(respondedTime) ||
+      respondedTime < assignedTime
+    ) {
+      return;
+    }
+
+    const latestMinutes = Number(
+      ((respondedTime - assignedTime) / (1000 * 60)).toFixed(2),
+    );
+    const profile = await this.brokerProfileModel.findOneAndUpdate(
+      { userId: new Types.ObjectId(brokerUserId) },
+      {
+        $setOnInsert: {
+          userId: new Types.ObjectId(brokerUserId),
+          defaultCommissionRatePercent: 1,
+          taggedCities: [],
+          commoditySpecializations: [],
+          references: [],
+          languagesHandled: [],
+          latestResponseSpeedMinutes: 0,
+          averageResponseSpeedMinutes: 0,
+          responseSpeedSampleCount: 0,
+        },
+      },
+      { new: true, upsert: true },
+    );
+
+    if (!profile) return;
+
+    const prevCount = profile.responseSpeedSampleCount ?? 0;
+    const nextCount = prevCount + 1;
+    const prevAverage = profile.averageResponseSpeedMinutes ?? 0;
+    const nextAverage =
+      prevCount === 0
+        ? latestMinutes
+        : Number(
+            ((prevAverage * prevCount + latestMinutes) / nextCount).toFixed(2),
+          );
+
+    profile.latestResponseSpeedMinutes = latestMinutes;
+    profile.averageResponseSpeedMinutes = nextAverage;
+    profile.responseSpeedSampleCount = nextCount;
+    await profile.save();
+  }
+
   private inviteExpiryFromAssignedAt(assignedAt?: Date | string) {
     const assignedTime = assignedAt ? new Date(assignedAt).getTime() : 0;
     if (!assignedTime || Number.isNaN(assignedTime)) return undefined;
@@ -289,8 +382,144 @@ export class BrokerOperationsService {
         order._id.toString(),
         OrderBrokerAssignedStatus.REJECTED,
         AUTO_REJECT_NOTES,
-        { skipExpiryCheck: true },
+        { skipExpiryCheck: true, skipBrokerValidation: true },
       );
+    }
+  }
+
+  private collectInvitedBrokerIds(room: DealRoom): string[] {
+    const ids = new Set<string>();
+    const candidates = [
+      this.idString(room.invitedBuyerBrokerId),
+      this.idString(room.invitedSellerBrokerId),
+      this.idString(room.invitedCommonBrokerId),
+    ].filter(Boolean) as string[];
+    for (const id of candidates) ids.add(id);
+
+    for (const participant of room.participants ?? []) {
+      if (participant.status !== DealRoomParticipantStatus.INVITED) continue;
+      if (
+        ![
+          DealRoomParticipantRole.BUYER_BROKER,
+          DealRoomParticipantRole.SELLER_BROKER,
+          DealRoomParticipantRole.COMMON_BROKER,
+        ].includes(participant.role)
+      ) {
+        continue;
+      }
+      const participantId = this.idString(participant.userId);
+      if (participantId) ids.add(participantId);
+    }
+
+    return [...ids];
+  }
+
+  private async runAutoRejectSweep() {
+    if (this.autoRejectSweepRunning) return;
+    this.autoRejectSweepRunning = true;
+    try {
+      const cutoff = new Date(Date.now() - getBrokerAssignmentResponseWindowMs());
+      const [rooms, orders] = await Promise.all([
+        this.dealRoomModel
+          .find({
+            status: {
+              $in: [
+                DealRoomStatus.OPEN,
+                DealRoomStatus.IN_NEGOTIATION,
+                DealRoomStatus.AGREEMENT_PENDING,
+                DealRoomStatus.AGREED,
+              ],
+            },
+            $and: [
+              {
+                $or: [
+                  { invitedBuyerBrokerId: { $exists: true, $ne: null } },
+                  { invitedSellerBrokerId: { $exists: true, $ne: null } },
+                  { invitedCommonBrokerId: { $exists: true, $ne: null } },
+                  {
+                    participants: {
+                      $elemMatch: {
+                        status: DealRoomParticipantStatus.INVITED,
+                        role: {
+                          $in: [
+                            DealRoomParticipantRole.BUYER_BROKER,
+                            DealRoomParticipantRole.SELLER_BROKER,
+                            DealRoomParticipantRole.COMMON_BROKER,
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+              {
+                $or: [
+                  {
+                    brokerAssignmentHistory: {
+                      $elemMatch: {
+                        status: DealRoomParticipantStatus.INVITED,
+                        assignedAt: { $lte: cutoff },
+                      },
+                    },
+                  },
+                  { createdAt: { $lte: cutoff } },
+                ],
+              },
+            ],
+          })
+          .exec(),
+        this.orderModel
+          .find({
+            brokerAssigned: OrderBrokerAssignedStatus.ASSIGNED,
+            brokerId: { $exists: true, $ne: null },
+            status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+            brokerAssignedAt: { $lte: cutoff },
+          })
+          .select('_id brokerId brokerAssignedAt createdAt')
+          .exec(),
+      ]);
+
+      let dealRoomRejects = 0;
+      let orderRejects = 0;
+
+      for (const room of rooms) {
+        for (const brokerUserId of this.collectInvitedBrokerIds(room)) {
+          const expiresAt = this.brokerInviteExpiry(room, brokerUserId);
+          if (!expiresAt || expiresAt.getTime() > Date.now()) continue;
+          await this.dealRoomService.brokerRejectDeal(
+            brokerUserId,
+            room._id.toString(),
+            AUTO_REJECT_NOTES,
+          );
+          dealRoomRejects += 1;
+        }
+      }
+
+      for (const order of orders) {
+        const brokerUserId = this.idString(order.brokerId);
+        if (!brokerUserId) continue;
+        await this.respondToOrderAssignment(
+          brokerUserId,
+          order._id.toString(),
+          OrderBrokerAssignedStatus.REJECTED,
+          AUTO_REJECT_NOTES,
+          { skipExpiryCheck: true, skipBrokerValidation: true },
+        );
+        orderRejects += 1;
+      }
+
+      if (dealRoomRejects > 0 || orderRejects > 0) {
+        this.logger.log(
+          `Auto-reject sweep completed (dealRooms=${dealRoomRejects}, orders=${orderRejects})`,
+        );
+      }
+    } catch (error) {
+      this.logger.error(
+        'Auto-reject sweep failed',
+        error instanceof Error ? error.stack : String(error),
+      );
+    } finally {
+      this.autoRejectSweepRunning = false;
     }
   }
 
@@ -995,6 +1224,8 @@ export class BrokerOperationsService {
         isVerified: true,
         defaultCommissionRatePercent:
           profile?.defaultCommissionRatePercent ?? 1,
+        languagesHandled: profile?.languagesHandled ?? [],
+        averageResponseSpeedMinutes: profile?.averageResponseSpeedMinutes ?? 0,
       },
       stats: {
         activeDeals,
@@ -1468,9 +1699,11 @@ export class BrokerOperationsService {
       | OrderBrokerAssignedStatus.ACCEPTED
       | OrderBrokerAssignedStatus.REJECTED,
     notes?: string,
-    options?: { skipExpiryCheck?: boolean },
+    options?: { skipExpiryCheck?: boolean; skipBrokerValidation?: boolean },
   ) {
-    await this.assertBroker(brokerUserId);
+    if (!options?.skipBrokerValidation) {
+      await this.assertBroker(brokerUserId);
+    }
     if (!Types.ObjectId.isValid(orderId)) {
       throw new BadRequestException('Invalid order id');
     }
@@ -1496,7 +1729,7 @@ export class BrokerOperationsService {
         orderId,
         OrderBrokerAssignedStatus.REJECTED,
         AUTO_REJECT_NOTES,
-        { skipExpiryCheck: true },
+        { skipExpiryCheck: true, skipBrokerValidation: true },
       );
     }
 
@@ -1583,6 +1816,14 @@ export class BrokerOperationsService {
       .exec();
     const defaultRate = profile?.defaultCommissionRatePercent ?? 1;
 
+    if (status === OrderBrokerAssignedStatus.ACCEPTED) {
+      await this.recordBrokerResponseSpeed(
+        brokerUserId,
+        order.brokerAssignedAt ?? (order as Order & { createdAt?: Date }).createdAt,
+        respondedAt,
+      );
+    }
+
     return {
       success: true,
       message:
@@ -1651,12 +1892,19 @@ export class BrokerOperationsService {
       );
     }
 
-    return this.dealRoomService.brokerAcceptDeal(
+    const result = await this.dealRoomService.brokerAcceptDeal(
       brokerUserId,
       dealRoomId,
       notes,
       side,
     );
+    const respondedAt = new Date();
+    await this.recordBrokerResponseSpeed(
+      brokerUserId,
+      this.getBrokerInviteAssignedAt(room, brokerUserId),
+      respondedAt,
+    );
+    return result;
   }
 
   async rejectDealAssignment(

@@ -22,6 +22,7 @@ import {
   DecreaseMyFundsDto,
   RequestFundsDto,
   ProcessFundRequestDto,
+  UpsertFundLeadFormDto,
 } from '../users/fund-management.dto';
 
 @Controller('funds')
@@ -451,5 +452,40 @@ export class FundsController {
   async checkUserPendingFundRequest(@Req() req: any) {
     const userId = req.user.sub;
     return this.fundsService.checkUserPendingFundRequest(userId);
+  }
+
+  @Get('lead-form/my')
+  @UseGuards(JwtUserAuthGuard)
+  async getMyFundLeadForm(@Req() req: any) {
+    const userId = req.user.sub;
+    return this.fundsService.getMyFundLeadForm(userId);
+  }
+
+  @Post('lead-form/my')
+  @UseGuards(JwtUserAuthGuard)
+  async upsertMyFundLeadForm(
+    @Req() req: any,
+    @Body() dto: UpsertFundLeadFormDto,
+  ) {
+    const userId = req.user.sub;
+    return this.fundsService.upsertMyFundLeadForm(userId, dto);
+  }
+
+  @Post('lead-form')
+  async createAnonymousFundLeadForm(@Body() dto: UpsertFundLeadFormDto) {
+    return this.fundsService.createAnonymousFundLeadForm(dto);
+  }
+
+  @Get('lead-form/admin')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async getFundLeadFormsForAdmin(
+    @Query('page') page: string = '1',
+    @Query('limit') limit: string = '20',
+  ) {
+    return this.fundsService.getFundLeadFormsForAdmin(
+      parseInt(page, 10),
+      parseInt(limit, 10),
+    );
   }
 }

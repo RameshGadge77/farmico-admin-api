@@ -23,6 +23,7 @@ import {
   AddDealRoomDocumentDto,
   AddDealRoomMessageDto,
   RespondToDealRoomInviteDto,
+  SyncExistingCoordinationChecklistsDto,
   UpdateBrokerCommissionPaymentDto,
   UpdateCoordinationChecklistDto,
   UpdateDealRoomStatusDto,
@@ -73,7 +74,9 @@ const AUTO_REJECT_NOTES =
   'Automatically rejected because the broker did not respond before the request expired.';
 const CHECKLIST_LABEL_OVERRIDES: Record<string, string> = {
   documents_shared: 'Payment Done',
+  dispatch_coordinated: 'Delivery Coordination',
   delivery_confirmed: 'Goods Received',
+  quality_comfort_checklist: 'Quality Comfort',
 };
 
 @Injectable()
@@ -3137,6 +3140,55 @@ export class DealRoomService {
     await room.save();
 
     return this.findOne(id, userId);
+  }
+
+  async syncExistingCoordinationChecklists(
+    dto: SyncExistingCoordinationChecklistsDto = {},
+  ) {
+    const dryRun = dto.dryRun === true;
+    const limit = dto.limit && dto.limit > 0 ? Math.floor(dto.limit) : undefined;
+    const query = this.dealRoomModel.find({});
+    if (limit) {
+      query.limit(limit);
+    }
+    const rooms = await query.exec();
+
+    let updated = 0;
+    const changedRoomIds: string[] = [];
+
+    for (const room of rooms) {
+      const previous = room.coordinationChecklist ?? [];
+      room.coordinationChecklist = mergeChecklistPreservingProgress(
+        room.coordinationChecklist,
+        buildCoordinationChecklist(room.assignmentMode),
+      );
+      syncAllCommissionTriggers(room);
+      syncGlobalDealCompletedChecklist(room);
+      this.syncBrokerCoordinationStatus(room);
+
+      const before = JSON.stringify(previous);
+      const after = JSON.stringify(room.coordinationChecklist ?? []);
+      if (before === after) {
+        continue;
+      }
+
+      updated += 1;
+      changedRoomIds.push(room._id.toString());
+      if (!dryRun) {
+        await room.save();
+      }
+    }
+
+    return {
+      success: true,
+      scanned: rooms.length,
+      updated,
+      dryRun,
+      changedRoomIds,
+      message: dryRun
+        ? 'Dry run completed. No records were persisted.'
+        : 'Existing deal room coordination checklists synced successfully.',
+    };
   }
 
   async updateCoordinationChecklistItem(

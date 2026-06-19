@@ -37,7 +37,7 @@ export const BROKER_BOTH_SIDES_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'dispatch_coordinated',
-    label: 'Dispatch coordinated',
+    label: 'Delivery Coordination',
     assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
     assigneeLabel: 'Seller broker',
     status: CoordinationChecklistStatus.PENDING,
@@ -76,7 +76,7 @@ export const DIRECT_TRADE_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'dispatch_coordinated',
-    label: 'Dispatch coordinated',
+    label: 'Delivery Coordination',
     assigneeRole: CoordinationAssigneeRole.SELLER,
     assigneeLabel: 'Seller',
     status: CoordinationChecklistStatus.PENDING,
@@ -122,7 +122,7 @@ export const BUYER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'dispatch_coordinated',
-    label: 'Dispatch coordinated',
+    label: 'Delivery Coordination',
     assigneeRole: CoordinationAssigneeRole.SELLER,
     assigneeLabel: 'Seller',
     status: CoordinationChecklistStatus.PENDING,
@@ -168,7 +168,7 @@ export const SELLER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
   },
   {
     key: 'dispatch_coordinated',
-    label: 'Dispatch coordinated',
+    label: 'Delivery Coordination',
     assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
     assigneeLabel: 'Seller broker',
     status: CoordinationChecklistStatus.PENDING,

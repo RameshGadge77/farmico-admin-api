@@ -28,6 +28,11 @@ export class BrokerReferenceDto {
   @IsString()
   @MaxLength(256)
   relationshipOrContext?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  city?: string;
 }
 
 export class UpdateBrokerProfileDto {
