@@ -669,6 +669,7 @@ export class BrokerService {
 
     const oid = new Types.ObjectId(userId);
     const payload: Record<string, unknown> = { ...dto };
+    delete payload.defaultCommissionRatePercent;
 
     delete payload.brokerOnboardingAgreementAccepted;
     if (dto.brokerOnboardingAgreementAccepted === true) {
@@ -691,13 +692,6 @@ export class BrokerService {
 
     if (!updated) {
       throw new NotFoundException('Broker profile could not be saved');
-    }
-
-    if (dto.defaultCommissionRatePercent !== undefined) {
-      await this.syncBrokerDefaultCommissionRate(
-        userId,
-        dto.defaultCommissionRatePercent,
-      );
     }
 
     const user = await this.userModel

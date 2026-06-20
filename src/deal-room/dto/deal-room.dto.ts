@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsMongoId,
   IsNotEmpty,
@@ -264,4 +265,17 @@ export class UpdateCoordinationChecklistDto {
   @IsString()
   @MaxLength(500)
   assigneeLabel?: string;
+}
+
+export class SyncExistingCoordinationChecklistsDto {
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  dryRun?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  limit?: number;
 }

@@ -4,6 +4,10 @@ import { Fund, FundSchema } from './fund.schema';
 import { User, UserSchema } from '../users/user.schema';
 import { Admin, AdminSchema } from '../auth/admin.schema';
 import { FundRequest, FundRequestSchema } from '../users/fund-request.schema';
+import {
+  FundLeadForm,
+  FundLeadFormSchema,
+} from './fund-lead-form.schema';
 import { Trade, TradeSchema } from '../orderbook/trade.schema';
 import { Order, OrderSchema } from '../orderbook/order.schema';
 import { Product, ProductSchema } from '../products/schemas/product.schema';
@@ -23,6 +27,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: User.name, schema: UserSchema },
       { name: Admin.name, schema: AdminSchema },
       { name: FundRequest.name, schema: FundRequestSchema },
+      { name: FundLeadForm.name, schema: FundLeadFormSchema },
       { name: Trade.name, schema: TradeSchema },
       { name: Order.name, schema: OrderSchema },
       { name: Product.name, schema: ProductSchema },

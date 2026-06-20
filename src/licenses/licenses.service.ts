@@ -19,14 +19,39 @@ import {
 import { PaginatedResponse } from '../common/pagination.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
+import { BrokerProfile } from '../broker/broker-profile.schema';
 
 @Injectable()
 export class LicensesService {
   constructor(
     @InjectModel(License.name) private licenseModel: Model<License>,
     @InjectModel(User.name) private userModel: Model<User>,
+    @InjectModel(BrokerProfile.name)
+    private brokerProfileModel: Model<BrokerProfile>,
     private notificationsService: NotificationsService,
   ) {}
+
+  private async ensureBrokerProfileBootstrap(license: License): Promise<void> {
+    if (license.type !== LicenseType.BROKER) return;
+    const userId = new Types.ObjectId(license.userId);
+    await this.brokerProfileModel.updateOne(
+      { userId },
+      {
+        $setOnInsert: {
+          userId,
+          defaultCommissionRatePercent: 1,
+          taggedCities: [],
+          commoditySpecializations: [],
+          references: [],
+          languagesHandled: [],
+          latestResponseSpeedMinutes: 0,
+          averageResponseSpeedMinutes: 0,
+          responseSpeedSampleCount: 0,
+        },
+      },
+      { upsert: true },
+    );
+  }
 
   private async notifyProfilePendingApprovalIfReady(userId: string) {
     const user = await this.userModel
@@ -121,6 +146,7 @@ export class LicensesService {
     });
 
     const savedLicense = await license.save();
+    await this.ensureBrokerProfileBootstrap(savedLicense);
 
     // Update user's activeLicense field
     await this.updateUserActiveLicense(userId, savedLicense._id.toString());
@@ -158,6 +184,7 @@ export class LicensesService {
     });
 
     const savedLicense = await upgradedLicense.save();
+    await this.ensureBrokerProfileBootstrap(savedLicense);
 
     // Update user's activeLicense field
     await this.updateUserActiveLicense(userId, savedLicense._id.toString());
@@ -469,6 +496,7 @@ export class LicensesService {
     });
 
     const savedLicense = await license.save();
+    await this.ensureBrokerProfileBootstrap(savedLicense);
 
     // Update user's activeLicense field
     await this.updateUserActiveLicense(userId, savedLicense._id.toString());

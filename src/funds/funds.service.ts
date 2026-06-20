@@ -9,6 +9,10 @@ import { Fund, FundDocument } from './fund.schema';
 import { User } from '../users/user.schema';
 import { Admin } from '../auth/admin.schema';
 import { FundRequest, FundRequestDocument } from '../users/fund-request.schema';
+import {
+  FundLeadForm,
+  FundLeadFormDocument,
+} from './fund-lead-form.schema';
 import { Trade } from '../orderbook/trade.schema';
 import { Order } from '../orderbook/order.schema';
 import { Product } from '../products/schemas/product.schema';
@@ -39,12 +43,133 @@ export class FundsService {
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
     @InjectModel(FundRequest.name)
     private fundRequestModel: Model<FundRequestDocument>,
+    @InjectModel(FundLeadForm.name)
+    private fundLeadFormModel: Model<FundLeadFormDocument>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Product.name) private productModel: Model<Product>,
     private transactionsService: TransactionsService,
     private notificationsService: NotificationsService,
   ) {}
+
+  private async hasUserFundHistory(userId: string): Promise<boolean> {
+    const oid = new Types.ObjectId(userId);
+    const [approvedRequestsCount, fundRecord] = await Promise.all([
+      this.fundRequestModel
+        .countDocuments({ userId: oid, status: 'APPROVED' })
+        .exec(),
+      this.fundModel.findOne({ ownerId: oid, ownerModel: 'User' }).lean().exec(),
+    ]);
+
+    if (approvedRequestsCount > 0) return true;
+    if (!fundRecord) return false;
+    return (
+      (fundRecord.approvedFunds ?? 0) > 0 ||
+      (fundRecord.availableFunds ?? 0) > 0 ||
+      (fundRecord.totalSpent ?? 0) > 0
+    );
+  }
+
+  async getMyFundLeadForm(userId: string) {
+    this.validateObjectId(userId, 'user ID');
+    const oid = new Types.ObjectId(userId);
+    const [hasFundHistory, leadForm] = await Promise.all([
+      this.hasUserFundHistory(userId),
+      this.fundLeadFormModel.findOne({ userId: oid }).lean().exec(),
+    ]);
+
+    return {
+      success: true,
+      hasFundHistory,
+      requiresLeadForm: !hasFundHistory,
+      leadForm: leadForm ?? null,
+    };
+  }
+
+  async upsertMyFundLeadForm(
+    userId: string,
+    data: {
+      name: string;
+      phoneNumber: string;
+      email: string;
+      description?: string;
+    },
+  ) {
+    this.validateObjectId(userId, 'user ID');
+    const oid = new Types.ObjectId(userId);
+    const leadForm = await this.fundLeadFormModel
+      .findOneAndUpdate(
+        { userId: oid },
+        {
+          $set: {
+            userId: oid,
+            name: data.name?.trim(),
+            phoneNumber: data.phoneNumber?.trim(),
+            email: data.email?.trim().toLowerCase(),
+            description: data.description?.trim() || '',
+          },
+        },
+        { upsert: true, new: true, runValidators: true },
+      )
+      .lean()
+      .exec();
+
+    const hasFundHistory = await this.hasUserFundHistory(userId);
+    return {
+      success: true,
+      hasFundHistory,
+      requiresLeadForm: !hasFundHistory,
+      leadForm,
+    };
+  }
+
+  async createAnonymousFundLeadForm(data: {
+    name: string;
+    phoneNumber: string;
+    email: string;
+    description?: string;
+  }) {
+    const lead = await this.fundLeadFormModel.create({
+      userId: null,
+      name: data.name?.trim(),
+      phoneNumber: data.phoneNumber?.trim(),
+      email: data.email?.trim().toLowerCase(),
+      description: data.description?.trim() || '',
+    });
+    return {
+      success: true,
+      leadForm: lead.toObject(),
+    };
+  }
+
+  async getFundLeadFormsForAdmin(page = 1, limit = 20) {
+    const safePage = Math.max(1, Number(page || 1));
+    const safeLimit = Math.min(Math.max(1, Number(limit || 20)), 100);
+    const skip = (safePage - 1) * safeLimit;
+
+    const [rows, total] = await Promise.all([
+      this.fundLeadFormModel
+        .find({})
+        .populate('userId', 'name fullName email phone')
+        .sort({ updatedAt: -1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .lean()
+        .exec(),
+      this.fundLeadFormModel.countDocuments({}).exec(),
+    ]);
+
+    return {
+      success: true,
+      leads: rows,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages: Math.ceil(total / safeLimit),
+      },
+    };
+  }
 
   // Helper method to validate ObjectId format
   private validateObjectId(id: string, fieldName: string = 'ID'): void {

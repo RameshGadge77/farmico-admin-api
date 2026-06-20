@@ -10,6 +10,7 @@ import {
 import { User, UserSchema } from '../users/user.schema';
 import { Product, ProductSchema } from '../products/schemas/product.schema';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { DealRoomAdminController } from './deal-room-admin.controller';
 import { DealRoomController } from './deal-room.controller';
 import { DealRoomService } from './deal-room.service';
 import { DealRoom, DealRoomSchema } from './schemas/deal-room.schema';
@@ -27,7 +28,7 @@ import { DealRoom, DealRoomSchema } from './schemas/deal-room.schema';
     ]),
     NotificationsModule,
   ],
-  controllers: [DealRoomController],
+  controllers: [DealRoomController, DealRoomAdminController],
   providers: [DealRoomService],
   exports: [DealRoomService],
 })

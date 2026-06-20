@@ -13,6 +13,9 @@ export class BrokerReference {
 
   @Prop({ trim: true })
   relationshipOrContext?: string;
+
+  @Prop({ trim: true })
+  city?: string;
 }
 
 const BrokerReferenceSchema = SchemaFactory.createForClass(BrokerReference);
@@ -90,6 +93,18 @@ export class BrokerProfile {
   /** Default commission % charged per completed deal (e.g. 0.20 = 0.20%) */
   @Prop({ type: Number, min: 0, max: 100, default: 1, required: true })
   defaultCommissionRatePercent?: number;
+
+  /** Last measured broker response speed in minutes */
+  @Prop({ type: Number, min: 0, default: 0 })
+  latestResponseSpeedMinutes?: number;
+
+  /** Rolling average response speed in minutes */
+  @Prop({ type: Number, min: 0, default: 0 })
+  averageResponseSpeedMinutes?: number;
+
+  /** Number of response speed samples recorded */
+  @Prop({ type: Number, min: 0, default: 0 })
+  responseSpeedSampleCount?: number;
 }
 
 export const BrokerProfileSchema = SchemaFactory.createForClass(BrokerProfile);
