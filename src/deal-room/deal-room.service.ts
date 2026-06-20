@@ -1812,6 +1812,20 @@ export class DealRoomService {
     return room;
   }
 
+  private ensureCoordinationChecklistDefaults(room: DealRoom) {
+    const merged = mergeChecklistPreservingProgress(
+      room.coordinationChecklist,
+      buildCoordinationChecklist(room.assignmentMode),
+    );
+    const before = JSON.stringify(room.coordinationChecklist ?? []);
+    const after = JSON.stringify(merged);
+    if (before === after) {
+      return false;
+    }
+    room.coordinationChecklist = merged;
+    return true;
+  }
+
   private roomQueryForRole(
     userId: string,
     role: 'buyer' | 'seller' | 'broker',
@@ -2174,6 +2188,11 @@ export class DealRoomService {
     const initialRoom = await this.findRoomForUser(id, userId);
     await this.syncDealRoomBrokersFromRoomOrders(initialRoom);
     const room = await this.findRoomForUser(id, userId);
+    if (this.ensureCoordinationChecklistDefaults(room)) {
+      syncAllCommissionTriggers(room);
+      this.syncBrokerCoordinationStatus(room);
+      await room.save();
+    }
     const populated = await room.populate([
       {
         path: 'tradeId',
@@ -3208,6 +3227,11 @@ export class DealRoomService {
       throw new ForbiddenException('You are not part of this deal room');
     }
 
+    if (this.ensureCoordinationChecklistDefaults(room)) {
+      syncAllCommissionTriggers(room);
+      this.syncBrokerCoordinationStatus(room);
+    }
+
     const item = room.coordinationChecklist?.find((i) => i.key === itemKey);
     if (!item) {
       throw new NotFoundException('Checklist item not found');
@@ -3254,7 +3278,39 @@ export class DealRoomService {
       throw new ForbiddenException('Only buyer can confirm goods received');
     }
 
-    if (this.isBrokerRole(participant.role)) {
+    if (
+      item.key === 'documents_shared' &&
+      dto.status === CoordinationChecklistStatus.DONE
+    ) {
+      const qualityComfort = room.coordinationChecklist?.find(
+        (entry) => entry.key === 'quality_comfort_checklist',
+      );
+      if (qualityComfort && qualityComfort.status !== CoordinationChecklistStatus.DONE) {
+        throw new BadRequestException(
+          'Complete quality comfort before payment checkpoint.',
+        );
+      }
+    }
+
+    if (item.key === 'quality_comfort_checklist') {
+      const canUpdateQualityComfort =
+        participant.role === DealRoomParticipantRole.BUYER ||
+        participant.role === DealRoomParticipantRole.BUYER_BROKER ||
+        participant.role === DealRoomParticipantRole.COMMON_BROKER;
+      if (!canUpdateQualityComfort) {
+        throw new ForbiddenException(
+          'Only buyer or buyer broker can update quality comfort.',
+        );
+      }
+      if (
+        this.isBrokerRole(participant.role) &&
+        participant.status !== DealRoomParticipantStatus.ACCEPTED
+      ) {
+        throw new BadRequestException(
+          'Accept the deal assignment before updating coordination checklist',
+        );
+      }
+    } else if (this.isBrokerRole(participant.role)) {
       if (participant.status !== DealRoomParticipantStatus.ACCEPTED) {
         throw new BadRequestException(
           'Accept the deal assignment before updating coordination checklist',
