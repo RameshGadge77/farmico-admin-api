@@ -768,9 +768,10 @@ export class ProductMarketService {
               name: { $first: '$commodity.name' },
               value: { $first: '$commodity.value' },
               type: { $first: '$commodity.type' },
+              count: { $sum: 1 },
             },
           },
-          { $sort: { name: 1 } },
+          { $sort: { count: -1, name: 1 } },
         ],
         categories: [
           { $match: { category: { $ne: null } } },
@@ -780,9 +781,10 @@ export class ProductMarketService {
               name: { $first: '$category.name' },
               value: { $first: '$category.value' },
               type: { $first: '$category.type' },
+              count: { $sum: 1 },
             },
           },
-          { $sort: { name: 1 } },
+          { $sort: { count: -1, name: 1 } },
         ],
         grades: [
           {
