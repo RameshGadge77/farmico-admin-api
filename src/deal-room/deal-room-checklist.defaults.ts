@@ -5,6 +5,14 @@ import {
   CoordinationChecklistStatus,
 } from './schemas/deal-room.schema';
 
+const QUALITY_COMFORT_CHECKLIST_ITEM: CoordinationChecklistItem = {
+  key: 'quality_comfort_checklist',
+  label: 'Quality Comfort',
+  assigneeRole: CoordinationAssigneeRole.BUYER_BROKER,
+  assigneeLabel: 'Buyer / Buyer Broker',
+  status: CoordinationChecklistStatus.PENDING,
+};
+
 /** Full broker-assisted checklist (both sides have brokers). */
 export const BROKER_BOTH_SIDES_CHECKLIST: CoordinationChecklistItem[] = [
   {
@@ -28,6 +36,7 @@ export const BROKER_BOTH_SIDES_CHECKLIST: CoordinationChecklistItem[] = [
     assigneeLabel: 'Buyer',
     status: CoordinationChecklistStatus.PENDING,
   },
+  { ...QUALITY_COMFORT_CHECKLIST_ITEM },
   {
     key: 'documents_shared',
     label: 'Payment Done',
@@ -66,6 +75,10 @@ export const DIRECT_TRADE_CHECKLIST: CoordinationChecklistItem[] = [
     assigneeRole: CoordinationAssigneeRole.BUYER,
     assigneeLabel: 'Buyer',
     status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    ...QUALITY_COMFORT_CHECKLIST_ITEM,
+    assigneeRole: CoordinationAssigneeRole.BUYER,
   },
   {
     key: 'documents_shared',
@@ -113,6 +126,7 @@ export const BUYER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
     assigneeLabel: 'Buyer',
     status: CoordinationChecklistStatus.PENDING,
   },
+  { ...QUALITY_COMFORT_CHECKLIST_ITEM },
   {
     key: 'documents_shared',
     label: 'Payment Done',
@@ -158,6 +172,10 @@ export const SELLER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
     assigneeRole: CoordinationAssigneeRole.BUYER,
     assigneeLabel: 'Buyer',
     status: CoordinationChecklistStatus.PENDING,
+  },
+  {
+    ...QUALITY_COMFORT_CHECKLIST_ITEM,
+    assigneeRole: CoordinationAssigneeRole.BUYER,
   },
   {
     key: 'documents_shared',
