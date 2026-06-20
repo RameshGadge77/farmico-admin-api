@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { License, LicenseSchema } from '../licenses/license.schema';
 import { User, UserSchema } from '../users/user.schema';
 import { BrokerProfile, BrokerProfileSchema } from './broker-profile.schema';
+import { BrokerRating, BrokerRatingSchema } from './broker-rating.schema';
 import { DealRoomModule } from '../deal-room/deal-room.module';
 import { Product, ProductSchema } from '../products/schemas/product.schema';
 import {
@@ -30,6 +31,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: License.name, schema: LicenseSchema },
       { name: User.name, schema: UserSchema },
       { name: BrokerProfile.name, schema: BrokerProfileSchema },
+      { name: BrokerRating.name, schema: BrokerRatingSchema },
       { name: DealRoom.name, schema: DealRoomSchema },
       { name: Order.name, schema: OrderSchema },
       { name: Product.name, schema: ProductSchema },

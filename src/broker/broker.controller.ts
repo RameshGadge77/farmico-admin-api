@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { BrokerService } from './broker.service';
-import { UpdateBrokerProfileDto } from './broker.dto';
+import { UpdateBrokerProfileDto, SubmitBrokerRatingDto } from './broker.dto';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
@@ -72,6 +72,39 @@ export class BrokerController {
       page,
       limit,
     });
+  }
+
+  @Get('ratings/deal-room/:dealRoomId/me')
+  @UseGuards(JwtUserAuthGuard)
+  getMyDealRoomBrokerRating(
+    @Request() req: { user: { _id: string } },
+    @Param('dealRoomId') dealRoomId: string,
+  ) {
+    return this.brokerService.getMyDealRoomBrokerRating(
+      req.user._id.toString(),
+      dealRoomId,
+    );
+  }
+
+  @Post('ratings')
+  @UseGuards(JwtUserAuthGuard)
+  submitBrokerRating(
+    @Request() req: { user: { _id: string } },
+    @Body() dto: SubmitBrokerRatingDto,
+  ) {
+    return this.brokerService.submitBrokerRating(req.user._id.toString(), dto);
+  }
+
+  @Get('rating-summary/:brokerId')
+  @UseGuards(JwtUserAuthGuard)
+  getBrokerRatingSummary(@Param('brokerId') brokerId: string) {
+    return this.brokerService.getBrokerRatingSummary(brokerId);
+  }
+
+  @Get('public-profile/:brokerId')
+  @UseGuards(JwtUserAuthGuard)
+  getPublicBrokerProfile(@Param('brokerId') brokerId: string) {
+    return this.brokerService.getPublicBrokerProfile(brokerId);
   }
 
   @Get('admin/all')

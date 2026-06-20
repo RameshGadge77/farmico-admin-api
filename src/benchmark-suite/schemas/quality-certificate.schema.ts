@@ -44,6 +44,24 @@ export class QualityCertificate extends Document {
   @Prop({ type: Object, default: {} })
   commodityDetails: Record<string, unknown>;
 
+  @Prop({ required: false, trim: true, uppercase: true })
+  gradeOutcome?: string;
+
+  @Prop({ type: Boolean, required: false })
+  passFailFlag?: boolean;
+
+  @Prop({ required: false, trim: true })
+  graderName?: string;
+
+  @Prop({ type: Date, required: false })
+  inspectionDate?: Date;
+
+  @Prop({ required: false, type: String })
+  notes?: string;
+
+  @Prop({ type: [String], default: [] })
+  photos?: string[];
+
   @Prop({ type: Object, default: {} })
   assessmentSummary: Record<string, unknown>;
 }

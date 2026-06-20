@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -116,4 +117,29 @@ export class UpdateBrokerProfileDto {
   @Min(0)
   @Max(100)
   defaultCommissionRatePercent?: number;
+}
+
+export class SubmitBrokerRatingDto {
+  @IsString()
+  @IsNotEmpty()
+  brokerId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  dealRoomId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @IsIn(['buyer', 'seller'])
+  side: 'buyer' | 'seller';
+
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  rating: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  comment?: string;
 }

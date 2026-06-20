@@ -665,6 +665,13 @@ export class BenchmarkSuiteService {
     const assessmentSummary: Record<string, unknown> = {
       parameterScores: assessment.parameterScores,
       gradeOutcome: assessment.gradeOutcome,
+      passFailFlag: assessment.passFailFlag,
+      graderName: assessment.graderName,
+      inspectionDate: assessment.inspectionDate
+        ? new Date(assessment.inspectionDate).toISOString()
+        : undefined,
+      notes: assessment.notes,
+      photos: assessment.photos,
     };
 
     const certificate = await this.certificateModel.create({
@@ -677,6 +684,12 @@ export class BenchmarkSuiteService {
       benchmarkConfidence: assessment.benchmarkConfidence,
       issuedAt: now,
       commodityDetails,
+      gradeOutcome: assessment.gradeOutcome,
+      passFailFlag: assessment.passFailFlag,
+      graderName: assessment.graderName,
+      inspectionDate: assessment.inspectionDate,
+      notes: assessment.notes,
+      photos: assessment.photos,
       assessmentSummary,
     });
 

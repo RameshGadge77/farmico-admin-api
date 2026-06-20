@@ -13,7 +13,8 @@ import {
 } from '../licenses/license.schema';
 import { User } from '../users/user.schema';
 import { BrokerProfile } from './broker-profile.schema';
-import { UpdateBrokerProfileDto } from './broker.dto';
+import { BrokerRating } from './broker-rating.schema';
+import { SubmitBrokerRatingDto, UpdateBrokerProfileDto } from './broker.dto';
 import {
   BrokerCommissionPaymentStatus,
   BrokerCommissionTrigger,
@@ -42,12 +43,23 @@ export const BROKER_PROFILE_COMPLETION_SECTIONS = [
 export type BrokerProfileCompletionSection =
   (typeof BROKER_PROFILE_COMPLETION_SECTIONS)[number];
 
+type PublicLicenseSource = {
+  _id?: unknown;
+  status?: LicenseStatus;
+  issueDate?: Date;
+  expiryDate?: Date;
+  documentUrl?: string;
+  notes?: string;
+} | null;
+
 @Injectable()
 export class BrokerService {
   constructor(
     @InjectModel(License.name) private licenseModel: Model<License>,
     @InjectModel(BrokerProfile.name)
     private brokerProfileModel: Model<BrokerProfile>,
+    @InjectModel(BrokerRating.name)
+    private brokerRatingModel: Model<BrokerRating>,
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(DealRoom.name) private dealRoomModel: Model<DealRoom>,
     private readonly notificationsService: NotificationsService,
@@ -61,6 +73,67 @@ export class BrokerService {
         { expiryDate: null },
         { expiryDate: { $gt: new Date() } },
       ],
+    };
+  }
+
+  private mapPublicLicense(license?: PublicLicenseSource) {
+    if (!license?._id) return null;
+    return {
+      _id: license._id,
+      status: license.status,
+      issueDate: license.issueDate,
+      expiryDate: license.expiryDate,
+      documentUrl: license.documentUrl,
+      notes: license.notes,
+    };
+  }
+
+  private mapPublicPlatformBroker(params: {
+    user: {
+      _id: Types.ObjectId;
+      fullName?: string;
+      name?: string;
+      companyName?: string;
+      email?: string;
+      phone?: string;
+      profilePicture?: string;
+    };
+    profile: {
+      taggedCities?: string[];
+      commoditySpecializations?: string[];
+      defaultCommissionRatePercent?: number;
+      isAvailable?: boolean;
+      yearsInMarket?: number;
+      languagesHandled?: string[];
+      kycCompleted?: boolean;
+      businessDetailsSummary?: string;
+    };
+    license?: PublicLicenseSource;
+    ratingSummary?: { averageRating: number; ratingCount: number } | null;
+  }) {
+    const brokerId = params.user._id.toString();
+    return {
+      brokerId: params.user._id,
+      name: params.user.fullName || params.user.name,
+      companyName: params.user.companyName,
+      email: params.user.email,
+      phone: params.user.phone,
+      profilePicture: params.user.profilePicture,
+      taggedCities: params.profile.taggedCities ?? [],
+      commoditySpecializations: params.profile.commoditySpecializations ?? [],
+      yearsInMarket:
+        params.profile.yearsInMarket !== undefined
+          ? params.profile.yearsInMarket
+          : null,
+      languagesHandled: params.profile.languagesHandled ?? [],
+      kycCompleted: params.profile.kycCompleted ?? false,
+      businessDetailsSummary: params.profile.businessDetailsSummary ?? null,
+      defaultCommissionRatePercent:
+        params.profile.defaultCommissionRatePercent ?? 1,
+      isAvailable: params.profile.isAvailable ?? true,
+      license: this.mapPublicLicense(params.license),
+      averageRating: params.ratingSummary?.averageRating ?? null,
+      ratingCount: params.ratingSummary?.ratingCount ?? 0,
     };
   }
 
@@ -126,13 +199,16 @@ export class BrokerService {
         type: LicenseType.BROKER,
         ...this.validActiveLicenseFilter(),
       })
-      .select('userId')
+      .select('userId status issueDate expiryDate documentUrl notes')
       .lean()
       .exec();
 
     const licensedUserIds = licenses
       .map((license) => license.userId)
       .filter(Boolean);
+    const licenseByUserId = new Map(
+      licenses.map((license) => [license.userId.toString(), license]),
+    );
     if (!licensedUserIds.length) {
       return {
         success: true,
@@ -158,7 +234,7 @@ export class BrokerService {
     const profiles = await this.brokerProfileModel
       .find(profileFilter)
       .select(
-        'userId taggedCities commoditySpecializations defaultCommissionRatePercent isAvailable',
+        'userId taggedCities commoditySpecializations defaultCommissionRatePercent isAvailable yearsInMarket languagesHandled kycCompleted businessDetailsSummary',
       )
       .lean()
       .exec();
@@ -198,23 +274,23 @@ export class BrokerService {
       .lean()
       .exec();
 
+    const brokerIds = users.map((user) => user._id);
+    const ratingSummaryByBrokerId =
+      await this.getBrokerRatingSummaryMap(brokerIds);
+
     const data = users.map((user) => {
       const profile = profileByUserId.get(user._id.toString());
       if (!profile) {
         throw new BadRequestException('Broker profile not found');
       }
-      return {
-        brokerId: user._id,
-        name: user.fullName || user.name,
-        companyName: user.companyName,
-        email: user.email,
-        phone: user.phone,
-        profilePicture: user.profilePicture,
-        taggedCities: profile.taggedCities ?? [],
-        commoditySpecializations: profile.commoditySpecializations ?? [],
-        defaultCommissionRatePercent: profile.defaultCommissionRatePercent ?? 1,
-        isAvailable: profile.isAvailable ?? true,
-      };
+      const brokerId = user._id.toString();
+      const ratingSummary = ratingSummaryByBrokerId.get(brokerId);
+      return this.mapPublicPlatformBroker({
+        user,
+        profile,
+        license: licenseByUserId.get(brokerId) ?? null,
+        ratingSummary: ratingSummary ?? null,
+      });
     });
 
     return {
@@ -707,5 +783,263 @@ export class BrokerService {
         data: { event },
       },
     });
+  }
+
+  private resolveDealRoomSideBrokerId(
+    room: DealRoom,
+    side: 'buyer' | 'seller',
+  ): string | null {
+    const commonBrokerId =
+      room.commonBrokerId?.toString() ||
+      room.invitedCommonBrokerId?.toString() ||
+      null;
+    if (commonBrokerId) return commonBrokerId;
+
+    if (side === 'buyer') {
+      return (
+        room.buyerBrokerId?.toString() ||
+        room.invitedBuyerBrokerId?.toString() ||
+        null
+      );
+    }
+
+    return (
+      room.sellerBrokerId?.toString() ||
+      room.invitedSellerBrokerId?.toString() ||
+      null
+    );
+  }
+
+  private isDealRoomSideCommissionPaid(
+    room: DealRoom,
+    side: 'buyer' | 'seller',
+  ): boolean {
+    const commission =
+      side === 'buyer'
+        ? room.buyerBrokerCommission
+        : room.sellerBrokerCommission;
+    return (
+      commission?.paymentStatus === BrokerCommissionPaymentStatus.PAID ||
+      commission?.paymentStatus === BrokerCommissionPaymentStatus.MANUAL_APPROVAL
+    );
+  }
+
+  private async getBrokerRatingSummaryMap(brokerIds: Types.ObjectId[]) {
+    const summaryMap = new Map<
+      string,
+      { averageRating: number; ratingCount: number }
+    >();
+    if (!brokerIds.length) return summaryMap;
+
+    const rows = await this.brokerRatingModel
+      .aggregate<{ _id: Types.ObjectId; averageRating: number; ratingCount: number }>(
+        [
+          { $match: { brokerId: { $in: brokerIds } } },
+          {
+            $group: {
+              _id: '$brokerId',
+              averageRating: { $avg: '$rating' },
+              ratingCount: { $sum: 1 },
+            },
+          },
+        ],
+      )
+      .exec();
+
+    for (const row of rows) {
+      summaryMap.set(row._id.toString(), {
+        averageRating: Math.round(row.averageRating * 10) / 10,
+        ratingCount: row.ratingCount,
+      });
+    }
+
+    return summaryMap;
+  }
+
+  async getPublicBrokerProfile(brokerId: string) {
+    if (!Types.ObjectId.isValid(brokerId)) {
+      throw new BadRequestException('Invalid broker id');
+    }
+
+    const license = await this.licenseModel
+      .findOne({
+        userId: new Types.ObjectId(brokerId),
+        type: LicenseType.BROKER,
+        ...this.validActiveLicenseFilter(),
+      })
+      .select('userId status issueDate expiryDate documentUrl notes')
+      .lean()
+      .exec();
+
+    if (!license) {
+      throw new NotFoundException('Active broker not found');
+    }
+
+    const [user, profile, ratingSummary] = await Promise.all([
+      this.userModel
+        .findById(brokerId)
+        .select('name fullName email phone companyName profilePicture')
+        .lean()
+        .exec(),
+      this.brokerProfileModel.findOne({ userId: new Types.ObjectId(brokerId) }).lean().exec(),
+      this.getBrokerRatingSummary(brokerId),
+    ]);
+
+    if (!user || !profile) {
+      throw new NotFoundException('Broker profile not found');
+    }
+
+    const ratingData = ratingSummary.data;
+    return {
+      success: true,
+      data: this.mapPublicPlatformBroker({
+        user,
+        profile,
+        license,
+        ratingSummary:
+          ratingData.ratingCount > 0 && ratingData.averageRating != null
+            ? {
+                averageRating: ratingData.averageRating,
+                ratingCount: ratingData.ratingCount,
+              }
+            : null,
+      }),
+    };
+  }
+
+  async getBrokerRatingSummary(brokerId: string) {
+    if (!Types.ObjectId.isValid(brokerId)) {
+      throw new BadRequestException('Invalid broker id');
+    }
+
+    const [summary] = await this.brokerRatingModel
+      .aggregate<{ averageRating: number; ratingCount: number }>([
+        {
+          $match: {
+            brokerId: new Types.ObjectId(brokerId),
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            averageRating: { $avg: '$rating' },
+            ratingCount: { $sum: 1 },
+          },
+        },
+      ])
+      .exec();
+
+    return {
+      success: true,
+      data: {
+        brokerId,
+        averageRating: summary
+          ? Math.round(summary.averageRating * 10) / 10
+          : null,
+        ratingCount: summary?.ratingCount ?? 0,
+      },
+    };
+  }
+
+  async getMyDealRoomBrokerRating(userId: string, dealRoomId: string) {
+    if (!Types.ObjectId.isValid(dealRoomId)) {
+      throw new BadRequestException('Invalid deal room id');
+    }
+
+    const existing = await this.brokerRatingModel
+      .findOne({
+        dealRoomId: new Types.ObjectId(dealRoomId),
+        raterUserId: new Types.ObjectId(userId),
+      })
+      .lean()
+      .exec();
+
+    return {
+      success: true,
+      data: existing
+        ? {
+            rated: true,
+            rating: existing.rating,
+            comment: existing.comment ?? null,
+          }
+        : { rated: false },
+    };
+  }
+
+  async submitBrokerRating(userId: string, dto: SubmitBrokerRatingDto) {
+    if (
+      !Types.ObjectId.isValid(dto.brokerId) ||
+      !Types.ObjectId.isValid(dto.dealRoomId)
+    ) {
+      throw new BadRequestException('Invalid broker or deal room id');
+    }
+
+    const room = await this.dealRoomModel.findById(dto.dealRoomId).exec();
+    if (!room) {
+      throw new NotFoundException('Deal room not found');
+    }
+
+    const isBuyer = room.buyerId?.toString() === userId;
+    const isSeller = room.sellerId?.toString() === userId;
+    if (!isBuyer && !isSeller) {
+      throw new ForbiddenException(
+        'Only the buyer or seller on this deal can rate the broker',
+      );
+    }
+
+    const expectedSide: 'buyer' | 'seller' = isBuyer ? 'buyer' : 'seller';
+    if (dto.side !== expectedSide) {
+      throw new BadRequestException('Invalid side for this deal');
+    }
+
+    const assignedBrokerId = this.resolveDealRoomSideBrokerId(room, dto.side);
+    if (!assignedBrokerId) {
+      throw new BadRequestException('No broker assigned for this side');
+    }
+    if (assignedBrokerId !== dto.brokerId) {
+      throw new BadRequestException('Broker does not match this assignment');
+    }
+
+    if (!this.isDealRoomSideCommissionPaid(room, dto.side)) {
+      throw new BadRequestException(
+        'Broker commission must be marked paid before rating',
+      );
+    }
+
+    const license = await this.findActiveBrokerLicense(dto.brokerId);
+    if (!license) {
+      throw new BadRequestException('Broker license is not active');
+    }
+
+    const saved = await this.brokerRatingModel
+      .findOneAndUpdate(
+        {
+          dealRoomId: new Types.ObjectId(dto.dealRoomId),
+          raterUserId: new Types.ObjectId(userId),
+        },
+        {
+          brokerId: new Types.ObjectId(dto.brokerId),
+          dealRoomId: new Types.ObjectId(dto.dealRoomId),
+          raterUserId: new Types.ObjectId(userId),
+          side: dto.side,
+          rating: dto.rating,
+          comment: dto.comment?.trim() || undefined,
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      )
+      .exec();
+
+    const summary = await this.getBrokerRatingSummary(dto.brokerId);
+
+    return {
+      success: true,
+      message: 'Broker rating submitted',
+      data: {
+        rating: saved.rating,
+        comment: saved.comment ?? null,
+        averageRating: summary.data.averageRating,
+        ratingCount: summary.data.ratingCount,
+      },
+    };
   }
 }
