@@ -16,4 +16,9 @@ export class DealRoomAdminController {
   syncExistingChecklists(@Body() dto: SyncExistingCoordinationChecklistsDto) {
     return this.dealRoomService.syncExistingCoordinationChecklists(dto);
   }
+
+  @Patch('checklist/sync-existing-checkpoints')
+  syncExistingCheckpoints(@Body() dto: SyncExistingCoordinationChecklistsDto) {
+    return this.dealRoomService.syncExistingCoordinationChecklists(dto);
+  }
 }

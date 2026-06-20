@@ -53,12 +53,17 @@ import {
   mergeChecklistPreservingProgress,
 } from './deal-room-checklist.defaults';
 import {
+  applyBrokerCommissionPaymentForCheckpoint,
   applyCommissionTriggerForSide,
   brokerPartySide,
-  canBrokerUpdateChecklistItem,
+  canParticipantUpdateChecklistItem,
+  getChecklistItemSide,
   getSideCompletion,
   isSideChecklistComplete,
+  resolveChecklistAssigneeLabel,
+  resolveChecklistDisplayLabel,
   syncAllCommissionTriggers,
+  syncBrokerCommissionPaymentFromCheckpoints,
   syncGlobalDealCompletedChecklist,
 } from './deal-room-coordination.helper';
 import { BrokerCommissionTrigger } from './schemas/deal-room.schema';
@@ -72,12 +77,6 @@ type LeanTradeContext = {
 const USER_SELECT = 'name fullName email phone companyName profilePicture';
 const AUTO_REJECT_NOTES =
   'Automatically rejected because the broker did not respond before the request expired.';
-const CHECKLIST_LABEL_OVERRIDES: Record<string, string> = {
-  documents_shared: 'Payment Done',
-  dispatch_coordinated: 'Delivery Coordination',
-  delivery_confirmed: 'Goods Received',
-  quality_comfort_checklist: 'Quality Comfort',
-};
 
 @Injectable()
 export class DealRoomService {
@@ -2245,7 +2244,9 @@ export class DealRoomService {
         .filter((item) => item.key !== 'deal_completed')
         .map((item) => ({
           ...item,
-          label: CHECKLIST_LABEL_OVERRIDES[item.key] ?? item.label,
+          label: resolveChecklistDisplayLabel(room, item.key, item.label),
+          assigneeLabel:
+            resolveChecklistAssigneeLabel(item.key) ?? item.assigneeLabel,
         })),
       buyerSideCompletion: getSideCompletion(
         room,
@@ -3176,18 +3177,26 @@ export class DealRoomService {
     const changedRoomIds: string[] = [];
 
     for (const room of rooms) {
-      const previous = room.coordinationChecklist ?? [];
+      const previousSnapshot = JSON.stringify({
+        checklist: room.coordinationChecklist ?? [],
+        buyerCommission: room.buyerBrokerCommission,
+        sellerCommission: room.sellerBrokerCommission,
+      });
       room.coordinationChecklist = mergeChecklistPreservingProgress(
         room.coordinationChecklist,
         buildCoordinationChecklist(room.assignmentMode),
       );
+      syncBrokerCommissionPaymentFromCheckpoints(room);
       syncAllCommissionTriggers(room);
       syncGlobalDealCompletedChecklist(room);
       this.syncBrokerCoordinationStatus(room);
 
-      const before = JSON.stringify(previous);
-      const after = JSON.stringify(room.coordinationChecklist ?? []);
-      if (before === after) {
+      const afterSnapshot = JSON.stringify({
+        checklist: room.coordinationChecklist ?? [],
+        buyerCommission: room.buyerBrokerCommission,
+        sellerCommission: room.sellerBrokerCommission,
+      });
+      if (previousSnapshot === afterSnapshot) {
         continue;
       }
 
@@ -3272,77 +3281,31 @@ export class DealRoomService {
     }
 
     if (
-      item.key === 'delivery_confirmed' &&
-      participant.role !== DealRoomParticipantRole.BUYER
+      !canParticipantUpdateChecklistItem(
+        room,
+        participant.role,
+        participant.status,
+        item.key,
+      )
     ) {
-      throw new ForbiddenException('Only buyer can confirm goods received');
+      if (this.isBrokerRole(participant.role)) {
+        if (participant.status !== DealRoomParticipantStatus.ACCEPTED) {
+          throw new BadRequestException(
+            'Accept the deal assignment before updating coordination checklist',
+          );
+        }
+      }
+      throw new ForbiddenException(
+        'You cannot update this coordination checklist item',
+      );
     }
 
     if (
-      item.key === 'documents_shared' &&
-      dto.status === CoordinationChecklistStatus.DONE
+      this.isBrokerRole(participant.role) &&
+      participant.status !== DealRoomParticipantStatus.ACCEPTED
     ) {
-      const qualityComfort = room.coordinationChecklist?.find(
-        (entry) => entry.key === 'quality_comfort_checklist',
-      );
-      if (qualityComfort && qualityComfort.status !== CoordinationChecklistStatus.DONE) {
-        throw new BadRequestException(
-          'Complete quality comfort before payment checkpoint.',
-        );
-      }
-    }
-
-    if (item.key === 'quality_comfort_checklist') {
-      const canUpdateQualityComfort =
-        participant.role === DealRoomParticipantRole.BUYER ||
-        participant.role === DealRoomParticipantRole.BUYER_BROKER ||
-        participant.role === DealRoomParticipantRole.COMMON_BROKER;
-      if (!canUpdateQualityComfort) {
-        throw new ForbiddenException(
-          'Only buyer or buyer broker can update quality comfort.',
-        );
-      }
-      if (
-        this.isBrokerRole(participant.role) &&
-        participant.status !== DealRoomParticipantStatus.ACCEPTED
-      ) {
-        throw new BadRequestException(
-          'Accept the deal assignment before updating coordination checklist',
-        );
-      }
-    } else if (this.isBrokerRole(participant.role)) {
-      if (participant.status !== DealRoomParticipantStatus.ACCEPTED) {
-        throw new BadRequestException(
-          'Accept the deal assignment before updating coordination checklist',
-        );
-      }
-      const commonBrokerCanUpdate =
-        participant.role === DealRoomParticipantRole.COMMON_BROKER &&
-        item.key !== 'delivery_confirmed' &&
-        item.key !== 'deal_completed';
-      if (
-        !commonBrokerCanUpdate &&
-        !canBrokerUpdateChecklistItem(participant.role, item.assigneeRole)
-      ) {
-        throw new ForbiddenException(
-          'You can only update coordination items for your broker side',
-        );
-      }
-    } else if (participant.role === DealRoomParticipantRole.BUYER) {
-      if (item.assigneeRole !== CoordinationAssigneeRole.BUYER) {
-        throw new ForbiddenException(
-          'Buyers can only update buyer-assigned checklist items',
-        );
-      }
-    } else if (participant.role === DealRoomParticipantRole.SELLER) {
-      if (item.assigneeRole !== CoordinationAssigneeRole.SELLER) {
-        throw new ForbiddenException(
-          'Sellers can only update seller-assigned checklist items',
-        );
-      }
-    } else {
-      throw new ForbiddenException(
-        'You cannot update this coordination checklist item',
+      throw new BadRequestException(
+        'Accept the deal assignment before updating coordination checklist',
       );
     }
 
@@ -3350,8 +3313,31 @@ export class DealRoomService {
     if (dto.assigneeLabel) item.assigneeLabel = dto.assigneeLabel;
     item.updatedAt = new Date();
 
+    const commissionSideUpdated = applyBrokerCommissionPaymentForCheckpoint(
+      room,
+      item.key,
+      dto.status,
+    );
+    if (
+      commissionSideUpdated &&
+      dto.status === CoordinationChecklistStatus.DONE
+    ) {
+      const commission =
+        commissionSideUpdated === 'buyer'
+          ? room.buyerBrokerCommission
+          : room.sellerBrokerCommission;
+      if (commission) {
+        commission.paymentUpdatedBy = new Types.ObjectId(userId);
+      }
+    }
+
     if (this.isBrokerRole(participant.role)) {
       const side = brokerPartySide(participant.role);
+      if (side) {
+        applyCommissionTriggerForSide(room, side);
+      }
+    } else if (participant.role === DealRoomParticipantRole.COMMON_BROKER) {
+      const side = getChecklistItemSide(item.key);
       if (side) {
         applyCommissionTriggerForSide(room, side);
       }
@@ -3365,7 +3351,9 @@ export class DealRoomService {
 
     if (
       item.key === 'delivery_confirmed' &&
-      participant.role === DealRoomParticipantRole.BUYER &&
+      (participant.role === DealRoomParticipantRole.BUYER ||
+        participant.role === DealRoomParticipantRole.BUYER_BROKER ||
+        participant.role === DealRoomParticipantRole.COMMON_BROKER) &&
       dto.status === CoordinationChecklistStatus.DONE
     ) {
       this.completeDealIfReady(
