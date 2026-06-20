@@ -5,11 +5,14 @@ import {
   CoordinationChecklistStatus,
 } from './schemas/deal-room.schema';
 
+const BUYER_SIDE_ASSIGNEE_LABEL = 'Buyer / Buyer Broker';
+const SELLER_SIDE_ASSIGNEE_LABEL = 'Seller / Seller Broker';
+
 const QUALITY_COMFORT_CHECKLIST_ITEM: CoordinationChecklistItem = {
   key: 'quality_comfort_checklist',
   label: 'Quality Comfort',
-  assigneeRole: CoordinationAssigneeRole.BUYER_BROKER,
-  assigneeLabel: 'Buyer / Buyer Broker',
+  assigneeRole: CoordinationAssigneeRole.BUYER,
+  assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
   status: CoordinationChecklistStatus.PENDING,
 };
 
@@ -17,45 +20,45 @@ const QUALITY_COMFORT_CHECKLIST_ITEM: CoordinationChecklistItem = {
 export const BROKER_BOTH_SIDES_CHECKLIST: CoordinationChecklistItem[] = [
   {
     key: 'buyer_contacted',
-    label: 'Buyer contacted',
-    assigneeRole: CoordinationAssigneeRole.BUYER_BROKER,
-    assigneeLabel: 'Buyer broker',
+    label: 'Buyer Introduction Completed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'seller_contacted',
-    label: 'Seller contacted',
-    assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
-    assigneeLabel: 'Seller broker',
+    label: 'Seller introduction Completed',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'payment_terms_discussed',
-    label: 'Payment terms discussed',
+    label: 'Payments term negotiated',
     assigneeRole: CoordinationAssigneeRole.BUYER,
-    assigneeLabel: 'Buyer',
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   { ...QUALITY_COMFORT_CHECKLIST_ITEM },
   {
     key: 'documents_shared',
-    label: 'Payment Done',
+    label: 'Payment Received',
     assigneeRole: CoordinationAssigneeRole.SELLER,
-    assigneeLabel: 'Seller',
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'dispatch_coordinated',
     label: 'Delivery Coordination',
-    assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
-    assigneeLabel: 'Seller broker',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'delivery_confirmed',
     label: 'Goods Received',
     assigneeRole: CoordinationAssigneeRole.BUYER,
-    assigneeLabel: 'Buyer',
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
@@ -71,34 +74,31 @@ export const BROKER_BOTH_SIDES_CHECKLIST: CoordinationChecklistItem[] = [
 export const DIRECT_TRADE_CHECKLIST: CoordinationChecklistItem[] = [
   {
     key: 'payment_terms_discussed',
-    label: 'Payment terms discussed',
+    label: 'Payments term negotiated',
     assigneeRole: CoordinationAssigneeRole.BUYER,
-    assigneeLabel: 'Buyer',
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
-  {
-    ...QUALITY_COMFORT_CHECKLIST_ITEM,
-    assigneeRole: CoordinationAssigneeRole.BUYER,
-  },
+  { ...QUALITY_COMFORT_CHECKLIST_ITEM },
   {
     key: 'documents_shared',
-    label: 'Payment Done',
+    label: 'Payment Received',
     assigneeRole: CoordinationAssigneeRole.SELLER,
-    assigneeLabel: 'Seller',
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'dispatch_coordinated',
     label: 'Delivery Coordination',
     assigneeRole: CoordinationAssigneeRole.SELLER,
-    assigneeLabel: 'Seller',
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'delivery_confirmed',
     label: 'Goods Received',
     assigneeRole: CoordinationAssigneeRole.BUYER,
-    assigneeLabel: 'Buyer',
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
@@ -114,38 +114,38 @@ export const DIRECT_TRADE_CHECKLIST: CoordinationChecklistItem[] = [
 export const BUYER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
   {
     key: 'buyer_contacted',
-    label: 'Buyer contacted',
-    assigneeRole: CoordinationAssigneeRole.BUYER_BROKER,
-    assigneeLabel: 'Buyer broker',
+    label: 'Buyer Introduction Completed',
+    assigneeRole: CoordinationAssigneeRole.BUYER,
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'payment_terms_discussed',
-    label: 'Payment terms discussed',
+    label: 'Payments term negotiated',
     assigneeRole: CoordinationAssigneeRole.BUYER,
-    assigneeLabel: 'Buyer',
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   { ...QUALITY_COMFORT_CHECKLIST_ITEM },
   {
     key: 'documents_shared',
-    label: 'Payment Done',
+    label: 'Payment Received',
     assigneeRole: CoordinationAssigneeRole.SELLER,
-    assigneeLabel: 'Seller',
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'dispatch_coordinated',
     label: 'Delivery Coordination',
     assigneeRole: CoordinationAssigneeRole.SELLER,
-    assigneeLabel: 'Seller',
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'delivery_confirmed',
     label: 'Goods Received',
     assigneeRole: CoordinationAssigneeRole.BUYER,
-    assigneeLabel: 'Buyer',
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
@@ -161,41 +161,38 @@ export const BUYER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
 export const SELLER_SIDE_BROKER_CHECKLIST: CoordinationChecklistItem[] = [
   {
     key: 'seller_contacted',
-    label: 'Seller contacted',
-    assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
-    assigneeLabel: 'Seller broker',
+    label: 'Seller introduction Completed',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'payment_terms_discussed',
-    label: 'Payment terms discussed',
+    label: 'Payments term negotiated',
     assigneeRole: CoordinationAssigneeRole.BUYER,
-    assigneeLabel: 'Buyer',
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
-  {
-    ...QUALITY_COMFORT_CHECKLIST_ITEM,
-    assigneeRole: CoordinationAssigneeRole.BUYER,
-  },
+  { ...QUALITY_COMFORT_CHECKLIST_ITEM },
   {
     key: 'documents_shared',
-    label: 'Payment Done',
+    label: 'Payment Received',
     assigneeRole: CoordinationAssigneeRole.SELLER,
-    assigneeLabel: 'Seller',
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'dispatch_coordinated',
     label: 'Delivery Coordination',
-    assigneeRole: CoordinationAssigneeRole.SELLER_BROKER,
-    assigneeLabel: 'Seller broker',
+    assigneeRole: CoordinationAssigneeRole.SELLER,
+    assigneeLabel: SELLER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
     key: 'delivery_confirmed',
     label: 'Goods Received',
     assigneeRole: CoordinationAssigneeRole.BUYER,
-    assigneeLabel: 'Buyer',
+    assigneeLabel: BUYER_SIDE_ASSIGNEE_LABEL,
     status: CoordinationChecklistStatus.PENDING,
   },
   {
@@ -249,7 +246,6 @@ export function mergeChecklistPreservingProgress(
     return {
       ...item,
       status: old.status,
-      assigneeLabel: old.assigneeLabel ?? item.assigneeLabel,
       updatedAt: old.updatedAt,
     };
   });
