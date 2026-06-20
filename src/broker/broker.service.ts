@@ -19,7 +19,10 @@ import {
   BrokerCommissionPaymentStatus,
   BrokerCommissionTrigger,
   DealRoom,
+  DealRoomParticipantRole,
+  DealRoomStatus,
 } from '../deal-room/schemas/deal-room.schema';
+import { getSideCompletion } from '../deal-room/deal-room-coordination.helper';
 import {
   BROKER_PROFILE_FIELD_SCHEMA,
   BrokerProfileFieldDefinition,
@@ -107,6 +110,9 @@ export class BrokerService {
       languagesHandled?: string[];
       kycCompleted?: boolean;
       businessDetailsSummary?: string;
+      averageResponseSpeedMinutes?: number;
+      latestResponseSpeedMinutes?: number;
+      responseSpeedSampleCount?: number;
     };
     license?: PublicLicenseSource;
     ratingSummary?: { averageRating: number; ratingCount: number } | null;
@@ -134,6 +140,9 @@ export class BrokerService {
       license: this.mapPublicLicense(params.license),
       averageRating: params.ratingSummary?.averageRating ?? null,
       ratingCount: params.ratingSummary?.ratingCount ?? 0,
+      averageResponseSpeedMinutes: params.profile.averageResponseSpeedMinutes,
+      latestResponseSpeedMinutes: params.profile.latestResponseSpeedMinutes,
+      responseSpeedSampleCount: params.profile.responseSpeedSampleCount ?? 0,
     };
   }
 
@@ -994,9 +1003,20 @@ export class BrokerService {
       throw new BadRequestException('Broker does not match this assignment');
     }
 
-    if (!this.isDealRoomSideCommissionPaid(room, dto.side)) {
+    const sideBrokerParticipant = room.participants?.find((participant) =>
+      dto.side === 'buyer'
+        ? participant.role === DealRoomParticipantRole.BUYER_BROKER
+        : participant.role === DealRoomParticipantRole.SELLER_BROKER,
+    );
+    const sideCompletion = getSideCompletion(
+      room,
+      dto.side,
+      sideBrokerParticipant?.status,
+    );
+    const dealCompleted = room.status === DealRoomStatus.COMPLETED;
+    if (sideCompletion.status !== 'completed' && !dealCompleted) {
       throw new BadRequestException(
-        'Broker commission must be marked paid before rating',
+        'Your side of the deal must be completed before rating your broker',
       );
     }
 
