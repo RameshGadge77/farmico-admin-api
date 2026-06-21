@@ -7,6 +7,9 @@ import {
   IsPositive,
   MaxLength,
   IsEmail,
+  IsBoolean,
+  IsArray,
+  ArrayMinSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -131,6 +134,19 @@ export class UpsertFundLeadFormDto {
   @IsEmail()
   @MaxLength(200)
   email: string;
+
+  @IsString()
+  @MaxLength(120)
+  city: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  productsInterested: string[];
+
+  @IsBoolean()
+  interestedInTradeFinance: boolean;
 
   @IsOptional()
   @IsString()

@@ -17,6 +17,15 @@ export class FundLeadForm {
   @Prop({ required: true, trim: true, maxlength: 200 })
   email: string;
 
+  @Prop({ required: false, trim: true, maxlength: 120, default: '' })
+  city?: string;
+
+  @Prop({ type: [String], default: [] })
+  productsInterested?: string[];
+
+  @Prop({ required: false, default: null })
+  interestedInTradeFinance?: boolean | null;
+
   @Prop({ required: false, trim: true, maxlength: 2000, default: '' })
   description?: string;
 }

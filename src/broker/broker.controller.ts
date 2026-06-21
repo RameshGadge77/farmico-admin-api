@@ -86,6 +86,18 @@ export class BrokerController {
     );
   }
 
+  @Get('ratings/deal-room/:dealRoomId')
+  @UseGuards(JwtUserAuthGuard)
+  getDealRoomBrokerRatings(
+    @Request() req: { user: { _id: string } },
+    @Param('dealRoomId') dealRoomId: string,
+  ) {
+    return this.brokerService.getDealRoomBrokerRatings(
+      req.user._id.toString(),
+      dealRoomId,
+    );
+  }
+
   @Post('ratings')
   @UseGuards(JwtUserAuthGuard)
   submitBrokerRating(

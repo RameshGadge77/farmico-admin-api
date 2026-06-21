@@ -418,7 +418,9 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
     if (this.autoRejectSweepRunning) return;
     this.autoRejectSweepRunning = true;
     try {
-      const cutoff = new Date(Date.now() - getBrokerAssignmentResponseWindowMs());
+      const cutoff = new Date(
+        Date.now() - getBrokerAssignmentResponseWindowMs(),
+      );
       const [rooms, orders] = await Promise.all([
         this.dealRoomModel
           .find({
@@ -793,7 +795,9 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       images?: string[];
       packagingUnit?: { name?: string; defaultQuantity?: number } | null;
     };
-    const listing = room.productListingId as unknown as { images?: string[] } | null;
+    const listing = room.productListingId as unknown as {
+      images?: string[];
+    } | null;
     const packagingUnit = product?.packagingUnit;
     const productImages =
       (listing?.images && listing.images.length > 0
@@ -852,7 +856,21 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
 
     let dealUiStatus = 'matched';
     if (brokerInviteStatus === DealRoomParticipantStatus.INVITED) {
-      dealUiStatus = 'matched';
+      // Partial common broker: one side accepted, other side still pending.
+      // Show as active (broker_coordination) rather than just matched so the
+      // broker can access the deal room and perform their accepted-side work.
+      if (
+        acceptedSides.length > 0 &&
+        [
+          DealRoomStatus.OPEN,
+          DealRoomStatus.IN_NEGOTIATION,
+          DealRoomStatus.AGREEMENT_PENDING,
+        ].includes(room.status)
+      ) {
+        dealUiStatus = 'broker_coordination';
+      } else {
+        dealUiStatus = 'matched';
+      }
     } else if (brokerInviteStatus === DealRoomParticipantStatus.REJECTED) {
       dealUiStatus = 'broker_rejected';
     } else if (
@@ -1161,12 +1179,19 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      const { acceptedSides: roomAcceptedSides } = this.getBrokerSideStates(
+        room as unknown as DealRoom,
+        brokerUserId,
+      );
+      const isPartiallyAccepted = roomAcceptedSides.length > 0;
+
       if (
         [DealRoomStatus.COMPLETED, DealRoomStatus.AGREED].includes(room.status)
       ) {
         completedDeals += 1;
       } else if (
-        brokerInviteStatus === DealRoomParticipantStatus.ACCEPTED &&
+        (brokerInviteStatus === DealRoomParticipantStatus.ACCEPTED ||
+          isPartiallyAccepted) &&
         ![DealRoomStatus.CANCELLED].includes(room.status)
       ) {
         activeDeals += 1;
@@ -1175,6 +1200,7 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       const createdAt = (room as { createdAt?: Date }).createdAt;
       if (
         brokerInviteStatus === DealRoomParticipantStatus.INVITED &&
+        !isPartiallyAccepted &&
         createdAt &&
         createdAt >= periodStart
       ) {
@@ -1279,7 +1305,10 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       .populate({
         path: 'productId',
         select: 'name category images packagingUnit',
-        populate: { path: 'packagingUnit', select: 'name defaultQuantity type value' },
+        populate: {
+          path: 'packagingUnit',
+          select: 'name defaultQuantity type value',
+        },
       })
       .populate('productListingId', 'images')
       .sort({ updatedAt: -1 })
@@ -1323,7 +1352,10 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       .populate({
         path: 'productId',
         select: 'name category images packagingUnit',
-        populate: { path: 'packagingUnit', select: 'name defaultQuantity type value' },
+        populate: {
+          path: 'packagingUnit',
+          select: 'name defaultQuantity type value',
+        },
       })
       .populate('productListingId', 'images')
       .sort({ updatedAt: -1 })
@@ -1349,7 +1381,9 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
     } else if (query.filter === 'active') {
       data = data.filter(
         (d) =>
-          d.brokerInviteStatus === DealRoomParticipantStatus.ACCEPTED &&
+          (d.brokerInviteStatus === DealRoomParticipantStatus.ACCEPTED ||
+            (Array.isArray(d.acceptedSides) &&
+              (d.acceptedSides as string[]).length > 0)) &&
           activeStatuses.includes(d.status as DealRoomStatus),
       );
     }
@@ -1398,7 +1432,10 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       .populate({
         path: 'productId',
         select: 'name category images packagingUnit',
-        populate: { path: 'packagingUnit', select: 'name defaultQuantity type value' },
+        populate: {
+          path: 'packagingUnit',
+          select: 'name defaultQuantity type value',
+        },
       })
       .populate('productListingId', 'images')
       .sort({ closedAt: -1, updatedAt: -1 })
@@ -1819,7 +1856,8 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
     if (status === OrderBrokerAssignedStatus.ACCEPTED) {
       await this.recordBrokerResponseSpeed(
         brokerUserId,
-        order.brokerAssignedAt ?? (order as Order & { createdAt?: Date }).createdAt,
+        order.brokerAssignedAt ??
+          (order as Order & { createdAt?: Date }).createdAt,
         respondedAt,
       );
     }

@@ -2,7 +2,9 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -56,7 +58,9 @@ type PublicLicenseSource = {
 } | null;
 
 @Injectable()
-export class BrokerService {
+export class BrokerService implements OnModuleInit {
+  private readonly logger = new Logger(BrokerService.name);
+
   constructor(
     @InjectModel(License.name) private licenseModel: Model<License>,
     @InjectModel(BrokerProfile.name)
@@ -67,6 +71,32 @@ export class BrokerService {
     @InjectModel(DealRoom.name) private dealRoomModel: Model<DealRoom>,
     private readonly notificationsService: NotificationsService,
   ) {}
+
+  async onModuleInit() {
+    try {
+      // Drop a stale index from a previous field rename (ratedByUserId → raterUserId).
+      // Without dropping it, any second rating on the same deal room fails because
+      // new documents don't have 'ratedByUserId', so Mongo sees null for every doc
+      // and the unique (null, dealRoomId) constraint is violated.
+      await this.brokerRatingModel.collection.dropIndex(
+        'ratedByUserId_1_dealRoomId_1',
+      );
+      this.logger.log('Dropped stale broker rating index ratedByUserId_1_dealRoomId_1');
+    } catch {
+      // Index doesn't exist — nothing to do.
+    }
+
+    try {
+      // Also drop the old two-field unique index; replaced by the three-field
+      // (dealRoomId, raterUserId, side) index defined in the schema.
+      await this.brokerRatingModel.collection.dropIndex(
+        'dealRoomId_1_raterUserId_1',
+      );
+      this.logger.log('Dropped old broker rating index dealRoomId_1_raterUserId_1');
+    } catch {
+      // Index doesn't exist — nothing to do.
+    }
+  }
 
   private validActiveLicenseFilter() {
     return {
@@ -645,12 +675,13 @@ export class BrokerService {
 
   async getBrokerProfile(userId: string) {
     const brokerLicense = await this.findActiveBrokerLicense(userId);
-    const [profile, user] = await Promise.all([
+    const [profile, user, ratingSummary] = await Promise.all([
       this.brokerProfileModel
         .findOne({ userId: new Types.ObjectId(userId) })
         .lean()
         .exec(),
       this.userModel.findById(userId).select('gstNumber').lean().exec(),
+      this.getBrokerRatingSummary(userId),
     ]);
 
     const sectionFields = this.evaluateSectionCompletion(
@@ -663,6 +694,7 @@ export class BrokerService {
       success: true,
       hasActiveBrokerLicense: !!brokerLicense,
       profile: profile ?? null,
+      ratingSummary: ratingSummary.data,
       profileCompletion: {
         progressPercentage: completion.progressPercentage,
         details: completion.details,
@@ -964,8 +996,63 @@ export class BrokerService {
             rated: true,
             rating: existing.rating,
             comment: existing.comment ?? null,
+            side: existing.side,
           }
         : { rated: false },
+    };
+  }
+
+  private userCanAccessDealRoomRatings(
+    room: DealRoom,
+    userId: string,
+  ): boolean {
+    const brokerIds = [
+      room.buyerBrokerId,
+      room.sellerBrokerId,
+      room.commonBrokerId,
+      room.invitedBuyerBrokerId,
+      room.invitedSellerBrokerId,
+      room.invitedCommonBrokerId,
+    ]
+      .map((id) => id?.toString())
+      .filter(Boolean);
+
+    return (
+      room.buyerId?.toString() === userId ||
+      room.sellerId?.toString() === userId ||
+      brokerIds.includes(userId)
+    );
+  }
+
+  async getDealRoomBrokerRatings(userId: string, dealRoomId: string) {
+    if (!Types.ObjectId.isValid(dealRoomId)) {
+      throw new BadRequestException('Invalid deal room id');
+    }
+
+    const room = await this.dealRoomModel.findById(dealRoomId).lean().exec();
+    if (!room) {
+      throw new NotFoundException('Deal room not found');
+    }
+
+    if (!this.userCanAccessDealRoomRatings(room, userId)) {
+      throw new ForbiddenException(
+        'You do not have access to ratings for this deal room',
+      );
+    }
+
+    const ratings = await this.brokerRatingModel
+      .find({ dealRoomId: new Types.ObjectId(dealRoomId) })
+      .sort({ side: 1, createdAt: -1 })
+      .lean()
+      .exec();
+
+    return {
+      success: true,
+      data: ratings.map((rating) => ({
+        side: rating.side,
+        rating: rating.rating,
+        comment: rating.comment ?? null,
+      })),
     };
   }
 
@@ -1030,6 +1117,7 @@ export class BrokerService {
         {
           dealRoomId: new Types.ObjectId(dto.dealRoomId),
           raterUserId: new Types.ObjectId(userId),
+          side: dto.side,
         },
         {
           brokerId: new Types.ObjectId(dto.brokerId),

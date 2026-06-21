@@ -390,12 +390,57 @@ export class DealRoomService {
     brokerId: string,
     side: DealRoomBrokerSide,
   ) {
-    return (room.brokerAssignmentHistory ?? []).some(
+    const hasManualAssignment = (room.brokerAssignmentHistory ?? []).some(
       (h) =>
         h.brokerId?.toString() === brokerId &&
         (h.side === side || h.side === DealRoomBrokerSide.COMMON) &&
         !!h.assignedBy,
     );
+    if (hasManualAssignment) return true;
+
+    return this.hasAcceptedRoomAssignmentEvidence(room, brokerId, side);
+  }
+
+  private latestBrokerAssignmentForSide(
+    room: DealRoom,
+    side: DealRoomBrokerSide,
+  ) {
+    return [...(room.brokerAssignmentHistory ?? [])]
+      .filter((h) => h.side === side || h.side === DealRoomBrokerSide.COMMON)
+      .sort((a, b) => {
+        const aTime = new Date(a.respondedAt ?? a.assignedAt ?? 0).getTime();
+        const bTime = new Date(b.respondedAt ?? b.assignedAt ?? 0).getTime();
+        return bTime - aTime;
+      })[0];
+  }
+
+  private acceptedBrokerIdFromRoomEvidence(
+    room: DealRoom,
+    side: DealRoomBrokerSide,
+  ) {
+    const latest = this.latestBrokerAssignmentForSide(room, side);
+    if (latest) {
+      return latest.status === DealRoomParticipantStatus.ACCEPTED
+        ? latest.brokerId?.toString()
+        : undefined;
+    }
+
+    return (room.participants ?? [])
+      .find(
+        (p) =>
+          p.status === DealRoomParticipantStatus.ACCEPTED &&
+          (this.brokerSideForRole(p.role) === side ||
+            p.role === DealRoomParticipantRole.COMMON_BROKER),
+      )
+      ?.userId?.toString();
+  }
+
+  private hasAcceptedRoomAssignmentEvidence(
+    room: DealRoom,
+    brokerId: string,
+    side: DealRoomBrokerSide,
+  ) {
+    return this.acceptedBrokerIdFromRoomEvidence(room, side) === brokerId;
   }
 
   /** True when the order owner re-invited this broker after their last response. */
@@ -732,12 +777,14 @@ export class DealRoomService {
         room.buyerBrokerId?.toString() ??
         room.invitedBuyerBrokerId?.toString() ??
         room.commonBrokerId?.toString() ??
-        room.invitedCommonBrokerId?.toString();
+        room.invitedCommonBrokerId?.toString() ??
+        this.acceptedBrokerIdFromRoomEvidence(room, DealRoomBrokerSide.BUYER);
       const roomSellerCandidate =
         room.sellerBrokerId?.toString() ??
         room.invitedSellerBrokerId?.toString() ??
         room.commonBrokerId?.toString() ??
-        room.invitedCommonBrokerId?.toString();
+        room.invitedCommonBrokerId?.toString() ??
+        this.acceptedBrokerIdFromRoomEvidence(room, DealRoomBrokerSide.SELLER);
       const preservedBuyerId =
         !buyerOrderBrokerId &&
         roomBuyerCandidate &&
@@ -771,13 +818,23 @@ export class DealRoomService {
         ((buyerOrderBrokerId === effBuyerBrokerId &&
           buyerBrokerStatus === DealRoomParticipantStatus.ACCEPTED) ||
           room.buyerBrokerId?.toString() === effBuyerBrokerId ||
-          room.commonBrokerId?.toString() === effBuyerBrokerId);
+          room.commonBrokerId?.toString() === effBuyerBrokerId ||
+          this.hasAcceptedRoomAssignmentEvidence(
+            room,
+            effBuyerBrokerId,
+            DealRoomBrokerSide.BUYER,
+          ));
       const sellerAccepted =
         !!effSellerBrokerId &&
         ((sellerOrderBrokerId === effSellerBrokerId &&
           sellerBrokerStatus === DealRoomParticipantStatus.ACCEPTED) ||
           room.sellerBrokerId?.toString() === effSellerBrokerId ||
-          room.commonBrokerId?.toString() === effSellerBrokerId);
+          room.commonBrokerId?.toString() === effSellerBrokerId ||
+          this.hasAcceptedRoomAssignmentEvidence(
+            room,
+            effSellerBrokerId,
+            DealRoomBrokerSide.SELLER,
+          ));
 
       // Same broker on both sides means a common (introducing) broker.
       const commonBrokerIdStr =
@@ -1235,6 +1292,12 @@ export class DealRoomService {
   }
 
   private syncBrokerCoordinationStatus(room: DealRoom) {
+    if (room.status === DealRoomStatus.COMPLETED || room.closedAt) {
+      room.brokerCoordinationStatus =
+        BrokerCoordinationStatus.COORDINATION_COMPLETE;
+      return;
+    }
+
     if (!this.hasBrokerOnRoom(room)) {
       room.brokerCoordinationStatus = BrokerCoordinationStatus.COORDINATING;
       return;
@@ -1692,6 +1755,8 @@ export class DealRoomService {
     const wasCompleted = room.status === DealRoomStatus.COMPLETED;
     room.status = DealRoomStatus.COMPLETED;
     room.closedAt = room.closedAt ?? new Date();
+    room.brokerCoordinationStatus =
+      BrokerCoordinationStatus.COORDINATION_COMPLETE;
 
     const completedItem = room.coordinationChecklist?.find(
       (i) => i.key === 'deal_completed',
@@ -1704,6 +1769,31 @@ export class DealRoomService {
     if (!wasCompleted) {
       this.pushSystemMessage(room, message, completedByUserId, completedByRole);
     }
+  }
+
+  private reopenDeal(
+    room: DealRoom,
+    reopenedByUserId: string,
+    reopenedByRole: DealRoomParticipantRole,
+  ) {
+    room.status = DealRoomStatus.OPEN;
+    room.set('closedAt', undefined);
+
+    // Reset the deal_completed checklist item so it can be re-confirmed later.
+    const completedItem = room.coordinationChecklist?.find(
+      (i) => i.key === 'deal_completed',
+    );
+    if (completedItem) {
+      completedItem.status = CoordinationChecklistStatus.PENDING;
+      completedItem.updatedAt = new Date();
+    }
+
+    this.pushSystemMessage(
+      room,
+      'Buyer reopened the goods received checkpoint — deal is back in progress.',
+      reopenedByUserId,
+      reopenedByRole,
+    );
   }
 
   private isBuyerDeliveryConfirmed(room: DealRoom) {
@@ -3346,6 +3436,17 @@ export class DealRoomService {
     } else if (participant.role === DealRoomParticipantRole.SELLER) {
       applyCommissionTriggerForSide(room, 'seller');
     }
+    // If the buyer is reopening the goods-received checkpoint and the deal was
+    // already marked completed, reverse the completion before re-syncing so that
+    // status, closedAt and brokerCoordinationStatus are all recalculated cleanly.
+    if (
+      item.key === 'delivery_confirmed' &&
+      dto.status !== CoordinationChecklistStatus.DONE &&
+      room.status === DealRoomStatus.COMPLETED
+    ) {
+      this.reopenDeal(room, userId, participant.role);
+    }
+
     syncGlobalDealCompletedChecklist(room);
     this.syncBrokerCoordinationStatus(room);
 

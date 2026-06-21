@@ -26,4 +26,8 @@ export class BrokerRating {
 
 export const BrokerRatingSchema = SchemaFactory.createForClass(BrokerRating);
 
-BrokerRatingSchema.index({ dealRoomId: 1, raterUserId: 1 }, { unique: true });
+// One rating per (rater, deal, side) — buyer and seller each rate independently.
+BrokerRatingSchema.index(
+  { dealRoomId: 1, raterUserId: 1, side: 1 },
+  { unique: true },
+);

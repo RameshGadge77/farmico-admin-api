@@ -92,11 +92,17 @@ export class FundsService {
       name: string;
       phoneNumber: string;
       email: string;
+      city: string;
+      productsInterested: string[];
+      interestedInTradeFinance: boolean;
       description?: string;
     },
   ) {
     this.validateObjectId(userId, 'user ID');
     const oid = new Types.ObjectId(userId);
+    const productsInterested = (data.productsInterested || [])
+      .map((item) => item?.trim())
+      .filter(Boolean);
     const leadForm = await this.fundLeadFormModel
       .findOneAndUpdate(
         { userId: oid },
@@ -106,7 +112,11 @@ export class FundsService {
             name: data.name?.trim(),
             phoneNumber: data.phoneNumber?.trim(),
             email: data.email?.trim().toLowerCase(),
-            description: data.description?.trim() || '',
+            city: data.city?.trim() || '',
+            productsInterested,
+            interestedInTradeFinance: data.interestedInTradeFinance,
+            description:
+              data.description?.trim() || productsInterested.join(', ') || '',
           },
         },
         { upsert: true, new: true, runValidators: true },
@@ -127,14 +137,24 @@ export class FundsService {
     name: string;
     phoneNumber: string;
     email: string;
+    city: string;
+    productsInterested: string[];
+    interestedInTradeFinance: boolean;
     description?: string;
   }) {
+    const productsInterested = (data.productsInterested || [])
+      .map((item) => item?.trim())
+      .filter(Boolean);
     const lead = await this.fundLeadFormModel.create({
       userId: null,
       name: data.name?.trim(),
       phoneNumber: data.phoneNumber?.trim(),
       email: data.email?.trim().toLowerCase(),
-      description: data.description?.trim() || '',
+      city: data.city?.trim() || '',
+      productsInterested,
+      interestedInTradeFinance: data.interestedInTradeFinance,
+      description:
+        data.description?.trim() || productsInterested.join(', ') || '',
     });
     return {
       success: true,
