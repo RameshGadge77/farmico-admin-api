@@ -1003,7 +1003,16 @@ export class BrokerService implements OnModuleInit {
   }
 
   private userCanAccessDealRoomRatings(
-    room: DealRoom,
+    room: {
+      buyerId?: Types.ObjectId;
+      sellerId?: Types.ObjectId;
+      buyerBrokerId?: Types.ObjectId;
+      sellerBrokerId?: Types.ObjectId;
+      commonBrokerId?: Types.ObjectId;
+      invitedBuyerBrokerId?: Types.ObjectId;
+      invitedSellerBrokerId?: Types.ObjectId;
+      invitedCommonBrokerId?: Types.ObjectId;
+    },
     userId: string,
   ): boolean {
     const brokerIds = [
