@@ -143,6 +143,12 @@ export class BrokerService implements OnModuleInit {
       averageResponseSpeedMinutes?: number;
       latestResponseSpeedMinutes?: number;
       responseSpeedSampleCount?: number;
+      references?: {
+        name?: string;
+        phone?: string;
+        relationshipOrContext?: string;
+        city?: string;
+      }[];
     };
     license?: PublicLicenseSource;
     ratingSummary?: { averageRating: number; ratingCount: number } | null;
@@ -173,6 +179,15 @@ export class BrokerService implements OnModuleInit {
       averageResponseSpeedMinutes: params.profile.averageResponseSpeedMinutes,
       latestResponseSpeedMinutes: params.profile.latestResponseSpeedMinutes,
       responseSpeedSampleCount: params.profile.responseSpeedSampleCount ?? 0,
+      references: (params.profile.references ?? [])
+        .filter((reference) => reference?.name?.trim())
+        .map((reference) => ({
+          name: reference.name!.trim(),
+          phone: reference.phone?.trim() || undefined,
+          city: reference.city?.trim() || undefined,
+          relationshipOrContext:
+            reference.relationshipOrContext?.trim() || undefined,
+        })),
     };
   }
 
