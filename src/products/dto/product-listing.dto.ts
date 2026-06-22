@@ -324,3 +324,18 @@ export class RemoveListingMediaDto {
   @IsNotEmpty()
   mediaUrl: string;
 }
+
+export class BulkReplaceMediaItemResultDto {
+  listingId: string;
+  success: boolean;
+  imagesReplaced?: number;
+  videosReplaced?: number;
+  error?: string;
+}
+
+export class BulkReplaceMediaResponseDto {
+  totalProcessed: number;
+  successful: number;
+  failed: number;
+  results: BulkReplaceMediaItemResultDto[];
+}

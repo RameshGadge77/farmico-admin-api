@@ -4492,4 +4492,134 @@ export class ProductListingsService {
       { $set: { availableUnits: newAvailableUnits } },
     );
   }
+
+  /**
+   * Bulk replace images and/or videos on multiple product listings.
+   *
+   * File fields follow a naming convention:
+   *   images_<listingId>  — one or more image files for that listing
+   *   videos_<listingId>  — one or more video files for that listing
+   *
+   * If no files are supplied for a media type on a listing, that type is left
+   * unchanged on the listing document.
+   */
+  async bulkReplaceMedia(
+    listingIds: string[],
+    allFiles: Express.Multer.File[],
+  ): Promise<{
+    totalProcessed: number;
+    successful: number;
+    failed: number;
+    results: {
+      listingId: string;
+      success: boolean;
+      imagesReplaced?: number;
+      videosReplaced?: number;
+      error?: string;
+    }[];
+  }> {
+    const results: {
+      listingId: string;
+      success: boolean;
+      imagesReplaced?: number;
+      videosReplaced?: number;
+      error?: string;
+    }[] = [];
+
+    // Group uploaded files by listingId and media type
+    const filesByListing: Record<
+      string,
+      { images: Express.Multer.File[]; videos: Express.Multer.File[] }
+    > = {};
+
+    for (const file of allFiles || []) {
+      const imagesMatch = file.fieldname.match(/^images_(.+)$/);
+      const videosMatch = file.fieldname.match(/^videos_(.+)$/);
+
+      if (imagesMatch) {
+        const lid = imagesMatch[1];
+        if (!filesByListing[lid])
+          filesByListing[lid] = { images: [], videos: [] };
+        filesByListing[lid].images.push(file);
+      } else if (videosMatch) {
+        const lid = videosMatch[1];
+        if (!filesByListing[lid])
+          filesByListing[lid] = { images: [], videos: [] };
+        filesByListing[lid].videos.push(file);
+      }
+    }
+
+    for (const listingId of listingIds) {
+      try {
+        const listing = await this.listingModel.findById(listingId);
+        if (!listing) {
+          results.push({
+            listingId,
+            success: false,
+            error: 'Product listing not found',
+          });
+          continue;
+        }
+
+        const filesForListing = filesByListing[listingId] || {
+          images: [],
+          videos: [],
+        };
+        const updateData: Record<string, string[]> = {};
+
+        if (filesForListing.images.length > 0) {
+          updateData.images = await Promise.all(
+            filesForListing.images.map((file) =>
+              this.s3Service.uploadFile(
+                file.buffer,
+                file.originalname,
+                file.mimetype,
+              ),
+            ),
+          );
+        }
+
+        if (filesForListing.videos.length > 0) {
+          updateData.videos = await Promise.all(
+            filesForListing.videos.map((file) =>
+              this.s3Service.uploadFile(
+                file.buffer,
+                file.originalname,
+                file.mimetype,
+              ),
+            ),
+          );
+        }
+
+        if (Object.keys(updateData).length > 0) {
+          await this.listingModel.findByIdAndUpdate(
+            listingId,
+            { $set: updateData },
+            { new: true },
+          );
+        }
+
+        results.push({
+          listingId,
+          success: true,
+          imagesReplaced: updateData.images?.length,
+          videosReplaced: updateData.videos?.length,
+        });
+      } catch (error) {
+        results.push({
+          listingId,
+          success: false,
+          error: error.message || 'Unknown error',
+        });
+      }
+    }
+
+    const successful = results.filter((r) => r.success).length;
+    return {
+      totalProcessed: listingIds.length,
+      successful,
+      failed: listingIds.length - successful,
+      results,
+    };
+  }
 }

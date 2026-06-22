@@ -15,7 +15,10 @@ import {
   UploadedFiles,
   BadRequestException,
 } from '@nestjs/common';
-import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import {
+  AnyFilesInterceptor,
+  FileFieldsInterceptor,
+} from '@nestjs/platform-express';
 import { ProductListingsService } from './product-listings.service';
 import {
   CreateProductListingDto,
@@ -33,6 +36,7 @@ import {
   RejectListingStage2Dto,
   RemoveListingMediaDto,
   UpdateListingTradeAssistanceDto,
+  BulkReplaceMediaResponseDto,
 } from './dto/product-listing.dto';
 import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
@@ -102,9 +106,84 @@ const LISTING_MEDIA_INTERCEPTOR_OPTIONS = {
   },
 } as const;
 
+const BULK_REPLACE_MEDIA_MAX_FILES = 50; // safety cap across all listings
+
 @Controller('product-listings')
 export class ProductListingsController {
   constructor(private readonly listingsService: ProductListingsService) {}
+
+  /**
+   * POST /product-listings/bulk/replace-media
+   *
+   * Replace images and/or videos on multiple listings in one request.
+   * Send as multipart/form-data:
+   *   - listingIds   : JSON string array, e.g. '["id1","id2"]'
+   *   - images_<id>  : one or more image files for listing <id>
+   *   - videos_<id>  : one or more video files for listing <id>
+   *
+   * Media types that are NOT supplied for a listing are left unchanged.
+   */
+  @Post('bulk/replace-media')
+  // @UseGuards(JwtAuthGuard, RolesGuard)
+  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(
+    AnyFilesInterceptor({
+      fileFilter: (_req, file, callback) => {
+        if (
+          file.fieldname.startsWith('images_') &&
+          !file.mimetype.startsWith('image/')
+        ) {
+          return callback(
+            new BadRequestException(
+              `Field ${file.fieldname}: only image files are allowed`,
+            ),
+            false,
+          );
+        }
+        if (
+          file.fieldname.startsWith('videos_') &&
+          !file.mimetype.startsWith('video/')
+        ) {
+          return callback(
+            new BadRequestException(
+              `Field ${file.fieldname}: only video files are allowed`,
+            ),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+      limits: {
+        fileSize: MAX_VIDEO_SIZE,
+        files: BULK_REPLACE_MEDIA_MAX_FILES,
+      },
+    }),
+  )
+  async bulkReplaceMedia(
+    @UploadedFiles() files: Express.Multer.File[],
+    @Body('listingIds') listingIdsRaw: string,
+  ): Promise<BulkReplaceMediaResponseDto> {
+    if (!listingIdsRaw) {
+      throw new BadRequestException('listingIds is required');
+    }
+
+    let listingIds: string[];
+    try {
+      listingIds = JSON.parse(listingIdsRaw);
+    } catch {
+      throw new BadRequestException(
+        'listingIds must be a valid JSON array of listing IDs',
+      );
+    }
+
+    if (!Array.isArray(listingIds) || listingIds.length === 0) {
+      throw new BadRequestException(
+        'listingIds must be a non-empty array of listing IDs',
+      );
+    }
+
+    return this.listingsService.bulkReplaceMedia(listingIds, files ?? []);
+  }
 
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
