@@ -22,10 +22,10 @@ export class JwtUserStrategy extends PassportStrategy(Strategy, 'jwt-user') {
   }
 
   async validate(payload: any) {
-    console.log({ payload })
-    console.log('🔐 JwtUserStrategy.validate() called');
-    console.log('📋 Payload received:', JSON.stringify(payload, null, 2));
-    console.log('🔍 Looking for user with ID:', payload.sub);
+    // console.log({ payload })
+    // console.log('🔐 JwtUserStrategy.validate() called');
+    // console.log('📋 Payload received:', JSON.stringify(payload, null, 2));
+    // console.log('🔍 Looking for user with ID:', payload.sub);
 
     const user = await this.userModel.findById(payload.sub);
     // console.log(

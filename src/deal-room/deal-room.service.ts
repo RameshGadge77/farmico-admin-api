@@ -578,12 +578,13 @@ export class DealRoomService {
       .exec();
 
     for (const room of rooms) {
-      const invitedParticipants = (room.participants ?? []).filter((participant) =>
-        [
-          DealRoomParticipantRole.BUYER_BROKER,
-          DealRoomParticipantRole.SELLER_BROKER,
-          DealRoomParticipantRole.COMMON_BROKER,
-        ].includes(participant.role),
+      const invitedParticipants = (room.participants ?? []).filter(
+        (participant) =>
+          [
+            DealRoomParticipantRole.BUYER_BROKER,
+            DealRoomParticipantRole.SELLER_BROKER,
+            DealRoomParticipantRole.COMMON_BROKER,
+          ].includes(participant.role),
       );
 
       for (const participant of invitedParticipants) {
@@ -785,28 +786,42 @@ export class DealRoomService {
         room.commonBrokerId?.toString() ??
         room.invitedCommonBrokerId?.toString() ??
         this.acceptedBrokerIdFromRoomEvidence(room, DealRoomBrokerSide.SELLER);
-      const preservedBuyerId =
-        !buyerOrderBrokerId &&
-        roomBuyerCandidate &&
-        roomBuyerCandidate !== rejectedBuyerBrokerIdStr &&
+
+      const hasRoomLevelBuyer =
+        !!roomBuyerCandidate &&
+        // Allow order-level rejection to evict a broker only when the room's
+        // own history does NOT show them as accepted. If the room accepted the
+        // broker (history/participants evidence), the stale order rejection flag
+        // must not override that.
+        (roomBuyerCandidate !== rejectedBuyerBrokerIdStr ||
+          this.hasAcceptedRoomAssignmentEvidence(
+            room,
+            roomBuyerCandidate,
+            DealRoomBrokerSide.BUYER,
+          )) &&
         this.hasRoomLevelAssignment(
           room,
           roomBuyerCandidate,
           DealRoomBrokerSide.BUYER,
-        )
-          ? roomBuyerCandidate
-          : undefined;
-      const preservedSellerId =
-        !sellerOrderBrokerId &&
-        roomSellerCandidate &&
-        roomSellerCandidate !== rejectedSellerBrokerIdStr &&
+        );
+      const hasRoomLevelSeller =
+        !!roomSellerCandidate &&
+        (roomSellerCandidate !== rejectedSellerBrokerIdStr ||
+          this.hasAcceptedRoomAssignmentEvidence(
+            room,
+            roomSellerCandidate,
+            DealRoomBrokerSide.SELLER,
+          )) &&
         this.hasRoomLevelAssignment(
           room,
           roomSellerCandidate,
           DealRoomBrokerSide.SELLER,
-        )
-          ? roomSellerCandidate
-          : undefined;
+        );
+
+      const preservedBuyerId =
+        !buyerOrderBrokerId && hasRoomLevelBuyer ? roomBuyerCandidate : undefined;
+      const preservedSellerId =
+        !sellerOrderBrokerId && hasRoomLevelSeller ? roomSellerCandidate : undefined;
 
       const effBuyerBrokerId = buyerOrderBrokerId ?? preservedBuyerId;
       const effSellerBrokerId = sellerOrderBrokerId ?? preservedSellerId;
@@ -843,6 +858,7 @@ export class DealRoomService {
         effBuyerBrokerId === effSellerBrokerId
           ? effBuyerBrokerId
           : undefined;
+
 
       await Promise.all([
         this.assertActiveBroker(buyerOrderBrokerId),
@@ -1211,6 +1227,22 @@ export class DealRoomService {
       }
 
       if (!effBuyerBrokerId && (prevAccBuyer || prevInvBuyer)) {
+        console.log(
+          `[syncBrokerStateOnRoom] ⚠️  BUYER BROKER REMOVED — roomId=${roomId}`,
+          {
+            prevAccBuyer,
+            prevInvBuyer,
+            effBuyerBrokerId,
+            buyerOrderBrokerId,
+            roomBuyerCandidate,
+            preservedBuyerId,
+            hasRoomLevelBuyer,
+            rejectedBuyerBrokerIdStr,
+            buyerBrokerStatus,
+            buyerAccepted,
+            commonBrokerIdStr,
+          },
+        );
         this.pushSystemMessage(
           room,
           'Buyer-side broker assignment was removed from the order.',
@@ -1400,7 +1432,10 @@ export class DealRoomService {
     },
   ) {
     const id = this.idString(recipient.id);
-    if (!id || recipients.some((existing) => this.idString(existing.id) === id)) {
+    if (
+      !id ||
+      recipients.some((existing) => this.idString(existing.id) === id)
+    ) {
       return;
     }
 
@@ -1551,9 +1586,7 @@ export class DealRoomService {
       title,
       message,
       type:
-        action === 'invited'
-          ? NotificationType.INFO
-          : NotificationType.WARNING,
+        action === 'invited' ? NotificationType.INFO : NotificationType.WARNING,
       event:
         action === 'invited' ? 'broker_deal_invited' : 'broker_deal_removed',
       side: this.brokerRoleSide(role),
@@ -2907,8 +2940,7 @@ export class DealRoomService {
       });
 
       room.assignmentMode = this.inferAssignmentMode(
-        room.buyerBrokerId?.toString() ??
-          room.invitedBuyerBrokerId?.toString(),
+        room.buyerBrokerId?.toString() ?? room.invitedBuyerBrokerId?.toString(),
         room.sellerBrokerId?.toString() ??
           room.invitedSellerBrokerId?.toString(),
         undefined,
@@ -3256,7 +3288,8 @@ export class DealRoomService {
     dto: SyncExistingCoordinationChecklistsDto = {},
   ) {
     const dryRun = dto.dryRun === true;
-    const limit = dto.limit && dto.limit > 0 ? Math.floor(dto.limit) : undefined;
+    const limit =
+      dto.limit && dto.limit > 0 ? Math.floor(dto.limit) : undefined;
     const query = this.dealRoomModel.find({});
     if (limit) {
       query.limit(limit);
