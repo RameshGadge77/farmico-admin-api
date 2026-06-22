@@ -837,11 +837,24 @@ export class ProductMarketService {
           { $match: { packagingUnit: { $ne: null } } },
           {
             $group: {
-              _id: '$packagingUnit._id',
+              _id: {
+                name: '$packagingUnit.name',
+                defaultQuantity: '$packagingUnit.defaultQuantity',
+              },
+              packagingId: { $first: '$packagingUnit._id' },
               name: { $first: '$packagingUnit.name' },
               value: { $first: '$packagingUnit.value' },
               type: { $first: '$packagingUnit.type' },
               defaultQuantity: { $first: '$packagingUnit.defaultQuantity' },
+            },
+          },
+          {
+            $project: {
+              _id: '$packagingId',
+              name: 1,
+              value: 1,
+              type: 1,
+              defaultQuantity: 1,
             },
           },
           { $sort: { name: 1 } },

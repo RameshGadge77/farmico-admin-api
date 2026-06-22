@@ -1467,6 +1467,51 @@ export class OrderbookController {
     }
   }
 
+  @Get(':id')
+  @UseGuards(JwtUserAuthGuard)
+  async getOrderById(@Param('id') orderId: string, @Request() req) {
+    try {
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+
+      if (!Types.ObjectId.isValid(orderId)) {
+        throw new BadRequestException('Invalid order ID');
+      }
+
+      const order = await this.orderModel
+        .findById(orderId)
+        .select(
+          '_id userId side status orderType filledQuantity quantity remainingQuantity symbol createdAt updatedAt',
+        )
+        .lean()
+        .exec();
+
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+
+      if (order.userId?.toString() !== userId.toString()) {
+        throw new BadRequestException('You can only view your own orders');
+      }
+
+      return order;
+    } catch (error) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+      throw new BadRequestException(`Failed to get order: ${error.message}`);
+    }
+  }
+
   @Put(':id')
   async updateOrder(
     @Param('id') orderId: string,
