@@ -35,6 +35,23 @@ export class ProductsService {
     private s3Service: S3Service,
   ) {}
 
+  /** Calendar day bounds in IST (Asia/Kolkata). dayOffset 0 = today, -1 = yesterday. */
+  private getISTDayRange(dayOffset = 0): { start: Date; end: Date } {
+    const todayStr = new Date().toLocaleDateString('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    });
+    const [year, month, day] = todayStr.split('-').map(Number);
+    const shifted = new Date(Date.UTC(year, month - 1, day + dayOffset));
+    const dateStr = shifted.toISOString().slice(0, 10);
+    const start = new Date(`${dateStr}T00:00:00+05:30`);
+    const end = new Date(`${dateStr}T23:59:59.999+05:30`);
+    return { start, end };
+  }
+
+  private getTodayISTRange(): { start: Date; end: Date } {
+    return this.getISTDayRange(0);
+  }
+
   async create(
     productDto: ProductDto,
     adminId: string,
@@ -792,28 +809,42 @@ export class ProductsService {
       throw new NotFoundException('Product not found');
     }
 
-    // Get today's high and low from trades
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-
-    const endOfDay = new Date();
-    endOfDay.setHours(23, 59, 59, 999);
+    const { start: startOfDay, end: endOfDay } = this.getTodayISTRange();
 
     const todayTrades = await this.tradeModel
       .find({
         productId: new Types.ObjectId(id),
         createdAt: { $gte: startOfDay, $lte: endOfDay },
       })
-      .select('price')
+      .select('price createdAt')
+      .sort({ createdAt: 1 })
       .exec();
 
     let todayHigh = null;
     let todayLow = null;
+    let todayOpen = null;
 
     if (todayTrades.length > 0) {
       const prices = todayTrades.map((trade) => trade.price);
       todayHigh = Math.max(...prices);
       todayLow = Math.min(...prices);
+      todayOpen = todayTrades[0].price;
+    }
+
+    const { start: prevDayStart, end: prevDayEnd } = this.getISTDayRange(-1);
+
+    const lastPrevDayTrade = await this.tradeModel
+      .findOne({
+        productId: new Types.ObjectId(id),
+        createdAt: { $gte: prevDayStart, $lte: prevDayEnd },
+      })
+      .select('price createdAt')
+      .sort({ createdAt: -1 })
+      .exec();
+
+    let prevClose = null;
+    if (lastPrevDayTrade) {
+      prevClose = lastPrevDayTrade.price;
     }
 
     // Get the last trade for this product
@@ -839,6 +870,8 @@ export class ProductsService {
       ...product.toObject(),
       todayHigh,
       todayLow,
+      todayOpen,
+      prevClose,
       todayTradesCount: todayTrades.length,
       lastTradePrice,
       lastTradeQuantity,

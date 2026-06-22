@@ -2545,8 +2545,6 @@ export class OrderbookController {
 
       const symbol = listing.skuId;
 
-      const lastTradedPrice = await OrderBookManager.getLastTradedPrice(symbol);
-
       // Get orderbook orders for the opposite side
       // For BUY orders, we need SELL orders (asks)
       // For SELL orders, we need BUY orders (bids)
@@ -2571,8 +2569,8 @@ export class OrderbookController {
       if (!orders || orders.length === 0) {
         return {
           canFill: false,
-          displayPrice: lastTradedPrice,
-          priceSource: lastTradedPrice !== null ? 'LTP' : null,
+          displayPrice: null,
+          priceSource: null,
           estimatedPrice: null,
           estimatedTotal: null,
           availableQuantity: 0,
@@ -2580,15 +2578,19 @@ export class OrderbookController {
         };
       }
 
-      const fallbackPrice = orders[0]?.price ?? null;
-      const displayPrice =
-        lastTradedPrice !== null ? lastTradedPrice : fallbackPrice;
-      const priceSource =
-        lastTradedPrice !== null
-          ? 'LTP'
-          : fallbackPrice !== null
-            ? 'BOOK'
-            : null;
+      const getBestBookPrice = () => {
+        for (const order of orders) {
+          const availableInOrder =
+            Number(order.quantity || 0) - Number(order.filledQuantity || 0);
+          if (availableInOrder > 0) {
+            return Number(order.price);
+          }
+        }
+        return null;
+      };
+
+      const displayPrice = getBestBookPrice();
+      const priceSource = displayPrice !== null ? 'BOOK' : null;
 
       // Calculate estimated execution price by walking through orders
       let remainingQuantity = quantityNum;

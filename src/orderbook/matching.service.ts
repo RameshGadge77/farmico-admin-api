@@ -26,6 +26,7 @@ import { NotificationType } from '../notifications/schemas/notification.schema';
 import { Watchlist } from '../schemas/watchlist.schema';
 import { DealRoomService } from '../deal-room/deal-room.service';
 import { OrderBrokerService } from './order-broker.service';
+import { PriceGateway } from './price.gateway';
 import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
 
 @Injectable()
@@ -51,6 +52,7 @@ export class MatchingService {
     private userAddressesService: UserAddressesService,
     @Inject(forwardRef(() => OrderbookGateway))
     private orderbookGateway: OrderbookGateway,
+    private priceGateway: PriceGateway,
     private transactionsService: TransactionsService,
     private notificationsService: NotificationsService,
     private dealRoomService: DealRoomService,
@@ -692,6 +694,7 @@ export class MatchingService {
     // Broadcast WebSocket updates for new order
     try {
       await this.orderbookGateway.broadcastOrderbookUpdate(orderDto.symbol);
+      await this.priceGateway.publishCmpUpdate(orderDto.symbol);
     } catch (error) {
       console.warn(
         'Failed to broadcast orderbook update for new order:',
@@ -1238,8 +1241,9 @@ export class MatchingService {
         // Broadcast orderbook update (since order quantities changed)
         await this.orderbookGateway.broadcastOrderbookUpdate(trade.symbol);
 
-        // Broadcast market stats update
         await this.orderbookGateway.broadcastMarketStatsUpdate(trade.symbol);
+
+        await this.priceGateway.publishCmpUpdate(trade.symbol);
       } catch (error) {
         console.warn('Failed to broadcast WebSocket updates:', error.message);
       }

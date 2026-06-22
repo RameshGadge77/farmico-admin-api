@@ -41,6 +41,7 @@ import {
   DealRoomSchema,
 } from '../deal-room/schemas/deal-room.schema';
 import { OrderBrokerService } from './order-broker.service';
+import { SkuCmpService } from './sku-cmp.service';
 
 @Module({
   imports: [
@@ -84,6 +85,7 @@ import { OrderBrokerService } from './order-broker.service';
     OrderbookGateway,
     PriceGateway,
     OrderBrokerService,
+    SkuCmpService,
   ],
   controllers: [OrderbookController, MarketplaceController],
   exports: [
@@ -92,6 +94,7 @@ import { OrderBrokerService } from './order-broker.service';
     OrderbookGateway,
     PriceGateway,
     OrderBrokerService,
+    SkuCmpService,
   ],
 })
 export class OrderbookModule {}
