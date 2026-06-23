@@ -7,11 +7,11 @@ import {
   NotificationFilterDto,
 } from './dto/notification.dto';
 import {
+  NotificationDeliveryJob,
   PublishNotificationInput,
   PushNotificationJob,
 } from './notifications.types';
 import { NotificationQueueService } from './notification-queue.service';
-import { NotificationDeliveryService } from './notification-delivery.service';
 
 @Injectable()
 export class NotificationsService {
@@ -19,7 +19,6 @@ export class NotificationsService {
     @InjectModel(Notification.name)
     private notificationModel: Model<Notification>,
     private readonly notificationQueueService: NotificationQueueService,
-    private readonly notificationDeliveryService: NotificationDeliveryService,
   ) {}
 
   async create(createDto: CreateNotificationDto, adminId: string) {
@@ -99,21 +98,25 @@ export class NotificationsService {
     const shouldSendSms = channels.includes('sms') || channels.includes('push');
 
     if (shouldSendEmail || shouldSendSms) {
-      const deliveryInput = {
+      const deliveryJob: NotificationDeliveryJob = {
+        notificationId: notification._id.toString(),
         recipientId: input.recipientId,
         recipientModel: input.recipientModel,
         title: notificationTitle,
         message: input.push?.body || input.message,
+        sendEmail: shouldSendEmail,
+        sendSms: shouldSendSms,
+        attemptsMade: 0,
       };
 
-      await Promise.all([
-        shouldSendEmail
-          ? this.notificationDeliveryService.sendEmailSafe(deliveryInput)
-          : Promise.resolve(),
-        shouldSendSms
-          ? this.notificationDeliveryService.sendSmsSafe(deliveryInput)
-          : Promise.resolve(),
-      ]);
+      try {
+        await this.notificationQueueService.enqueueDelivery(deliveryJob);
+      } catch (error) {
+        console.error(
+          'Failed to enqueue notification delivery job:',
+          error?.message,
+        );
+      }
     }
 
     return {

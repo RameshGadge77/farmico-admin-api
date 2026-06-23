@@ -35,24 +35,7 @@ export class NotificationDeliveryService {
 
   async sendEmailSafe(input: NotificationDeliveryInput) {
     try {
-      const recipient = await this.getRecipient(input);
-      const email = recipient?.email?.trim();
-
-      if (!email) {
-        return;
-      }
-
-      if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-        console.warn('Skipping notification email: email config is missing');
-        return;
-      }
-
-      await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
-        to: email,
-        subject: input.title,
-        text: input.message,
-      });
+      await this.sendEmail(input);
     } catch (error) {
       console.error('Failed to send notification email:', error?.message);
     }
@@ -60,25 +43,71 @@ export class NotificationDeliveryService {
 
   async sendSmsSafe(input: NotificationDeliveryInput) {
     try {
-      if (input.recipientModel !== 'User') {
-        return;
-      }
-
-      const recipient = await this.userModel
-        .findById(input.recipientId)
-        .select('phone')
-        .lean()
-        .exec();
-      const phone = recipient?.phone?.trim();
-
-      if (!phone) {
-        return;
-      }
-
-      await this.sendSmsViaMsg91(phone, `${input.title}: ${input.message}`);
+      await this.sendSms(input);
     } catch (error) {
       console.error('Failed to send notification SMS:', error?.message);
     }
+  }
+
+  async deliverJob(job: {
+    recipientId: string;
+    recipientModel: NotificationRecipientModel;
+    title: string;
+    message: string;
+    sendEmail: boolean;
+    sendSms: boolean;
+  }) {
+    const deliveryInput = {
+      recipientId: job.recipientId,
+      recipientModel: job.recipientModel,
+      title: job.title,
+      message: job.message,
+    };
+
+    await Promise.all([
+      job.sendEmail ? this.sendEmail(deliveryInput) : Promise.resolve(),
+      job.sendSms ? this.sendSms(deliveryInput) : Promise.resolve(),
+    ]);
+  }
+
+  private async sendEmail(input: NotificationDeliveryInput) {
+    const recipient = await this.getRecipient(input);
+    const email = recipient?.email?.trim();
+
+    if (!email) {
+      return;
+    }
+
+    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+      console.warn('Skipping notification email: email config is missing');
+      return;
+    }
+
+    await this.transporter.sendMail({
+      from: process.env.EMAIL_USER,
+      to: email,
+      subject: input.title,
+      text: input.message,
+    });
+  }
+
+  private async sendSms(input: NotificationDeliveryInput) {
+    if (input.recipientModel !== 'User') {
+      return;
+    }
+
+    const recipient = await this.userModel
+      .findById(input.recipientId)
+      .select('phone')
+      .lean()
+      .exec();
+    const phone = recipient?.phone?.trim();
+
+    if (!phone) {
+      return;
+    }
+
+    await this.sendSmsViaMsg91(phone, `${input.title}: ${input.message}`);
   }
 
   private async getRecipient(input: NotificationDeliveryInput) {

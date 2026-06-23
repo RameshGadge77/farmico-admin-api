@@ -1,8 +1,12 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DeviceTokensService } from './device-tokens.service';
 import { ExpoPushService } from './expo-push.service';
+import { NotificationDeliveryService } from './notification-delivery.service';
 import { NotificationQueueService } from './notification-queue.service';
-import { PushNotificationJob } from './notifications.types';
+import {
+  NotificationDeliveryJob,
+  PushNotificationJob,
+} from './notifications.types';
 
 @Injectable()
 export class NotificationWorkerService implements OnModuleInit, OnModuleDestroy {
@@ -12,6 +16,7 @@ export class NotificationWorkerService implements OnModuleInit, OnModuleDestroy 
     private readonly queueService: NotificationQueueService,
     private readonly deviceTokensService: DeviceTokensService,
     private readonly expoPushService: ExpoPushService,
+    private readonly notificationDeliveryService: NotificationDeliveryService,
   ) {}
 
   onModuleInit() {
@@ -36,12 +41,17 @@ export class NotificationWorkerService implements OnModuleInit, OnModuleDestroy 
       try {
         await this.queueService.flushRetries();
 
-        const job = await this.queueService.reservePushJob(5);
+        const job = await this.queueService.reserveNextJob(5);
         if (!job) {
           continue;
         }
 
-        await this.handlePushJob(job);
+        if (job.kind === 'push') {
+          await this.handlePushJob(job.job);
+          continue;
+        }
+
+        await this.handleDeliveryJob(job.job);
       } catch (error) {
         console.error('Notification worker loop error:', error?.message);
       }
@@ -86,22 +96,53 @@ export class NotificationWorkerService implements OnModuleInit, OnModuleDestroy 
           }
         }
       } catch (error) {
-        const attemptsMade = (job.attemptsMade || 0) + 1;
-        const retryJob = { ...job, attemptsMade };
-
-        if (attemptsMade >= 3) {
-          await this.queueService.moveToDeadLetter(
-            retryJob,
-            error instanceof Error ? error.message : String(error),
-          );
-          return;
-        }
-
-        const delaySeconds = Math.pow(2, attemptsMade) * 5;
-        await this.queueService.retryPush(retryJob, delaySeconds);
+        await this.retryOrDeadLetterPush(job, error);
         return;
       }
     }
+  }
+
+  private async handleDeliveryJob(job: NotificationDeliveryJob) {
+    try {
+      await this.notificationDeliveryService.deliverJob(job);
+    } catch (error) {
+      await this.retryOrDeadLetterDelivery(job, error);
+    }
+  }
+
+  private async retryOrDeadLetterPush(job: PushNotificationJob, error: unknown) {
+    const attemptsMade = (job.attemptsMade || 0) + 1;
+    const retryJob = { ...job, attemptsMade };
+
+    if (attemptsMade >= 3) {
+      await this.queueService.movePushToDeadLetter(
+        retryJob,
+        error instanceof Error ? error.message : String(error),
+      );
+      return;
+    }
+
+    const delaySeconds = Math.pow(2, attemptsMade) * 5;
+    await this.queueService.retryPush(retryJob, delaySeconds);
+  }
+
+  private async retryOrDeadLetterDelivery(
+    job: NotificationDeliveryJob,
+    error: unknown,
+  ) {
+    const attemptsMade = (job.attemptsMade || 0) + 1;
+    const retryJob = { ...job, attemptsMade };
+
+    if (attemptsMade >= 3) {
+      await this.queueService.moveDeliveryToDeadLetter(
+        retryJob,
+        error instanceof Error ? error.message : String(error),
+      );
+      return;
+    }
+
+    const delaySeconds = Math.pow(2, attemptsMade) * 5;
+    await this.queueService.retryDelivery(retryJob, delaySeconds);
   }
 
   private chunk<T>(items: T[], size: number) {

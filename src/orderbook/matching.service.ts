@@ -237,6 +237,134 @@ export class MatchingService {
     });
   }
 
+  private async notifyTradeMatched({
+    trade,
+    actualBuyOrder,
+    actualSellOrder,
+    price,
+    quantity,
+    previousPrice,
+  }: {
+    trade: any;
+    actualBuyOrder: any;
+    actualSellOrder: any;
+    price: number;
+    quantity: number;
+    previousPrice: number | null;
+  }) {
+    const tradeValue = price * quantity;
+    const buyerDetails = await this.buildOrderNotificationDetails(actualBuyOrder, {
+      quantity,
+      price,
+    });
+    const sellerDetails = await this.buildOrderNotificationDetails(
+      actualSellOrder,
+      { quantity, price },
+    );
+    const totalLabel = this.formatMoney(tradeValue);
+    const buyerPriceText = buyerDetails.priceLabel
+      ? ` @ ${buyerDetails.priceLabel}`
+      : '';
+    const sellerPriceText = sellerDetails.priceLabel
+      ? ` @ ${sellerDetails.priceLabel}`
+      : '';
+    const buyerMessage = `Your ${buyerDetails.sideLabel} ${buyerDetails.orderTypeLabel} order for ${buyerDetails.productDescriptor} has been matched with a seller: ${buyerDetails.quantityLabel}${buyerPriceText}${
+      totalLabel ? ` (Total: ${totalLabel})` : ''
+    }.`;
+    const sellerMessage = `Your ${sellerDetails.sideLabel} ${sellerDetails.orderTypeLabel} order for ${sellerDetails.productDescriptor} has been matched with a buyer: ${sellerDetails.quantityLabel}${sellerPriceText}${
+      totalLabel ? ` (Total: ${totalLabel})` : ''
+    }.`;
+    const buyerModel =
+      ((actualBuyOrder.userModel as 'User' | 'Admin') || 'User') === 'Admin'
+        ? 'Admin'
+        : 'User';
+    const sellerModel =
+      ((actualSellOrder.userModel as 'User' | 'Admin') || 'User') === 'Admin'
+        ? 'Admin'
+        : 'User';
+
+    await Promise.all([
+      this.notificationsService.publishSafe({
+        recipientId: actualBuyOrder.userId.toString(),
+        recipientModel: buyerModel,
+        title: 'Order Matched',
+        message: buyerMessage,
+        type: NotificationType.SUCCESS,
+        channels: ['in_app', 'push'],
+        metadata: {
+          event: 'order_matched',
+          tradeId: trade._id.toString(),
+          orderId: actualBuyOrder._id.toString(),
+          side: 'BUY',
+          orderType: actualBuyOrder.orderType,
+          status: actualBuyOrder.status,
+          filledQuantity: actualBuyOrder.filledQuantity ?? 0,
+          symbol: trade.symbol,
+          price,
+          quantity,
+          value: tradeValue,
+          productName: buyerDetails.productName,
+          productDescriptor: buyerDetails.productDescriptor,
+          grade: buyerDetails.grade,
+          packagingUnit: buyerDetails.packagingUnit,
+          packagingQuantity: buyerDetails.packagingQuantity,
+        },
+        push: {
+          title: 'Order Matched',
+          body: buyerMessage,
+          data: {
+            event: 'order_matched',
+            tradeId: trade._id.toString(),
+            orderId: actualBuyOrder._id.toString(),
+            side: 'BUY',
+          },
+        },
+      }),
+      this.notificationsService.publishSafe({
+        recipientId: actualSellOrder.userId.toString(),
+        recipientModel: sellerModel,
+        title: 'Order Matched',
+        message: sellerMessage,
+        type: NotificationType.SUCCESS,
+        channels: ['in_app', 'push'],
+        metadata: {
+          event: 'order_matched',
+          tradeId: trade._id.toString(),
+          orderId: actualSellOrder._id.toString(),
+          side: 'SELL',
+          orderType: actualSellOrder.orderType,
+          status: actualSellOrder.status,
+          filledQuantity: actualSellOrder.filledQuantity ?? 0,
+          symbol: trade.symbol,
+          price,
+          quantity,
+          value: tradeValue,
+          productName: sellerDetails.productName,
+          productDescriptor: sellerDetails.productDescriptor,
+          grade: sellerDetails.grade,
+          packagingUnit: sellerDetails.packagingUnit,
+          packagingQuantity: sellerDetails.packagingQuantity,
+        },
+        push: {
+          title: 'Order Matched',
+          body: sellerMessage,
+          data: {
+            event: 'order_matched',
+            tradeId: trade._id.toString(),
+            orderId: actualSellOrder._id.toString(),
+            side: 'SELL',
+          },
+        },
+      }),
+    ]);
+
+    await this.notifyWatchlistPriceDrop(
+      trade.skuId || trade.symbol,
+      previousPrice,
+      trade.price,
+    );
+  }
+
   private async validateLowestTradeableUnit(
     productId: string,
     quantity: number,
@@ -1031,123 +1159,17 @@ export class MatchingService {
         console.error('Failed to log order filled transaction:', error);
       }
 
-      // Notify both buyer and seller when trade is matched
-      try {
-        const tradeValue = price * quantity;
-        const buyerDetails = await this.buildOrderNotificationDetails(
-          actualBuyOrder,
-          { quantity, price },
-        );
-        const sellerDetails = await this.buildOrderNotificationDetails(
-          actualSellOrder,
-          { quantity, price },
-        );
-        const totalLabel = this.formatMoney(tradeValue);
-        const buyerPriceText = buyerDetails.priceLabel
-          ? ` @ ${buyerDetails.priceLabel}`
-          : '';
-        const sellerPriceText = sellerDetails.priceLabel
-          ? ` @ ${sellerDetails.priceLabel}`
-          : '';
-        const buyerMessage = `Your ${buyerDetails.sideLabel} ${buyerDetails.orderTypeLabel} order for ${buyerDetails.productDescriptor} has been matched with a seller: ${buyerDetails.quantityLabel}${buyerPriceText}${
-          totalLabel ? ` (Total: ${totalLabel})` : ''
-        }.`;
-        const sellerMessage = `Your ${sellerDetails.sideLabel} ${sellerDetails.orderTypeLabel} order for ${sellerDetails.productDescriptor} has been matched with a buyer: ${sellerDetails.quantityLabel}${sellerPriceText}${
-          totalLabel ? ` (Total: ${totalLabel})` : ''
-        }.`;
-        const buyerModel =
-          ((actualBuyOrder.userModel as 'User' | 'Admin') || 'User') === 'Admin'
-            ? 'Admin'
-            : 'User';
-        const sellerModel =
-          ((actualSellOrder.userModel as 'User' | 'Admin') || 'User') ===
-          'Admin'
-            ? 'Admin'
-            : 'User';
-
-        await Promise.all([
-          this.notificationsService.publishSafe({
-            recipientId: actualBuyOrder.userId.toString(),
-            recipientModel: buyerModel,
-            title: 'Order Matched',
-            message: buyerMessage,
-            type: NotificationType.SUCCESS,
-            channels: ['in_app', 'push'],
-            metadata: {
-              event: 'order_matched',
-              tradeId: trade._id.toString(),
-              orderId: actualBuyOrder._id.toString(),
-              side: 'BUY',
-              orderType: actualBuyOrder.orderType,
-              status: actualBuyOrder.status,
-              filledQuantity: actualBuyOrder.filledQuantity ?? 0,
-              symbol: trade.symbol,
-              price,
-              quantity,
-              value: tradeValue,
-              productName: buyerDetails.productName,
-              productDescriptor: buyerDetails.productDescriptor,
-              grade: buyerDetails.grade,
-              packagingUnit: buyerDetails.packagingUnit,
-              packagingQuantity: buyerDetails.packagingQuantity,
-            },
-            push: {
-              title: 'Order Matched',
-              body: buyerMessage,
-              data: {
-                event: 'order_matched',
-                tradeId: trade._id.toString(),
-                orderId: actualBuyOrder._id.toString(),
-                side: 'BUY',
-              },
-            },
-          }),
-          this.notificationsService.publishSafe({
-            recipientId: actualSellOrder.userId.toString(),
-            recipientModel: sellerModel,
-            title: 'Order Matched',
-            message: sellerMessage,
-            type: NotificationType.SUCCESS,
-            channels: ['in_app', 'push'],
-            metadata: {
-              event: 'order_matched',
-              tradeId: trade._id.toString(),
-              orderId: actualSellOrder._id.toString(),
-              side: 'SELL',
-              orderType: actualSellOrder.orderType,
-              status: actualSellOrder.status,
-              filledQuantity: actualSellOrder.filledQuantity ?? 0,
-              symbol: trade.symbol,
-              price,
-              quantity,
-              value: tradeValue,
-              productName: sellerDetails.productName,
-              productDescriptor: sellerDetails.productDescriptor,
-              grade: sellerDetails.grade,
-              packagingUnit: sellerDetails.packagingUnit,
-              packagingQuantity: sellerDetails.packagingQuantity,
-            },
-            push: {
-              title: 'Order Matched',
-              body: sellerMessage,
-              data: {
-                event: 'order_matched',
-                tradeId: trade._id.toString(),
-                orderId: actualSellOrder._id.toString(),
-                side: 'SELL',
-              },
-            },
-          }),
-        ]);
-
-        await this.notifyWatchlistPriceDrop(
-          trade.skuId || trade.symbol,
-          previousPrice,
-          trade.price,
-        );
-      } catch (error) {
-        console.error('Failed to create trade notifications:', error);
-      }
+      // Notify both buyer and seller when trade is matched (async, non-blocking).
+      void this.notifyTradeMatched({
+        trade,
+        actualBuyOrder,
+        actualSellOrder,
+        price,
+        quantity,
+        previousPrice,
+      }).catch((error) => {
+        console.error('Failed to create trade notifications:', error?.message);
+      });
 
       try {
         const [buyOrderDoc, sellOrderDoc] = await Promise.all([

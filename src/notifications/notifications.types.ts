@@ -28,3 +28,18 @@ export interface PushNotificationJob {
   data?: Record<string, any>;
   attemptsMade?: number;
 }
+
+export interface NotificationDeliveryJob {
+  notificationId: string;
+  recipientId: string;
+  recipientModel: 'User' | 'Admin';
+  title: string;
+  message: string;
+  sendEmail: boolean;
+  sendSms: boolean;
+  attemptsMade?: number;
+}
+
+export type NotificationQueueJob =
+  | { kind: 'push'; job: PushNotificationJob }
+  | { kind: 'delivery'; job: NotificationDeliveryJob };
