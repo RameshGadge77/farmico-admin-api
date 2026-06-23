@@ -625,6 +625,14 @@ export class MatchingService {
 
     // Save to MongoDB
     const order = await this.orderModel.create(orderData);
+    console.log('[OrderPlacement] persisted', {
+      orderId: order._id?.toString?.() ?? order._id,
+      side: orderDto.side,
+      orderType: orderDto.orderType,
+      symbol: orderDto.symbol,
+      quantity: orderDto.quantity,
+      status: order.status,
+    });
 
     // Transaction record is created when order is FILLED/PARTIALLY_FILLED (in executeTrade via logOrderFilled)
 
@@ -691,19 +699,22 @@ export class MatchingService {
       );
     }
 
-    // Broadcast WebSocket updates for new order
-    try {
-      await this.orderbookGateway.broadcastOrderbookUpdate(orderDto.symbol);
-      await this.priceGateway.publishCmpUpdate(orderDto.symbol);
-    } catch (error) {
+    // Broadcast WebSocket updates for new order without blocking the response.
+    void Promise.all([
+      this.orderbookGateway.broadcastOrderbookUpdate(orderDto.symbol),
+      this.priceGateway.publishCmpUpdate(orderDto.symbol),
+    ]).catch((error) => {
       console.warn(
         'Failed to broadcast orderbook update for new order:',
         error.message,
       );
-    }
+    });
 
     const latestOrder = await this.orderModel.findById(order._id).lean();
-    await this.notifyOrderPlaced(latestOrder || order);
+
+    void this.notifyOrderPlaced(latestOrder || order).catch((error) => {
+      console.warn('Failed to notify order placed:', error?.message);
+    });
 
     return latestOrder || order;
   }

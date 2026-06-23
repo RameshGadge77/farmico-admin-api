@@ -61,35 +61,57 @@ export class OrderbookController {
   @Post()
   @UseGuards(JwtAuthGuard)
   async placeOrder(@Body() orderDto: CreateOrderDto, @Request() req) {
-    try {
-      // Extract user ID from JWT token
-      const userId =
-        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
-      console.log('Authenticated user ID:', userId);
-      console.log('Full user object:', req.user);
+    const startedAt = Date.now();
+    const userId =
+      req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
 
+    try {
       if (!userId) {
         throw new BadRequestException(
           'User ID not found in authentication token',
         );
       }
 
-      // Determine user model based on userType in JWT token
       const userModel = req.user?.userType === 'admin' ? 'Admin' : 'User';
-
-      // Override userId from request body with authenticated user's ID
       const orderWithAuth = {
         ...orderDto,
         userId: userId.toString(),
         userModel: userModel,
       };
 
-      console.log('Placing order:', orderWithAuth);
+      console.log('[OrderPlacement] start', {
+        userId: orderWithAuth.userId,
+        side: orderWithAuth.side,
+        orderType: orderWithAuth.orderType,
+        productId: orderWithAuth.productId,
+        productListingId: orderWithAuth.productListingId,
+        quantity: orderWithAuth.quantity,
+        price: orderWithAuth.price,
+        symbol: orderWithAuth.symbol,
+      });
+
       const result = await this.matchingService.placeOrder(orderWithAuth);
-      console.log('Order placed successfully:', result._id);
+
+      console.log('[OrderPlacement] success', {
+        orderId: result._id?.toString?.() ?? result._id,
+        status: result.status,
+        filledQuantity: result.filledQuantity,
+        remainingQuantity: result.remainingQuantity,
+        durationMs: Date.now() - startedAt,
+      });
+
       return result;
     } catch (error) {
-      console.error('Error placing order:', error.message);
+      console.error('[OrderPlacement] failed', {
+        userId: userId?.toString?.() ?? userId,
+        side: orderDto.side,
+        orderType: orderDto.orderType,
+        productId: orderDto.productId,
+        productListingId: orderDto.productListingId,
+        quantity: orderDto.quantity,
+        durationMs: Date.now() - startedAt,
+        message: error?.message,
+      });
       throw new BadRequestException(`Failed to place order: ${error.message}`);
     }
   }
