@@ -183,3 +183,25 @@ export class CreateSKUDto {
   @IsOptional()
   bestBefore?: string;
 }
+
+export class UpdateSKUDto {
+  @IsString()
+  @IsOptional()
+  receiptId?: string;
+
+  @IsMongoId()
+  @IsOptional()
+  productId?: string;
+
+  @IsMongoId()
+  @IsOptional()
+  storageUnit?: string;
+
+  @IsString()
+  @IsOptional()
+  brandName?: string;
+
+  @IsDateString()
+  @IsOptional()
+  bestBefore?: string;
+}

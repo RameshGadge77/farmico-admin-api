@@ -22,6 +22,7 @@ import {
   ProductFilterDto,
   UpdateProductDto,
   CreateSKUDto,
+  UpdateSKUDto,
 } from './dto/product.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/roles.decorator';
@@ -179,6 +180,20 @@ export class ProductsController {
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getSKUById(@Param('skuId') skuId: string) {
     return this.productsService.getSKUById(skuId);
+  }
+
+  /**
+   * Update an existing SKU
+   */
+  @Put('admin/skus/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async updateSKU(@Param('id') id: string, @Body() dto: UpdateSKUDto) {
+    const sku = await this.productsService.updateSKU(id, dto);
+    return {
+      message: 'SKU updated successfully',
+      sku,
+    };
   }
 
   /**

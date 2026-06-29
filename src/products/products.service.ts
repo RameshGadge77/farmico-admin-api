@@ -6,7 +6,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Product } from './schemas/product.schema';
-import { ProductDto, ProductFilterDto, CreateSKUDto } from './dto/product.dto';
+import { ProductDto, ProductFilterDto, CreateSKUDto, UpdateSKUDto } from './dto/product.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
 import { ProductAttribute } from '../product-attributes/schemas/attribute.schema';
@@ -1164,6 +1164,73 @@ export class ProductsService {
       createdBy: new Types.ObjectId(adminId),
       status: 'active',
     });
+
+    const savedSKU = await sku.save();
+
+    return this.skuModel
+      .findById(savedSKU._id)
+      .populate(
+        'productId',
+        'name commodity category packagingUnit qualityType',
+      )
+      .populate('storageUnit', 'name location address')
+      .populate('createdBy', 'name email')
+      .exec();
+  }
+
+  /**
+   * Admin updates an existing SKU
+   */
+  async updateSKU(id: string, dto: UpdateSKUDto): Promise<SKU> {
+    const sku = await this.skuModel.findOne({
+      $or: [
+        ...(Types.ObjectId.isValid(id) ? [{ _id: new Types.ObjectId(id) }] : []),
+        { skuId: id },
+      ],
+      status: 'active',
+    });
+
+    if (!sku) {
+      throw new NotFoundException(`SKU not found`);
+    }
+
+    if (dto.productId) {
+      const product = await this.productModel.findById(dto.productId);
+      if (!product) {
+        throw new NotFoundException(`Product with ID ${dto.productId} not found`);
+      }
+
+      if (product.isActive === false) {
+        throw new BadRequestException(
+          `Product with ID ${dto.productId} is inactive and cannot be used for this SKU`,
+        );
+      }
+
+      sku.productId = new Types.ObjectId(dto.productId);
+    }
+
+    if (dto.storageUnit) {
+      const storageUnit = await this.storageUnitModel.findById(dto.storageUnit);
+      if (!storageUnit) {
+        throw new NotFoundException(
+          `Storage unit with ID ${dto.storageUnit} not found`,
+        );
+      }
+
+      sku.storageUnit = new Types.ObjectId(dto.storageUnit);
+    }
+
+    if (dto.receiptId !== undefined) {
+      sku.receiptId = dto.receiptId;
+    }
+
+    if (dto.brandName !== undefined) {
+      sku.brandName = dto.brandName;
+    }
+
+    if (dto.bestBefore !== undefined) {
+      sku.bestBefore = dto.bestBefore ? new Date(dto.bestBefore) : undefined;
+    }
 
     const savedSKU = await sku.save();
 
