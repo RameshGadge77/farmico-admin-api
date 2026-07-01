@@ -35,6 +35,9 @@ export class User {
   @Prop({ required: false })
   password?: string;
 
+  @Prop({ required: false, nullable: true, sparse: true })
+  appleId?: string;
+
   @Prop({
     required: true,
     enum: ['user', 'admin', 'super_admin'],

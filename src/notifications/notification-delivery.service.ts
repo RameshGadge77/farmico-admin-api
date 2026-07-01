@@ -23,9 +23,10 @@ export class NotificationDeliveryService {
     @InjectModel(Admin.name) private readonly adminModel: Model<Admin>,
   ) {
     this.transporter = nodemailer.createTransport({
-      host: 'smtp.gmail.com',
-      port: 465,
-      secure: true,
+      host: 'smtp.titan.email',
+      port: 587,
+      secure: false,
+      requireTLS: true,
       auth: {
         user: process.env.EMAIL_USER,
         pass: process.env.EMAIL_PASS,

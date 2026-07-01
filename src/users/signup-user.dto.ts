@@ -37,3 +37,17 @@ export class GoogleAuthDto {
   @IsOptional()
   name?: string;
 }
+
+export class AppleAuthDto {
+  @IsString()
+  @IsNotEmpty()
+  appleId: string;
+
+  @IsEmail()
+  @IsOptional()
+  email?: string;
+
+  @IsString()
+  @IsOptional()
+  name?: string;
+}

@@ -36,7 +36,7 @@ import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 import { RolesGuard } from '../common/roles.guard';
 import { S3Service } from '../s3/s3.service';
-import { GoogleAuthDto, LoginUserDto, SignUpUserDto } from './signup-user.dto';
+import { AppleAuthDto, GoogleAuthDto, LoginUserDto, SignUpUserDto } from './signup-user.dto';
 
 @Controller('users')
 export class UsersController {
@@ -485,6 +485,11 @@ export class UsersController {
     return this.usersService.googleAuth(googleAuthDto);
   }
 
+  @Post('apple-auth')
+  async appleAuth(@Body() appleAuthDto: AppleAuthDto) {
+    return this.usersService.appleAuth(appleAuthDto);
+  }
+
   @Get('me/profile-picture')
   @UseGuards(JwtUserAuthGuard)
   async checkProfilePictureRoute(@Request() req: any) {
@@ -547,6 +552,11 @@ export class UsersController {
   @Post('reset-password')
   async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
     return this.usersService.resetPassword(resetPasswordDto);
+  }
+
+  @Post('test-email')
+  async testEmail() {
+    return this.usersService.sendTestEmail('yashthakur10052@gmail.com');
   }
 
   @Get('status/approval-status')

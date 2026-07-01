@@ -22,7 +22,12 @@ import * as bcrypt from 'bcrypt';
 import * as csv from 'csv-parser';
 import { Readable } from 'stream';
 import * as nodemailer from 'nodemailer';
-import { GoogleAuthDto, LoginUserDto, SignUpUserDto } from './signup-user.dto';
+import {
+  AppleAuthDto,
+  GoogleAuthDto,
+  LoginUserDto,
+  SignUpUserDto,
+} from './signup-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { ObjectId } from 'mongodb';
 import {
@@ -61,12 +66,13 @@ export class UsersService {
     private notificationsService: NotificationsService,
   ) {
     this.transporter = nodemailer.createTransport({
-      host: 'smtp.gmail.com',
-      port: 465,
-      secure: true,
+      host: 'smtpout.secureserver.net',
+      port: 587,
+      secure: false,
+      requireTLS: true,
       auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
+        user: 'noreply@farmico.world',
+        pass: process.env.EMAIL_PASS.trim(),
       },
     });
   }
@@ -556,7 +562,6 @@ export class UsersService {
         pan,
         gst,
       };
-
     } catch (error) {
       if (session.inTransaction()) {
         await session.abortTransaction();
@@ -1354,6 +1359,48 @@ export class UsersService {
     };
   }
 
+  async appleAuth(data: AppleAuthDto) {
+    // First try to find by Apple ID (subsequent sign-ins)
+    let user = await this.userModel.findOne({ appleId: data.appleId });
+
+    // On first sign-in Apple provides an email — try matching an existing account
+    if (!user && data.email) {
+      const email = data.email.toLowerCase().trim();
+      user = await this.userModel.findOne({ email });
+      if (user) {
+        // Link the Apple ID to the existing account
+        user.appleId = data.appleId;
+        await user.save();
+      }
+    }
+
+    if (user?.status === 'rejected') {
+      return {
+        success: false,
+        userExists: true,
+        message: 'Your account has been rejected. Please contact support.',
+      };
+    }
+
+    if (!user) {
+      user = await this.userModel.create({
+        appleId: data.appleId,
+        email: data.email ? data.email.toLowerCase().trim() : undefined,
+        name: data.name,
+        fullName: data.name,
+        status: 'pending',
+        role: 'user',
+      });
+    }
+
+    const token = await this.generateToken(user.id);
+    return {
+      success: true,
+      accessToken: token,
+      userExists: true,
+    };
+  }
+
   async updateProfilePicture(
     userId: string,
     profilePictureUrl: string,
@@ -1754,7 +1801,9 @@ export class UsersService {
         brokerCompletion.brokerProfileComplete,
       ].filter(Boolean).length;
       const totalSections = 4;
-      progressPercentage = Math.round((completedSections / totalSections) * 100);
+      progressPercentage = Math.round(
+        (completedSections / totalSections) * 100,
+      );
     } else {
       const totalSlots = detailsTotal + 1;
       const completedSlots = detailsCompleted + (hasActiveLicense ? 1 : 0);
@@ -2123,5 +2172,23 @@ export class UsersService {
         totalTrades: buyTradesList.length + sellTradesList.length,
       },
     };
+  }
+
+  async sendTestEmail(to: string) {
+    console.log('==== SEND TEST EMAIL HIT ====');
+    console.log({
+      transporter: this.transporter,
+    });
+    console.log('EMAIL_USER:', process.env.EMAIL_USER);
+    console.log('EMAIL_PASS length:', process.env.EMAIL_PASS?.length);
+    console.log('EMAIL_PASS:', process.env.EMAIL_PASS);
+    await this.transporter.sendMail({
+      from: process.env.EMAIL_USER,
+      to,
+      subject: 'FarmicoX - Test Email',
+      text: 'This is a test email from FarmicoX. The Titan Mail configuration is working correctly.',
+      html: '<p>This is a test email from <strong>FarmicoX</strong>. The Titan Mail configuration is working correctly.</p>',
+    });
+    return { success: true, message: `Test email sent to ${to}` };
   }
 }
