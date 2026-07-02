@@ -85,7 +85,8 @@ export class NotificationDeliveryService {
     }
 
     await this.transporter.sendMail({
-      from: process.env.EMAIL_USER,
+      // from: process.env.EMAIL_USER,
+      from: '"Farmico World Alerts" <noreply@farmico.world>',
       to: email,
       subject: input.title,
       text: input.message,

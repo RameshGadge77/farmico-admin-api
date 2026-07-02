@@ -1075,7 +1075,8 @@ export class UsersService {
       console.log('📧 Sending email to:', target);
       console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        // from: process.env.EMAIL_USER,
+        from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
@@ -1106,7 +1107,8 @@ export class UsersService {
       console.log('📧 Sending forgot password email to:', target);
       console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        // from: process.env.EMAIL_USER,
+        from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
@@ -1144,7 +1146,8 @@ export class UsersService {
 
     if (type === 'email') {
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        // from: process.env.EMAIL_USER,
+        from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your Login OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
@@ -2183,7 +2186,8 @@ export class UsersService {
     console.log('EMAIL_PASS length:', process.env.EMAIL_PASS?.length);
     console.log('EMAIL_PASS:', process.env.EMAIL_PASS);
     await this.transporter.sendMail({
-      from: process.env.EMAIL_USER,
+      // from: process.env.EMAIL_USER,
+      from: '"Farmico World Alerts" <noreply@farmico.world>',
       to,
       subject: 'FarmicoX - Test Email',
       text: 'This is a test email from FarmicoX. The Titan Mail configuration is working correctly.',
