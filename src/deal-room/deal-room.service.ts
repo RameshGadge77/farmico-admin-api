@@ -2306,6 +2306,136 @@ export class DealRoomService {
     };
   }
 
+  async listForAdmin({
+    page = 1,
+    limit = 20,
+    search = '',
+    status = '',
+  }: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    status?: string;
+  }) {
+    const safePage = Math.max(1, Number(page || 1));
+    const safeLimit = Math.min(Math.max(1, Number(limit || 20)), 50);
+    const skip = (safePage - 1) * safeLimit;
+    const term = String(search || '').trim();
+    const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const filter: Record<string, any> = {};
+
+    if (status && Object.values(DealRoomStatus).includes(status as DealRoomStatus)) {
+      filter.status = status;
+    }
+
+    if (term) {
+      const regex = { $regex: escapedTerm, $options: 'i' };
+      const [matchedUsers, matchedProducts] = await Promise.all([
+        this.userModel
+          .find({
+            $or: [
+              { name: regex },
+              { fullName: regex },
+              { email: regex },
+              { phone: regex },
+              { companyName: regex },
+            ],
+          })
+          .select('_id')
+          .limit(50)
+          .lean()
+          .exec(),
+        this.productModel
+          .find({ name: regex })
+          .select('_id')
+          .limit(50)
+          .lean()
+          .exec(),
+      ]);
+      const userIds = matchedUsers.map((user) => user._id);
+      const productIds = matchedProducts.map((product) => product._id);
+      const objectId = Types.ObjectId.isValid(term)
+        ? new Types.ObjectId(term)
+        : undefined;
+
+      filter.$or = [
+        { dealCode: regex },
+        { title: regex },
+        { symbol: regex },
+        { skuId: regex },
+        { notes: regex },
+        ...(objectId
+          ? [
+              { _id: objectId },
+              { tradeId: objectId },
+              { buyOrderId: objectId },
+              { sellOrderId: objectId },
+            ]
+          : []),
+        ...(userIds.length
+          ? [
+              { buyerId: { $in: userIds } },
+              { sellerId: { $in: userIds } },
+              { buyerBrokerId: { $in: userIds } },
+              { sellerBrokerId: { $in: userIds } },
+              { commonBrokerId: { $in: userIds } },
+              { invitedBuyerBrokerId: { $in: userIds } },
+              { invitedSellerBrokerId: { $in: userIds } },
+              { invitedCommonBrokerId: { $in: userIds } },
+              { 'participants.userId': { $in: userIds } },
+            ]
+          : []),
+        ...(productIds.length ? [{ productId: { $in: productIds } }] : []),
+      ];
+    }
+
+    const [rooms, total] = await Promise.all([
+      this.dealRoomModel
+        .find(filter)
+        .select(
+          'tradeId buyOrderId sellOrderId productId symbol skuId quantity price buyerId sellerId buyerBrokerId sellerBrokerId invitedBuyerBrokerId invitedSellerBrokerId invitedCommonBrokerId commonBrokerId assignmentMode status participants commission dealCode brokerCoordinationStatus buyerBrokerCommission sellerBrokerCommission coordinationChecklist title closedAt createdAt updatedAt',
+        )
+        .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
+        .populate('buyOrderId', 'retained dispatched status side symbol skuId')
+        .populate('sellOrderId', 'retained dispatched status side symbol skuId')
+        .populate('buyerId', USER_SELECT)
+        .populate('sellerId', USER_SELECT)
+        .populate('buyerBrokerId', USER_SELECT)
+        .populate('sellerBrokerId', USER_SELECT)
+        .populate('invitedBuyerBrokerId', USER_SELECT)
+        .populate('invitedSellerBrokerId', USER_SELECT)
+        .populate('invitedCommonBrokerId', USER_SELECT)
+        .populate('commonBrokerId', USER_SELECT)
+        .populate({
+          path: 'productId',
+          select: 'name category packagingUnit',
+          populate: {
+            path: 'packagingUnit',
+            select: 'name defaultQuantity type value',
+          },
+        })
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .lean()
+        .exec(),
+      this.dealRoomModel.countDocuments(filter).exec(),
+    ]);
+
+    return {
+      success: true,
+      data: rooms.map((room) =>
+        this.enrichDealRoomView(room as unknown as DealRoom),
+      ),
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages: Math.ceil(total / safeLimit),
+      },
+    };
+  }
+
   async findOne(id: string, userId: string) {
     const initialRoom = await this.findRoomForUser(id, userId);
     await this.syncDealRoomBrokersFromRoomOrders(initialRoom);

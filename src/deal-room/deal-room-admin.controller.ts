@@ -1,4 +1,4 @@
-import { Body, Controller, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
@@ -11,6 +11,23 @@ import { SyncExistingCoordinationChecklistsDto } from './dto/deal-room.dto';
 @Controller('deal-rooms-admin')
 export class DealRoomAdminController {
   constructor(private readonly dealRoomService: DealRoomService) {}
+
+  @Get()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  listDealRoomsForAdmin(
+    @Query('page') page: string = '1',
+    @Query('limit') limit: string = '20',
+    @Query('search') search: string = '',
+    @Query('status') status: string = '',
+  ) {
+    return this.dealRoomService.listForAdmin({
+      page: parseInt(page, 10),
+      limit: parseInt(limit, 10),
+      search,
+      status,
+    });
+  }
 
   @Patch('checklist/sync-existing')
   syncExistingChecklists(@Body() dto: SyncExistingCoordinationChecklistsDto) {

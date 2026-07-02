@@ -482,10 +482,12 @@ export class FundsController {
   async getFundLeadFormsForAdmin(
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '20',
+    @Query('search') search: string = '',
   ) {
     return this.fundsService.getFundLeadFormsForAdmin(
       parseInt(page, 10),
       parseInt(limit, 10),
+      search,
     );
   }
 }

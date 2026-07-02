@@ -162,21 +162,35 @@ export class FundsService {
     };
   }
 
-  async getFundLeadFormsForAdmin(page = 1, limit = 20) {
+  async getFundLeadFormsForAdmin(page = 1, limit = 20, search = '') {
     const safePage = Math.max(1, Number(page || 1));
     const safeLimit = Math.min(Math.max(1, Number(limit || 20)), 100);
     const skip = (safePage - 1) * safeLimit;
+    const term = String(search || '').trim();
+    const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const filter = term
+      ? {
+          $or: [
+            { name: { $regex: escapedTerm, $options: 'i' } },
+            { phoneNumber: { $regex: escapedTerm, $options: 'i' } },
+            { email: { $regex: escapedTerm, $options: 'i' } },
+            { city: { $regex: escapedTerm, $options: 'i' } },
+            { productsInterested: { $regex: escapedTerm, $options: 'i' } },
+            { description: { $regex: escapedTerm, $options: 'i' } },
+          ],
+        }
+      : {};
 
     const [rows, total] = await Promise.all([
       this.fundLeadFormModel
-        .find({})
+        .find(filter)
         .populate('userId', 'name fullName email phone')
         .sort({ updatedAt: -1 })
         .skip(skip)
         .limit(safeLimit)
         .lean()
         .exec(),
-      this.fundLeadFormModel.countDocuments({}).exec(),
+      this.fundLeadFormModel.countDocuments(filter).exec(),
     ]);
 
     return {
