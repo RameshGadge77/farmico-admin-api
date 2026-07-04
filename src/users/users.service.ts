@@ -1188,64 +1188,118 @@ export class UsersService {
     );
   }
 
-  private async sendPhoneOtpViaMsg91(target: string, otp: string) {
+  // private async sendPhoneOtpViaMsg91(target: string, otp: string) {
+  //   const authKey = process.env.MSG91_AUTH_KEY;
+  //   if (!authKey) {
+  //     throw new Error('MSG91_AUTH_KEY is not configured');
+  //   }
+
+  //   const otpMessage = `Your OTP is ${otp}. It expires in 5 minutes.`;
+  //   const mobile = `91${target}`;
+  //   const templateId = process.env.MSG91_TEMPLATE_ID;
+
+  //   if (templateId) {
+  //     const url = `https://control.msg91.com/api/v5/otp?template_id=${encodeURIComponent(
+  //       templateId,
+  //     )}&mobile=${encodeURIComponent(mobile)}&otp=${encodeURIComponent(otp)}`;
+
+  //     const response = await fetch(url, {
+  //       method: 'POST',
+  //       headers: {
+  //         authkey: authKey,
+  //         'Content-Type': 'application/json',
+  //       },
+  //     });
+
+  //     if (!response.ok) {
+  //       const errorBody = await response.text();
+  //       throw new Error(
+  //         `MSG91 OTP API failed with status ${response.status}: ${errorBody}`,
+  //       );
+  //     }
+
+  //     return;
+  //   }
+
+  //   const response = await fetch('https://api.msg91.com/api/v2/sendsms', {
+  //     method: 'POST',
+  //     headers: {
+  //       authkey: authKey,
+  //       'Content-Type': 'application/json',
+  //     },
+  //     body: JSON.stringify({
+  //       sender: process.env.MSG91_SENDER_ID || 'FARMWD',
+  //       route: process.env.MSG91_ROUTE || '4',
+  //       country: '91',
+  //       sms: [
+  //         {
+  //           message: otpMessage,
+  //           to: [target],
+  //         },
+  //       ],
+  //     }),
+  //   });
+
+  //   if (!response.ok) {
+  //     const errorBody = await response.text();
+  //     throw new Error(
+  //       `MSG91 send SMS API failed with status ${response.status}: ${errorBody}`,
+  //     );
+  //   }
+  // }
+
+  private async sendPhoneOtpViaMsg91(
+    target: string,
+    otp: string,
+  ): Promise<void> {
     const authKey = process.env.MSG91_AUTH_KEY;
+    const templateId = process.env.MSG91_TEMPLATE_ID;
+    const senderId = process.env.MSG91_SENDER_ID;
+
     if (!authKey) {
       throw new Error('MSG91_AUTH_KEY is not configured');
     }
 
-    const otpMessage = `Your OTP is ${otp}. It expires in 5 minutes.`;
-    const mobile = `91${target}`;
-    const templateId = process.env.MSG91_TEMPLATE_ID;
-
-    if (templateId) {
-      const url = `https://control.msg91.com/api/v5/otp?template_id=${encodeURIComponent(
-        templateId,
-      )}&mobile=${encodeURIComponent(mobile)}&otp=${encodeURIComponent(otp)}`;
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          authkey: authKey,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        const errorBody = await response.text();
-        throw new Error(
-          `MSG91 OTP API failed with status ${response.status}: ${errorBody}`,
-        );
-      }
-
-      return;
+    if (!templateId) {
+      throw new Error('MSG91_TEMPLATE_ID is not configured');
     }
 
-    const response = await fetch('https://api.msg91.com/api/v2/sendsms', {
+    const payload: any = {
+      template_id: templateId,
+      short_url: 0,
+      recipients: [
+        {
+          mobiles: `91${target}`,
+
+          // Replace VAR1 with whatever variable name
+          // you created inside the MSG91 template.
+          VAR1: otp,
+        },
+      ],
+    };
+
+    // Only include sender if your MSG91 Flow uses "From API"
+    if (senderId) {
+      payload.sender = senderId;
+    }
+
+    const response = await fetch('https://control.msg91.com/api/v5/flow', {
       method: 'POST',
       headers: {
         authkey: authKey,
         'Content-Type': 'application/json',
+        accept: 'application/json',
       },
-      body: JSON.stringify({
-        sender: process.env.MSG91_SENDER_ID || 'FARMCO',
-        route: process.env.MSG91_ROUTE || '4',
-        country: '91',
-        sms: [
-          {
-            message: otpMessage,
-            to: [target],
-          },
-        ],
-      }),
+      body: JSON.stringify(payload),
     });
 
+    const body = await response.text();
+
     if (!response.ok) {
-      const errorBody = await response.text();
-      throw new Error(
-        `MSG91 send SMS API failed with status ${response.status}: ${errorBody}`,
-      );
+      throw new Error(`MSG91 Flow API failed (${response.status}): ${body}`);
     }
+
+    console.log('MSG91 Response:', body);
   }
 
   // send OTP (email or phone)
@@ -1275,7 +1329,8 @@ export class UsersService {
       console.log('📧 Sending email to:', target);
       console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        // from: process.env.EMAIL_USER,
+        from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
@@ -1306,7 +1361,8 @@ export class UsersService {
       console.log('📧 Sending forgot password email to:', target);
       console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        // from: process.env.EMAIL_USER,
+        from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
@@ -1344,7 +1400,8 @@ export class UsersService {
 
     if (type === 'email') {
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        // from: process.env.EMAIL_USER,
+        from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your Login OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
@@ -1583,14 +1640,30 @@ export class UsersService {
     }
 
     if (!user) {
+      if (!data.email) {
+        return {
+          success: false,
+          needsEmail: true,
+          userExists: false,
+          message: 'Email is required to create a new account with Apple.',
+        };
+      }
+
       user = await this.userModel.create({
         appleId: data.appleId,
-        email: data.email ? data.email.toLowerCase().trim() : undefined,
+        email: data.email.toLowerCase().trim(),
         name: data.name,
         fullName: data.name,
         status: 'pending',
         role: 'user',
       });
+    } else if (data.email && !user.email) {
+      user.email = data.email.toLowerCase().trim();
+      if (data.name && !user.name) {
+        user.name = data.name;
+        user.fullName = data.name;
+      }
+      await user.save();
     }
 
     const token = await this.generateToken(user.id);
@@ -2383,12 +2456,26 @@ export class UsersService {
     console.log('EMAIL_PASS length:', process.env.EMAIL_PASS?.length);
     console.log('EMAIL_PASS:', process.env.EMAIL_PASS);
     await this.transporter.sendMail({
-      from: process.env.EMAIL_USER,
+      // from: process.env.EMAIL_USER,
+      from: '"Farmico World Alerts" <noreply@farmico.world>',
       to,
       subject: 'FarmicoX - Test Email',
       text: 'This is a test email from FarmicoX. The Titan Mail configuration is working correctly.',
       html: '<p>This is a test email from <strong>FarmicoX</strong>. The Titan Mail configuration is working correctly.</p>',
     });
     return { success: true, message: `Test email sent to ${to}` };
+  }
+
+  async sendTestOtp() {
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+
+    await this.sendPhoneOtpViaMsg91('6307465366', otp);
+
+    return {
+      success: true,
+      phone: '6307465366',
+      otp,
+      message: 'OTP sent successfully',
+    };
   }
 }
