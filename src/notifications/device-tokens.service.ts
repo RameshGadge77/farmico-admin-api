@@ -110,4 +110,13 @@ export class DeviceTokensService {
       },
     );
   }
+
+  async deleteAllForUser(userId: string, userModel: 'User' | 'Admin' = 'User') {
+    const result = await this.userDeviceModel.deleteMany({
+      userId: new Types.ObjectId(userId),
+      userModel,
+    });
+
+    return result.deletedCount ?? 0;
+  }
 }

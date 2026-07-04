@@ -19,6 +19,23 @@ import {
   ProductListingSchema,
 } from '../products/schemas/product-listing.schema';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { UserAddress, UserAddressSchema } from '../user-addresses/user-address.schema';
+import { UserDevice, UserDeviceSchema } from '../notifications/schemas/user-device.schema';
+import { BrokerProfile, BrokerProfileSchema } from '../broker/broker-profile.schema';
+import { BrokerRating, BrokerRatingSchema } from '../broker/broker-rating.schema';
+import { Fund, FundSchema } from '../funds/fund.schema';
+import { FundRequest, FundRequestSchema } from './fund-request.schema';
+import { FundLeadForm, FundLeadFormSchema } from '../funds/fund-lead-form.schema';
+import {
+  Notification,
+  NotificationSchema,
+} from '../notifications/schemas/notification.schema';
+import { Receipt, ReceiptSchema } from '../receipts/schemas/receipt.schema';
+import { Watchlist, WatchlistSchema } from '../schemas/watchlist.schema';
+import {
+  SellerInventory,
+  SellerInventorySchema,
+} from '../products/schemas/seller-inventory.schema';
 
 @Module({
   imports: [
@@ -31,6 +48,17 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: Trade.name, schema: TradeSchema },
       { name: Order.name, schema: OrderSchema },
       { name: ProductListing.name, schema: ProductListingSchema },
+      { name: UserAddress.name, schema: UserAddressSchema },
+      { name: UserDevice.name, schema: UserDeviceSchema },
+      { name: BrokerProfile.name, schema: BrokerProfileSchema },
+      { name: BrokerRating.name, schema: BrokerRatingSchema },
+      { name: Fund.name, schema: FundSchema },
+      { name: FundRequest.name, schema: FundRequestSchema },
+      { name: FundLeadForm.name, schema: FundLeadFormSchema },
+      { name: Notification.name, schema: NotificationSchema },
+      { name: Receipt.name, schema: ReceiptSchema },
+      { name: Watchlist.name, schema: WatchlistSchema },
+      { name: SellerInventory.name, schema: SellerInventorySchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

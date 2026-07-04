@@ -282,3 +282,20 @@ export class ResetPasswordDto {
   @MinLength(6)
   password: string;
 }
+
+export class DeleteAccountDto {
+  @IsString()
+  @IsNotEmpty()
+  otp: string;
+
+  @IsString()
+  @IsNotEmpty()
+  actualOtp: string;
+
+  @IsString()
+  @IsNotEmpty()
+  target: string;
+
+  @IsEnum(['email', 'phone'])
+  type: 'email' | 'phone';
+}

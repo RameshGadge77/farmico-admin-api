@@ -30,6 +30,7 @@ import {
   RegisterUserDto,
   ApproveUserDto,
   ResetPasswordDto,
+  DeleteAccountDto,
 } from './user.dto';
 import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../common/roles.decorator';
@@ -577,6 +578,18 @@ export class UsersController {
   @UseGuards(JwtUserAuthGuard)
   async getRedirectionDetails(@Request() req: any) {
     return this.usersService.getUserRedirectionDetails(req.user._id);
+  }
+
+  @Delete('me/account')
+  @UseGuards(JwtUserAuthGuard)
+  async deleteMyAccount(@Request() req: any, @Body() dto: DeleteAccountDto) {
+    return this.usersService.deleteMyAccount(req.user._id.toString(), dto);
+  }
+
+  @Post('me/account/delete-otp')
+  @UseGuards(JwtUserAuthGuard)
+  async sendAccountDeletionOtp(@Request() req: any) {
+    return this.usersService.sendAccountDeletionOtp(req.user._id.toString());
   }
 
   @Get('me/onboarding-screen')

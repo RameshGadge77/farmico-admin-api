@@ -1168,4 +1168,19 @@ export class BrokerService implements OnModuleInit {
       },
     };
   }
+
+  async deleteUserBrokerData(userId: string) {
+    const oid = new Types.ObjectId(userId);
+    const [profileResult, ratingResult] = await Promise.all([
+      this.brokerProfileModel.deleteMany({ userId: oid }),
+      this.brokerRatingModel.deleteMany({
+        $or: [{ brokerId: oid }, { raterUserId: oid }],
+      }),
+    ]);
+
+    return {
+      deletedProfiles: profileResult.deletedCount ?? 0,
+      deletedRatings: ratingResult.deletedCount ?? 0,
+    };
+  }
 }

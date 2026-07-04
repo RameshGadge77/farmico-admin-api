@@ -46,6 +46,14 @@ import { BrokerService } from '../broker/broker.service';
 import { ProductListing } from '../products/schemas/product-listing.schema';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
+import { Notification } from '../notifications/schemas/notification.schema';
+import { DeviceTokensService } from '../notifications/device-tokens.service';
+import { Fund } from '../funds/fund.schema';
+import { FundRequest } from './fund-request.schema';
+import { FundLeadForm } from '../funds/fund-lead-form.schema';
+import { Receipt } from '../receipts/schemas/receipt.schema';
+import { Watchlist } from '../schemas/watchlist.schema';
+import { SellerInventory } from '../products/schemas/seller-inventory.schema';
 
 @Injectable()
 export class UsersService {
@@ -60,10 +68,22 @@ export class UsersService {
     private productListingModel: Model<ProductListing>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Order.name) private orderModel: Model<Order>,
+    @InjectModel(Notification.name)
+    private notificationModel: Model<Notification>,
+    @InjectModel(Fund.name) private fundModel: Model<Fund>,
+    @InjectModel(FundRequest.name)
+    private fundRequestModel: Model<FundRequest>,
+    @InjectModel(FundLeadForm.name)
+    private fundLeadFormModel: Model<FundLeadForm>,
+    @InjectModel(Receipt.name) private receiptModel: Model<Receipt>,
+    @InjectModel(Watchlist.name) private watchlistModel: Model<Watchlist>,
+    @InjectModel(SellerInventory.name)
+    private sellerInventoryModel: Model<SellerInventory>,
     private jwtService: JwtService,
     private userAddressesService: UserAddressesService,
     private brokerService: BrokerService,
     private notificationsService: NotificationsService,
+    private deviceTokensService: DeviceTokensService,
   ) {
     this.transporter = nodemailer.createTransport({
       host: 'smtpout.secureserver.net',
@@ -759,6 +779,186 @@ export class UsersService {
     if (result.deletedCount === 0) {
       throw new NotFoundException('User not found');
     }
+  }
+
+  async deleteMyAccount(
+    userId: string,
+    dto: {
+      otp: string;
+      actualOtp: string;
+      target: string;
+      type: 'email' | 'phone';
+    },
+  ) {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user ID');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+    const user = await this.userModel.findById(userObjectId).exec();
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const normalizedTarget =
+      dto.type === 'email' ? dto.target.trim().toLowerCase() : dto.target.trim();
+    const userTarget =
+      dto.type === 'email'
+        ? user.email?.toLowerCase()
+        : user.phone?.trim();
+
+    if (!userTarget || userTarget !== normalizedTarget) {
+      throw new BadRequestException(
+        'Verification target does not match your account',
+      );
+    }
+
+    await this.verifyOtp(
+      normalizedTarget,
+      dto.otp,
+      dto.type,
+      dto.actualOtp,
+    );
+
+    const [
+      cancelledOrders,
+      deletedListings,
+      deletedLicenses,
+      deletedAddresses,
+      deletedDevices,
+      brokerCleanup,
+      deletedFunds,
+      deletedFundRequests,
+      deletedFundLeadForms,
+      deletedNotifications,
+      deletedWatchlists,
+      deletedSellerInventory,
+      deletedReceipts,
+    ] = await Promise.all([
+      this.orderModel.updateMany(
+        {
+          userId: userObjectId,
+          userModel: 'User',
+          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+        },
+        { $set: { status: 'CANCELLED' } },
+      ),
+      this.productListingModel.deleteMany({
+        $or: [{ seller: userObjectId }, { createdBy: userObjectId }],
+      }),
+      this.licenseModel.deleteMany({ userId: userObjectId }),
+      this.userAddressesService.deleteAllForUser(userId),
+      this.deviceTokensService.deleteAllForUser(userId, 'User'),
+      this.brokerService.deleteUserBrokerData(userId),
+      this.fundModel.deleteMany({
+        ownerId: userObjectId,
+        ownerModel: 'User',
+      }),
+      this.fundRequestModel.deleteMany({ userId: userObjectId }),
+      this.fundLeadFormModel.deleteMany({ userId: userObjectId }),
+      this.notificationModel.deleteMany({
+        recipientId: userObjectId,
+        recipientModel: 'User',
+      }),
+      this.watchlistModel.deleteMany({ user: userObjectId }),
+      this.sellerInventoryModel.deleteMany({ sellerId: userObjectId }),
+      this.receiptModel.deleteMany({ createdBy: userObjectId }),
+    ]);
+
+    await Promise.all([
+      this.aadhaarModel.deleteMany({ user: userObjectId }),
+      this.panModel.deleteMany({ user: userObjectId }),
+      this.gstModel.deleteMany({ user: userObjectId }),
+    ]);
+
+    await this.userModel.deleteOne({ _id: userObjectId });
+
+    return {
+      success: true,
+      message:
+        'Your account and associated profile data have been permanently deleted.',
+      deleted: {
+        cancelledOrders: cancelledOrders.modifiedCount ?? 0,
+        listings: deletedListings.deletedCount ?? 0,
+        licenses: deletedLicenses.deletedCount ?? 0,
+        addresses: deletedAddresses,
+        devices: deletedDevices,
+        brokerProfiles: brokerCleanup.deletedProfiles,
+        brokerRatings: brokerCleanup.deletedRatings,
+        funds: deletedFunds.deletedCount ?? 0,
+        fundRequests: deletedFundRequests.deletedCount ?? 0,
+        fundLeadForms: deletedFundLeadForms.deletedCount ?? 0,
+        notifications: deletedNotifications.deletedCount ?? 0,
+        watchlists: deletedWatchlists.deletedCount ?? 0,
+        sellerInventory: deletedSellerInventory.deletedCount ?? 0,
+        receipts: deletedReceipts.deletedCount ?? 0,
+      },
+    };
+  }
+
+  async sendAccountDeletionOtp(userId: string) {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user ID');
+    }
+
+    const user = await this.userModel.findById(userId).exec();
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    let type: 'email' | 'phone';
+    let target: string;
+
+    if (user.phone?.trim()) {
+      type = 'phone';
+      target = user.phone.trim();
+    } else if (user.email?.trim()) {
+      type = 'email';
+      target = user.email.trim().toLowerCase();
+    } else {
+      throw new BadRequestException(
+        'Your account does not have an email or phone number for verification',
+      );
+    }
+
+    const otp = this.generateOtp(6);
+    console.log(`Generated account deletion OTP for ${type} ${target}: ${otp}`);
+
+    if (type === 'email') {
+      await this.transporter.sendMail({
+        from: process.env.EMAIL_USER,
+        to: target,
+        subject: 'Confirm account deletion',
+        text: `Your Farmico account deletion code is ${otp}. It expires in 5 minutes. If you did not request this, contact support immediately.`,
+      });
+    } else {
+      await this.sendPhoneOtpViaMsg91(target, otp);
+    }
+
+    return {
+      success: true,
+      otp,
+      type,
+      target,
+      maskedTarget: this.maskContact(target, type),
+      message: `Verification code sent to ${this.maskContact(target, type)}`,
+    };
+  }
+
+  private maskContact(target: string, type: 'email' | 'phone') {
+    if (type === 'email') {
+      const [local, domain] = target.split('@');
+      if (!local || !domain) {
+        return target;
+      }
+      const visible = local.slice(0, Math.min(2, local.length));
+      return `${visible}***@${domain}`;
+    }
+
+    const digits = target.replace(/\D/g, '');
+    const suffix = digits.slice(-4) || target.slice(-4);
+    return `******${suffix}`;
   }
 
   async getPendingUsers(): Promise<any[]> {

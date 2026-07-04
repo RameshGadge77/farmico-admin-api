@@ -183,4 +183,16 @@ export class UserAddressesService {
       .sort({ isDefault: -1, createdAt: -1 })
       .exec();
   }
+
+  async deleteAllForUser(userId: string) {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user ID');
+    }
+
+    const result = await this.userAddressModel.deleteMany({
+      userId: new Types.ObjectId(userId),
+    });
+
+    return result.deletedCount ?? 0;
+  }
 }
