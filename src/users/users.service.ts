@@ -802,11 +802,11 @@ export class UsersService {
     }
 
     const normalizedTarget =
-      dto.type === 'email' ? dto.target.trim().toLowerCase() : dto.target.trim();
-    const userTarget =
       dto.type === 'email'
-        ? user.email?.toLowerCase()
-        : user.phone?.trim();
+        ? dto.target.trim().toLowerCase()
+        : dto.target.trim();
+    const userTarget =
+      dto.type === 'email' ? user.email?.toLowerCase() : user.phone?.trim();
 
     if (!userTarget || userTarget !== normalizedTarget) {
       throw new BadRequestException(
@@ -814,12 +814,7 @@ export class UsersService {
       );
     }
 
-    await this.verifyOtp(
-      normalizedTarget,
-      dto.otp,
-      dto.type,
-      dto.actualOtp,
-    );
+    await this.verifyOtp(normalizedTarget, dto.otp, dto.type, dto.actualOtp);
 
     const [
       cancelledOrders,
@@ -1252,9 +1247,11 @@ export class UsersService {
     target: string,
     otp: string,
   ): Promise<void> {
+    console.log('📨 sendPhoneOtpViaMsg91 called with:', { target, otp });
     const authKey = process.env.MSG91_AUTH_KEY;
     const templateId = process.env.MSG91_TEMPLATE_ID;
     const senderId = process.env.MSG91_SENDER_ID;
+    console.log({ authKey, templateId, senderId });
 
     if (!authKey) {
       throw new Error('MSG91_AUTH_KEY is not configured');
@@ -1273,7 +1270,7 @@ export class UsersService {
 
           // Replace VAR1 with whatever variable name
           // you created inside the MSG91 template.
-          VAR1: otp,
+          var: otp,
         },
       ],
     };
@@ -1294,12 +1291,13 @@ export class UsersService {
     });
 
     const body = await response.text();
+    console.log({ response, body });
 
-    if (!response.ok) {
-      throw new Error(`MSG91 Flow API failed (${response.status}): ${body}`);
-    }
+    // if (!response.ok) {
+    //   throw new Error(`MSG91 Flow API failed (${response.status}): ${body}`);
+    // }
 
-    console.log('MSG91 Response:', body);
+    // console.log('MSG91 Response:', body);
   }
 
   // send OTP (email or phone)
@@ -2474,6 +2472,7 @@ export class UsersService {
     return {
       success: true,
       phone: '6307465366',
+      // phone: '8839036394',
       otp,
       message: 'OTP sent successfully',
     };
