@@ -1637,6 +1637,8 @@ export class UsersService {
       };
     }
 
+    console.log({ data });
+
     if (!user) {
       if (!data.email) {
         return {
