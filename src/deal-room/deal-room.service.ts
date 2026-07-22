@@ -2182,7 +2182,7 @@ export class DealRoomService {
       ),
       responsibilities: [],
       title: params.symbol
-        ? `Trade — ${params.symbol}`
+        ? `Trade - ${params.symbol}`
         : 'Matched trade deal room',
       createdBy: new Types.ObjectId(buyerId),
     });
@@ -2318,7 +2318,7 @@ export class DealRoomService {
     status?: string;
   }) {
     const safePage = Math.max(1, Number(page || 1));
-    const safeLimit = Math.min(Math.max(1, Number(limit || 20)), 50);
+    const safeLimit = Math.min(Math.max(1, Number(limit || 20)), 1000);
     const skip = (safePage - 1) * safeLimit;
     const term = String(search || '').trim();
     const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -2408,11 +2408,21 @@ export class DealRoomService {
         .populate('commonBrokerId', USER_SELECT)
         .populate({
           path: 'productId',
-          select: 'name category packagingUnit',
-          populate: {
-            path: 'packagingUnit',
-            select: 'name defaultQuantity type value',
-          },
+          select: 'name category qualityType packagingUnit lowestTradeableUnit',
+          populate: [
+            {
+              path: 'category',
+              select: 'name defaultQuantity type value',
+            },
+            {
+              path: 'qualityType',
+              select: 'name defaultQuantity type value',
+            },
+            {
+              path: 'packagingUnit',
+              select: 'name defaultQuantity type value',
+            },
+          ],
         })
         .sort({ updatedAt: -1, createdAt: -1 })
         .skip(skip)

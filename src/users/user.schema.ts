@@ -76,6 +76,9 @@ export class User {
   @Prop({ type: Boolean, default: false })
   profileCompleted: boolean;
 
+  @Prop({ type: Boolean, default: false, index: true })
+  isTestUser: boolean;
+
   @Prop({
     type: {
       address: { type: String },

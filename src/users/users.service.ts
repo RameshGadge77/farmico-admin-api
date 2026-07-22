@@ -1440,15 +1440,22 @@ export class UsersService {
     }
   }
 
-  private async generateToken(id: ObjectId) {
+  /**
+   * Production app-user JWT ({ sub }, 10d). Used by signup/login and load-testing.
+   */
+  async generateAccessToken(id: ObjectId | string): Promise<string> {
     const accessToken = await this.jwtService.signAsync(
       { sub: id },
       {
         expiresIn: '10d',
       },
     );
-    console.log({ accessToken });
     return accessToken;
+  }
+
+  /** @deprecated Prefer generateAccessToken — kept as alias for internal call sites */
+  private async generateToken(id: ObjectId) {
+    return this.generateAccessToken(id);
   }
 
   async signUpUser(body: SignUpUserDto) {

@@ -28,6 +28,7 @@ import { SupportModule } from './support/support.module';
 import { BenchmarkSuiteModule } from './benchmark-suite/benchmark-suite.module';
 import { BrokerModule } from './broker/broker.module';
 import { DealRoomModule } from './deal-room/deal-room.module';
+import { LoadTestingModule } from './load-testing/load-testing.module';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { DealRoomModule } from './deal-room/deal-room.module';
     BenchmarkSuiteModule,
     BrokerModule,
     DealRoomModule,
+    LoadTestingModule,
   ],
   controllers: [AppController],
   providers: [
