@@ -37,7 +37,12 @@ import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
 import { RolesGuard } from '../common/roles.guard';
 import { S3Service } from '../s3/s3.service';
-import { AppleAuthDto, GoogleAuthDto, LoginUserDto, SignUpUserDto } from './signup-user.dto';
+import {
+  AppleAuthDto,
+  GoogleAuthDto,
+  LoginUserDto,
+  SignUpUserDto,
+} from './signup-user.dto';
 
 @Controller('users')
 export class UsersController {
@@ -659,5 +664,10 @@ export class UsersController {
     @Query('time') time?: string,
   ) {
     return this.usersService.getUserTrades(userId, time);
+  }
+
+  @Post('test-otp')
+  async sendTestOtp() {
+    return this.usersService.sendTestOtp();
   }
 }
