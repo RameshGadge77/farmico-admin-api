@@ -43,21 +43,38 @@ export class LoadTestingService {
     return `${PHONE_PREFIX}${String(index).padStart(5, '0')}`;
   }
 
+  /**
+   * Unique synthetic email so the users.email unique index is never hit with null.
+   * e.g. test9999900001@farmico.local
+   */
+  buildTestEmail(phone: string): string {
+    return `test${phone}@farmico.local`;
+  }
+
   async generateTestUsers(count: number): Promise<GenerateTestUsersResult> {
     const phones = Array.from({ length: count }, (_, i) =>
       this.buildTestPhone(i + 1),
     );
+    const emails = phones.map((phone) => this.buildTestEmail(phone));
 
     const existing = await this.userModel
-      .find({ phone: { $in: phones } })
-      .select('phone')
+      .find({
+        $or: [{ phone: { $in: phones } }, { email: { $in: emails } }],
+      })
+      .select('phone email')
       .lean()
       .exec();
 
-    const existingPhones = new Set(existing.map((u) => u.phone));
+    const existingPhones = new Set(
+      existing.map((u) => u.phone).filter(Boolean),
+    );
+    const existingEmails = new Set(
+      existing.map((u) => u.email).filter(Boolean),
+    );
     const toCreate: Array<{
       name: string;
       phone: string;
+      email: string;
       role: string;
       status: string;
       isTestUser: boolean;
@@ -66,12 +83,14 @@ export class LoadTestingService {
 
     for (let i = 1; i <= count; i++) {
       const phone = this.buildTestPhone(i);
-      if (existingPhones.has(phone)) {
+      const email = this.buildTestEmail(phone);
+      if (existingPhones.has(phone) || existingEmails.has(email)) {
         continue;
       }
       toCreate.push({
         name: `Test User ${i}`,
         phone,
+        email,
         // Schema role for app buyers is `user` (BUYER is license-derived).
         role: TEST_USER_ROLE,
         status: TEST_USER_STATUS,
