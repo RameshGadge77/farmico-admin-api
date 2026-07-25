@@ -1547,11 +1547,13 @@ export class UsersService {
           message: 'User already exists',
         };
       }
+      console.log('creating new user');
       const newUser = await this.userModel.create({
         phone: body.target,
         status: 'pending',
         role: 'user',
       });
+      console.log('newUser', newUser);
       const token = await this.generateToken(newUser.id);
       return {
         success: true,
