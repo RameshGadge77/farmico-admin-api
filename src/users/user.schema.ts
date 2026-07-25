@@ -26,10 +26,10 @@ export class User {
   @Prop({ required: false })
   gstNumber: string;
 
-  @Prop({ nullable: true, unique: true })
+  @Prop({ nullable: true, unique: true, sparse: true })
   email: string;
 
-  @Prop({ nullable: true, unique: true })
+  @Prop({ nullable: true, unique: true, sparse: true })
   phone: string;
 
   @Prop({ required: false })
