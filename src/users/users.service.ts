@@ -264,11 +264,11 @@ export class UsersService {
       return updatedUser;
     }
 
-    // Create new user with pending status
+    // Create new user — no admin approval required, account is active immediately
     const user = new this.userModel({
       ...userData,
       password: hashedPassword,
-      status: 'pending',
+      status: 'approved',
       role: 'user',
       documents: userData.documents || [],
     });
@@ -370,10 +370,6 @@ export class UsersService {
           resolvedAddress,
         );
       }
-    }
-
-    if (!existingUser.profileCompleted && updatedUser.status === 'pending') {
-      await this.notifyProfilePendingApproval(updatedUser._id.toString());
     }
 
     return updatedUser;
@@ -1528,7 +1524,7 @@ export class UsersService {
       }
       const newUser = await this.userModel.create({
         email: body.target.toLowerCase(),
-        status: 'pending',
+        status: 'approved',
         role: 'user',
       });
       const token = await this.generateToken(newUser.id);
@@ -1550,7 +1546,7 @@ export class UsersService {
       console.log('creating new user');
       const newUser = await this.userModel.create({
         phone: body.target,
-        status: 'pending',
+        status: 'approved',
         role: 'user',
       });
       console.log('newUser', newUser);
@@ -1610,7 +1606,7 @@ export class UsersService {
         email,
         name: data.name,
         fullName: data.name,
-        status: 'pending',
+        status: 'approved',
         role: 'user',
       });
     }
@@ -1663,7 +1659,7 @@ export class UsersService {
         email: data.email.toLowerCase().trim(),
         name: data.name,
         fullName: data.name,
-        status: 'pending',
+        status: 'approved',
         role: 'user',
       });
     } else if (data.email && !user.email) {
@@ -1907,23 +1903,19 @@ export class UsersService {
 
   /**
    * Returns which screen the user should see based on onboarding state:
-   * - BUSINESS_DATA: panNumber or gstNumber not filled
-   * - LICENSE_PURCHASE: business data complete but no active license
-   * - APPROVAL_SCREEN: license purchased but admin has not approved
-   * - OK: all complete and approved
+   * - BUSINESS_DATA: personal profile not completed yet
+   * - LICENSE_PURCHASE: profile complete but no role/license selected
+   * - OK: profile complete and a role has been selected — no admin approval required
    */
   async getOnboardingScreen(userId: string): Promise<{
-    screen: 'BUSINESS_DATA' | 'LICENSE_PURCHASE' | 'APPROVAL_SCREEN' | 'OK';
+    screen: 'BUSINESS_DATA' | 'LICENSE_PURCHASE' | 'OK';
   }> {
     const user = await this.userModel.findById(userId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
-    const hasBusinessData = !!(
-      user.panNumber?.trim() && user.gstNumber?.trim()
-    );
-    if (!hasBusinessData) {
+    if (!user.profileCompleted) {
       return { screen: 'BUSINESS_DATA' };
     }
 
@@ -1934,11 +1926,6 @@ export class UsersService {
     });
     if (!activeLicense) {
       return { screen: 'LICENSE_PURCHASE' };
-    }
-
-    const adminApproved = user.status === 'approved';
-    if (!adminApproved) {
-      return { screen: 'APPROVAL_SCREEN' };
     }
 
     return { screen: 'OK' };
@@ -2011,38 +1998,23 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    // Detail fields (excluding aadhar; fullName used, not name)
+    // Detail fields — no KYC/email required (phone-first signup)
     const detailFields = {
       fullName: !!user.fullName?.trim(),
-      email: !!user.email?.trim(),
       dateOfBirth: !!user.dateOfBirth,
       designation: !!user.designation?.trim(),
-      panNumber: !!user.panNumber?.trim(),
-      gstNumber: !!user.gstNumber?.trim(),
       companyName: !!user.companyName?.trim(),
-      // address:
-      //   user.address &&
-      //   user.address.line1?.trim() &&
-      //   user.address.city?.trim() &&
-      //   user.address.country?.trim(),
     };
 
     const detailsCompleted = Object.values(detailFields).filter(Boolean).length;
     const detailsTotal = Object.keys(detailFields).length;
 
-    // Profile details: fullName, email, dateOfBirth, designation, companyName, address
+    // Profile details: personal info only (email optional for phone users)
     const profileDetailsComplete =
       detailFields.fullName &&
-      detailFields.email &&
       detailFields.dateOfBirth &&
       detailFields.designation &&
       detailFields.companyName;
-    // &&
-    // detailFields.address;
-
-    // Business details: pan and gst
-    const businessDetailsComplete =
-      detailFields.panNumber && detailFields.gstNumber;
 
     // License: has active license (status ACTIVE and not expired)
     const activeLicense = await this.licenseModel.findOne({
@@ -2055,15 +2027,15 @@ export class UsersService {
     const brokerCompletion =
       await this.brokerService.getBrokerProfileCompletion(userId);
 
-    // Sections that are not completed
+    // Sections that are not completed.
+    // Dashboard "Complete profile" card only surfaces brokerProfile —
+    // personal + role are handled by the onboarding gate separately.
     const incompleteSections: (
       | 'profileDetails'
-      | 'businessDetails'
       | 'license'
       | 'brokerProfile'
     )[] = [];
     if (!profileDetailsComplete) incompleteSections.push('profileDetails');
-    if (!businessDetailsComplete) incompleteSections.push('businessDetails');
     if (!hasActiveLicense) incompleteSections.push('license');
     if (
       brokerCompletion.hasActiveBrokerLicense &&
@@ -2072,20 +2044,27 @@ export class UsersService {
       incompleteSections.push('brokerProfile');
     }
 
-    // Progress: broker users use section-based completion (personal, business, license, broker profile).
-    // Non-broker users keep field-level detail slots plus license.
+    // Progress shown on the card:
+    // - Broker with incomplete marketplace profile → broker section progress
+    // - Everyone else with profile + role → 100%
     let progressPercentage: number;
-    if (brokerCompletion.hasActiveBrokerLicense) {
+    if (
+      brokerCompletion.hasActiveBrokerLicense &&
+      !brokerCompletion.brokerProfileComplete
+    ) {
+      progressPercentage = Math.min(
+        99,
+        Math.max(0, brokerCompletion.progressPercentage ?? 0),
+      );
+    } else if (profileDetailsComplete && hasActiveLicense) {
+      progressPercentage = 100;
+    } else if (brokerCompletion.hasActiveBrokerLicense) {
       const completedSections = [
         profileDetailsComplete,
-        businessDetailsComplete,
         hasActiveLicense,
         brokerCompletion.brokerProfileComplete,
       ].filter(Boolean).length;
-      const totalSections = 4;
-      progressPercentage = Math.round(
-        (completedSections / totalSections) * 100,
-      );
+      progressPercentage = Math.round((completedSections / 3) * 100);
     } else {
       const totalSlots = detailsTotal + 1;
       const completedSlots = detailsCompleted + (hasActiveLicense ? 1 : 0);
@@ -2106,7 +2085,7 @@ export class UsersService {
         hasActiveLicense,
       },
       incompleteSections,
-      adminApproved: user.status === 'approved',
+      adminApproved: true,
       broker: {
         hasActiveBrokerLicense: brokerCompletion.hasActiveBrokerLicense,
         progressPercentage: brokerCompletion.progressPercentage,

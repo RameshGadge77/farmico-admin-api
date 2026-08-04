@@ -48,7 +48,7 @@ export class User {
   @Prop({
     required: true,
     enum: ['pending', 'approved', 'rejected', 'active', 'inactive'],
-    default: 'pending',
+    default: 'approved',
   })
   status: string;
 

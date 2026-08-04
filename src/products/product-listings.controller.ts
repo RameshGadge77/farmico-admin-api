@@ -204,12 +204,6 @@ export class ProductListingsController {
     @Body() createListingDto: CreateProductListingDto,
     @Request() req,
   ) {
-    if (req.user.role === Role.USER && req.user.status !== 'approved') {
-      throw new ForbiddenException(
-        'Only approved users can create product listings',
-      );
-    }
-
     return this.listingsService.create(createListingDto, req.user._id, files);
   }
 
