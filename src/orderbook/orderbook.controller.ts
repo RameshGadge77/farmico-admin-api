@@ -1509,7 +1509,7 @@ export class OrderbookController {
       const order = await this.orderModel
         .findById(orderId)
         .select(
-          '_id userId side status orderType filledQuantity quantity remainingQuantity symbol createdAt updatedAt',
+          '_id userId side status orderType price filledQuantity quantity remainingQuantity symbol createdAt updatedAt productId location deliveryAddressId',
         )
         .lean()
         .exec();
@@ -1522,7 +1522,40 @@ export class OrderbookController {
         throw new BadRequestException('You can only view your own orders');
       }
 
-      return order;
+      let deliveryAddress: {
+        line1?: string;
+        line2?: string;
+        city?: string;
+        state?: string;
+        country?: string;
+        postalCode?: string;
+        label?: string;
+      } | null = null;
+
+      if (order.deliveryAddressId) {
+        try {
+          const address = await this.userAddressesService.getById(
+            userId.toString(),
+            order.deliveryAddressId.toString(),
+          );
+          deliveryAddress = {
+            line1: address.line1 || '',
+            line2: address.line2 || '',
+            city: address.city || '',
+            state: address.state || '',
+            country: address.country || '',
+            postalCode: address.postalCode || '',
+            label: (address as any).label || (address as any).name || '',
+          };
+        } catch {
+          deliveryAddress = null;
+        }
+      }
+
+      return {
+        ...order,
+        deliveryAddress,
+      };
     } catch (error) {
       if (
         error instanceof NotFoundException ||

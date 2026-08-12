@@ -3602,6 +3602,8 @@ export class ProductListingsService {
     quantity: number,
     sellerId: string,
     receiptId?: string,
+    origin?: string,
+    grossWeightPerUnit?: number,
   ): Promise<ProductListing> {
     // Check if user is an admin - admins don't need license validation
     const userIsAdmin = await this.isAdmin(sellerId);
@@ -3716,6 +3718,11 @@ export class ProductListingsService {
       receiptId,
       skuId,
       storageUnit: resolvedStorageObjectId,
+      origin: origin?.trim() || undefined,
+      grossWeightPerUnit:
+        typeof grossWeightPerUnit === 'number' && Number.isFinite(grossWeightPerUnit)
+          ? grossWeightPerUnit
+          : undefined,
       originalQuantity: safeQuantity,
       availableUnits: safeQuantity,
       listedQuantity: 0,

@@ -54,10 +54,31 @@ export class CreateListingStage1Dto {
   @IsNotEmpty()
   skuId: string;
 
-  @Transform(({ value }) => parseInt(value, 10))
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined
+    const parsed = parseFloat(value as string)
+    return Number.isFinite(parsed) ? parsed : undefined
+  })
   @IsNumber()
   @Min(1)
   quantity: number; // Amount to be listed
+
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() || undefined : value,
+  )
+  @IsString()
+  @IsOptional()
+  origin?: string;
+
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined
+    const parsed = parseFloat(value as string)
+    return Number.isFinite(parsed) ? parsed : undefined
+  })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  grossWeightPerUnit?: number;
 }
 
 // Stage 2: Media upload after Stage 1 approval

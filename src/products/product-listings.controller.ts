@@ -613,6 +613,8 @@ export class ProductListingsController {
       dto.quantity,
       req.user._id,
       dto.receiptId,
+      dto.origin,
+      dto.grossWeightPerUnit,
     );
     return {
       message: 'Listing Stage 1 created successfully. Awaiting admin approval.',

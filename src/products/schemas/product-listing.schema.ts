@@ -31,6 +31,12 @@ export class ProductListing extends Document {
   @Prop({ type: Types.ObjectId, ref: 'StorageUnit', required: true })
   storageUnit: Types.ObjectId;
 
+  @Prop({ type: String, required: false, trim: true })
+  origin?: string;
+
+  @Prop({ type: Number, required: false, min: 0 })
+  grossWeightPerUnit?: number;
+
   // Quantity not sold (initially = originalQuantity; decreases when order is filled)
   @Prop({ type: Number, required: true, min: 0, default: 0 })
   availableUnits: number;
