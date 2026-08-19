@@ -12,21 +12,53 @@ import {
   UpdateAttributeDto,
   AttributeFilterDto,
 } from './dto/attribute.dto';
+import { S3Service } from '../s3/s3.service';
 
 @Injectable()
 export class ProductAttributesService {
   constructor(
     @InjectModel(ProductAttribute.name)
     private attributeModel: Model<ProductAttribute>,
+    private s3Service: S3Service,
   ) {}
+
+  private async resolveImageUrl(
+    type: AttributeType | undefined,
+    existingImage: string | null | undefined,
+    file?: Express.Multer.File,
+    incomingImage?: string,
+  ) {
+    if (type && type !== AttributeType.CATEGORY) {
+      return null;
+    }
+    if (file) {
+      return this.s3Service.uploadFile(
+        file.buffer,
+        file.originalname,
+        file.mimetype,
+      );
+    }
+    if (incomingImage?.trim()) {
+      return incomingImage.trim();
+    }
+    return existingImage ?? null;
+  }
 
   async create(
     createDto: CreateAttributeDto,
     adminId: string,
+    file?: Express.Multer.File,
   ): Promise<ProductAttribute> {
     try {
+      const image = await this.resolveImageUrl(
+        createDto.type,
+        null,
+        file,
+        createDto.image,
+      );
       const attribute = new this.attributeModel({
         ...createDto,
+        image,
         createdBy: new Types.ObjectId(adminId),
       });
       return await attribute.save();
@@ -75,6 +107,7 @@ export class ProductAttributesService {
     id: string,
     updateDto: UpdateAttributeDto,
     adminId: string,
+    file?: Express.Multer.File,
   ): Promise<ProductAttribute> {
     try {
       const existingAttribute = await this.attributeModel.findById(id);
@@ -91,10 +124,19 @@ export class ProductAttributesService {
         );
       }
 
+      const nextType = updateDto.type ?? existingAttribute.type;
+      const image = await this.resolveImageUrl(
+        nextType,
+        existingAttribute.image,
+        file,
+        updateDto.image,
+      );
+
       const attribute = await this.attributeModel.findByIdAndUpdate(
         id,
         {
           ...updateDto,
+          image,
           updatedBy: new Types.ObjectId(adminId),
         },
         { new: true },

@@ -6,12 +6,14 @@ import {
   ProductAttribute,
   ProductAttributeSchema,
 } from './schemas/attribute.schema';
+import { S3Module } from '../s3/s3.module';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
     ]),
+    S3Module,
   ],
   controllers: [ProductAttributesController],
   providers: [ProductAttributesService],

@@ -781,6 +781,7 @@ export class ProductMarketService {
               name: { $first: '$category.name' },
               value: { $first: '$category.value' },
               type: { $first: '$category.type' },
+              image: { $first: '$category.image' },
               count: { $sum: 1 },
             },
           },
@@ -888,10 +889,37 @@ export class ProductMarketService {
     });
 
     const [facets] = await this.orderModel.aggregate(pipeline);
+    type FacetCategory = {
+      _id?: unknown
+      image?: string | null
+      count?: number
+    }
+    const facetCategories = (facets?.categories || []) as FacetCategory[]
+    const categoryAttributes = await this.attributeModel
+      .find({ type: 'category', isActive: true })
+      .select('name value image')
+      .sort({ name: 1 })
+      .lean()
+    const facetCategoryById = new Map<string, FacetCategory>(
+      facetCategories.map((category) => [
+        String(category._id || ''),
+        category,
+      ]),
+    )
+    const categories = categoryAttributes.map((attribute) => {
+      const facetCategory = facetCategoryById.get(String(attribute._id))
+      return {
+        _id: attribute._id,
+        name: attribute.name,
+        value: attribute.value,
+        image: attribute.image || facetCategory?.image || null,
+        count: Number(facetCategory?.count) || 0,
+      }
+    })
 
     return {
       commodities: facets?.commodities || [],
-      categories: facets?.categories || [],
+      categories,
       grades: facets?.grades || [],
       packagingTypes: facets?.packagingTypes || [],
       locations: facets?.locations || [],

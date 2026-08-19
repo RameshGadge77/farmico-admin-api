@@ -26,6 +26,10 @@ export class CreateAttributeDto {
   @IsNumber()
   @Min(0)
   defaultQuantity?: number;
+
+  @IsOptional()
+  @IsString()
+  image?: string;
 }
 
 export class UpdateAttributeDto {
@@ -49,6 +53,10 @@ export class UpdateAttributeDto {
   @IsNumber()
   @Min(0)
   defaultQuantity?: number;
+
+  @IsOptional()
+  @IsString()
+  image?: string;
 }
 
 export class AttributeFilterDto {

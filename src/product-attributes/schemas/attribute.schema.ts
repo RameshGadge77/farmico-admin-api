@@ -24,6 +24,9 @@ export class ProductAttribute extends Document {
   @Prop({ type: Number, default: null })
   defaultQuantity: number;
 
+  @Prop({ type: String, default: null })
+  image: string;
+
   @Prop({ type: Types.ObjectId, ref: 'Admin', required: true })
   createdBy: Types.ObjectId;
 

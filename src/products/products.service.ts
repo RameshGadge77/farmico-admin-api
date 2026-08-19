@@ -615,7 +615,7 @@ export class ProductsService {
       // Get all category attributes
       const categoryAttributes = await this.attributeModel
         .find({ type: 'category' })
-        .select('name value _id')
+        .select('name value image _id')
         .sort({ name: 1 })
         .exec();
 
@@ -636,6 +636,7 @@ export class ProductsService {
             _id: attr._id,
             name: categoryName,
             value: attr.value,
+            image: attr.image || null,
           });
         }
       });
