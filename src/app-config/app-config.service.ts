@@ -52,15 +52,14 @@ export class AppConfigService {
     );
     const latestVersion = storeLatest ?? fallbackLatest;
     const latestVersionSource = storeLatest ? 'store' : 'admin';
-
-    const minimumVersion = this.getMinimumVersion(config, query.platform, channel);
-    const belowLatest = compareSemver(query.version, latestVersion) < 0;
-    const belowMinimum = compareSemver(query.version, minimumVersion) < 0;
-    const forceUpdate = belowLatest || belowMinimum;
+    const hasLatestVersion =
+      latestVersion !== '0.0.0' && latestVersion.trim().length > 0;
+    const forceUpdate =
+      hasLatestVersion && compareSemver(query.version, latestVersion) < 0;
 
     return {
       forceUpdate,
-      minimumVersion,
+      minimumVersion: latestVersion,
       latestVersion,
       latestVersionSource,
       currentVersion: query.version,

@@ -18,6 +18,7 @@ const CACHE_TTL_MS = 15 * 60 * 1000;
 export class StoreVersionService {
   private readonly logger = new Logger(StoreVersionService.name);
   private readonly cache = new Map<string, CachedVersion>();
+  private resolvedConnectAppId: string | null = null;
 
   constructor(private readonly configService: ConfigService) {}
 
@@ -49,7 +50,7 @@ export class StoreVersionService {
     channel: StoreLookupParams['channel'],
   ): Promise<string | null> {
     if (channel === 'testflight') {
-      return this.fetchLatestTestFlightBuildVersion();
+      return this.fetchLatestTestFlightVersion();
     }
 
     return this.fetchIosAppStoreVersion();
@@ -67,7 +68,9 @@ export class StoreVersionService {
         if (byId) return byId;
       }
 
-      return await this.lookupItunes(`bundleId=${encodeURIComponent(bundleId)}`);
+      return await this.lookupItunes(
+        `bundleId=${encodeURIComponent(bundleId)}`,
+      );
     } catch (error) {
       this.logger.warn(`iOS App Store lookup failed: ${String(error)}`);
       return null;
@@ -82,7 +85,7 @@ export class StoreVersionService {
     return this.normalizeVersion(version);
   }
 
-  private async fetchLatestTestFlightBuildVersion(): Promise<string | null> {
+  private async fetchLatestTestFlightVersion(): Promise<string | null> {
     const issuerId = this.configService.get<string>(
       'APP_STORE_CONNECT_ISSUER_ID',
     );
@@ -90,9 +93,11 @@ export class StoreVersionService {
     const privateKey = this.configService.get<string>(
       'APP_STORE_CONNECT_PRIVATE_KEY',
     );
-    const appId = this.configService.get<string>('APP_STORE_CONNECT_APP_ID');
 
-    if (!issuerId || !keyId || !privateKey || !appId) {
+    if (!issuerId || !keyId || !privateKey) {
+      this.logger.warn(
+        'TestFlight lookup skipped: App Store Connect credentials missing',
+      );
       return null;
     }
 
@@ -102,54 +107,170 @@ export class StoreVersionService {
         keyId,
         privateKey,
       );
-      const url =
-        'https://api.appstoreconnect.apple.com/v1/builds?include=preReleaseVersion&sort=-uploadedDate&limit=20&fields[builds]=processingState,expired&fields[preReleaseVersions]=version';
-      const { data } = await axios.get(url, {
+      const appResourceId = await this.resolveConnectAppResourceId(token);
+      if (!appResourceId) {
+        this.logger.warn(
+          'TestFlight lookup failed: could not resolve App Store Connect app id',
+        );
+        return null;
+      }
+
+      const versionFromPreRelease =
+        await this.fetchLatestPreReleaseVersion(token, appResourceId);
+      if (versionFromPreRelease) {
+        return versionFromPreRelease;
+      }
+
+      return this.fetchLatestValidBuildVersion(token, appResourceId);
+    } catch (error) {
+      const details = axios.isAxiosError(error)
+        ? JSON.stringify(error.response?.data ?? error.message)
+        : String(error);
+      this.logger.warn(`App Store Connect TestFlight lookup failed: ${details}`);
+      return null;
+    }
+  }
+
+  private async resolveConnectAppResourceId(token: string): Promise<string | null> {
+    if (this.resolvedConnectAppId) {
+      return this.resolvedConnectAppId;
+    }
+
+    const bundleId =
+      this.configService.get<string>('APP_IOS_BUNDLE_ID') ??
+      'com.yash10052.FarmicoXExpo';
+
+    try {
+      const { data } = await axios.get(
+        'https://api.appstoreconnect.apple.com/v1/apps',
+        {
+          timeout: 15_000,
+          headers: { Authorization: `Bearer ${token}` },
+          params: {
+            'filter[bundleId]': bundleId,
+            limit: 1,
+          },
+        },
+      );
+
+      const appResourceId = data?.data?.[0]?.id;
+      if (typeof appResourceId === 'string' && appResourceId.length > 0) {
+        this.resolvedConnectAppId = appResourceId;
+        return appResourceId;
+      }
+    } catch (error) {
+      const details = axios.isAxiosError(error)
+        ? JSON.stringify(error.response?.data ?? error.message)
+        : String(error);
+      this.logger.warn(`App Store Connect app lookup failed: ${details}`);
+    }
+
+    const configuredAppId = this.configService.get<string>(
+      'APP_STORE_CONNECT_APP_ID',
+    );
+    return configuredAppId ?? null;
+  }
+
+  private async fetchLatestPreReleaseVersion(
+    token: string,
+    appResourceId: string,
+  ): Promise<string | null> {
+    const { data } = await axios.get(
+      'https://api.appstoreconnect.apple.com/v1/preReleaseVersions',
+      {
         timeout: 15_000,
         headers: { Authorization: `Bearer ${token}` },
         params: {
-          'filter[app]': appId,
+          'filter[app]': appResourceId,
+          'fields[preReleaseVersions]': 'version',
+          limit: 50,
         },
-      });
+      },
+    );
 
-      const included = Array.isArray(data?.included) ? data.included : [];
-      const preReleaseVersions = new Map<string, string>();
-      for (const item of included) {
-        if (
-          item?.type === 'preReleaseVersions' &&
-          typeof item?.attributes?.version === 'string'
-        ) {
-          preReleaseVersions.set(item.id, item.attributes.version);
-        }
+    const versions = (Array.isArray(data?.data) ? data.data : [])
+      .map((entry) => entry?.attributes?.version)
+      .filter((version): version is string => typeof version === 'string')
+      .map((version) => this.normalizeVersion(version))
+      .filter((version): version is string => Boolean(version));
+
+    return this.pickHighestVersion(versions);
+  }
+
+  private async fetchLatestValidBuildVersion(
+    token: string,
+    appResourceId: string,
+  ): Promise<string | null> {
+    const { data } = await axios.get(
+      'https://api.appstoreconnect.apple.com/v1/builds',
+      {
+        timeout: 15_000,
+        headers: { Authorization: `Bearer ${token}` },
+        params: {
+          'filter[app]': appResourceId,
+          include: 'preReleaseVersion',
+          sort: '-uploadedDate',
+          limit: 20,
+          'fields[builds]': 'processingState,expired',
+          'fields[preReleaseVersions]': 'version',
+        },
+      },
+    );
+
+    const included = Array.isArray(data?.included) ? data.included : [];
+    const preReleaseVersions = new Map<string, string>();
+    for (const item of included) {
+      if (
+        item?.type === 'preReleaseVersions' &&
+        typeof item?.attributes?.version === 'string'
+      ) {
+        preReleaseVersions.set(item.id, item.attributes.version);
+      }
+    }
+
+    const versions: string[] = [];
+    const builds = Array.isArray(data?.data) ? data.data : [];
+    for (const build of builds) {
+      const processingState = build?.attributes?.processingState;
+      const expired = build?.attributes?.expired;
+      if (processingState !== 'VALID' || expired === true) {
+        continue;
       }
 
-      const builds = Array.isArray(data?.data) ? data.data : [];
-      for (const build of builds) {
-        const processingState = build?.attributes?.processingState;
-        const expired = build?.attributes?.expired;
-        if (processingState !== 'VALID' || expired === true) {
-          continue;
-        }
-
-        const preReleaseVersionId =
-          build?.relationships?.preReleaseVersion?.data?.id;
-        const marketingVersion = preReleaseVersionId
-          ? preReleaseVersions.get(preReleaseVersionId)
-          : null;
-
-        const normalized = this.normalizeVersion(marketingVersion);
-        if (normalized) {
-          return normalized;
-        }
+      const preReleaseVersionId =
+        build?.relationships?.preReleaseVersion?.data?.id;
+      const marketingVersion = preReleaseVersionId
+        ? preReleaseVersions.get(preReleaseVersionId)
+        : null;
+      const normalized = this.normalizeVersion(marketingVersion);
+      if (normalized) {
+        versions.push(normalized);
       }
+    }
 
-      return null;
-    } catch (error) {
-      this.logger.warn(
-        `App Store Connect TestFlight lookup failed: ${String(error)}`,
-      );
+    return this.pickHighestVersion(versions);
+  }
+
+  private pickHighestVersion(versions: string[]): string | null {
+    if (versions.length === 0) {
       return null;
     }
+
+    return versions.sort((left, right) => this.compareSemver(left, right)).at(-1) ?? null;
+  }
+
+  private compareSemver(left: string, right: string): number {
+    const leftParts = left.split('.').map((part) => Number.parseInt(part, 10) || 0);
+    const rightParts = right.split('.').map((part) => Number.parseInt(part, 10) || 0);
+
+    for (let index = 0; index < 3; index += 1) {
+      const diff = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
+      if (diff !== 0) {
+        return diff;
+      }
+    }
+
+    return 0;
   }
 
   private async createAppStoreConnectToken(
@@ -157,7 +278,7 @@ export class StoreVersionService {
     keyId: string,
     privateKeyRaw: string,
   ): Promise<string> {
-    const privateKey = privateKeyRaw.replace(/\\n/g, '\n');
+    const privateKey = privateKeyRaw.replace(/\\n/g, '\n').trim();
     const header = {
       alg: 'ES256',
       kid: keyId,
@@ -176,10 +297,7 @@ export class StoreVersionService {
     const signingInput = `${encodedHeader}.${encodedPayload}`;
 
     const crypto = await import('crypto');
-    const signer = crypto.createSign('SHA256');
-    signer.update(signingInput);
-    signer.end();
-    const signature = signer.sign({
+    const signature = crypto.sign('sha256', Buffer.from(signingInput), {
       key: privateKey,
       dsaEncoding: 'ieee-p1363',
     });
@@ -240,8 +358,10 @@ export class StoreVersionService {
   private normalizeVersion(version?: string | null): string | null {
     if (!version) return null;
     const trimmed = version.trim();
-    const parts = trimmed.split('.').map((part) => Number.parseInt(part, 10) || 0);
-    if (parts.length < 2 || parts.some((part) => Number.isNaN(part))) {
+    const parts = trimmed
+      .split('.')
+      .map((part) => Number.parseInt(part, 10) || 0);
+    if (parts.length < 2) {
       return null;
     }
     return `${parts[0] ?? 0}.${parts[1] ?? 0}.${parts[2] ?? 0}`;
