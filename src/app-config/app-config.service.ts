@@ -178,8 +178,7 @@ export class AppConfigService {
       ),
       iosTestflightUrl:
         this.configService.get<string>('APP_IOS_TESTFLIGHT_URL') ??
-        this.configService.get<string>('APP_IOS_STORE_URL') ??
-        'https://apps.apple.com/search?term=Farmico%20World',
+        'itms-beta://',
       androidMinVersion: this.configService.get<string>(
         'APP_ANDROID_MIN_VERSION',
         '0.0.0',
@@ -250,7 +249,7 @@ export class AppConfigService {
   ): string {
     if (platform === 'ios') {
       if (channel === 'testflight') {
-        return config.iosTestflightUrl || config.iosStoreUrl;
+        return config.iosTestflightUrl || 'itms-beta://';
       }
       return config.iosStoreUrl;
     }
