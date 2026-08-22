@@ -96,6 +96,8 @@ export class ShareLinksService {
 
     const orders = await this.productMarketService.getMarketplaceOrders({
       productId: String(link.productId),
+      page: 1,
+      limit: 50,
     });
 
     const order =
