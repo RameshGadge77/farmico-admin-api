@@ -30,6 +30,7 @@ import { BrokerModule } from './broker/broker.module';
 import { DealRoomModule } from './deal-room/deal-room.module';
 import { LoadTestingModule } from './load-testing/load-testing.module';
 import { AppConfigModule } from './app-config/app-config.module';
+import { ShareLinksModule } from './share-links/share-links.module';
 
 @Module({
   imports: [
@@ -68,6 +69,7 @@ import { AppConfigModule } from './app-config/app-config.module';
     DealRoomModule,
     LoadTestingModule,
     AppConfigModule,
+    ShareLinksModule,
   ],
   controllers: [AppController],
   providers: [
