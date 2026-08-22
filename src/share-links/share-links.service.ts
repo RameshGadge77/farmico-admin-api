@@ -37,6 +37,21 @@ function readId(value: unknown) {
   return undefined;
 }
 
+function readImageUrl(...candidates: unknown[]) {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+    if (Array.isArray(candidate)) {
+      const first = candidate.find(
+        (item) => typeof item === 'string' && item.trim(),
+      );
+      if (typeof first === 'string') return first.trim();
+    }
+  }
+  return undefined;
+}
+
 @Injectable()
 export class ShareLinksService {
   constructor(
@@ -167,10 +182,12 @@ export class ShareLinksService {
         packagingQty != null && Number(packagingQty) > 0
           ? Number(packagingQty)
           : undefined,
-      image:
-        (typeof product.image === 'string' && product.image) ||
-        (Array.isArray(product.images) && product.images[0]) ||
-        undefined,
+      image: readImageUrl(
+        listing.images,
+        product.images,
+        order.commodity?.images,
+        product.image,
+      ),
       appParams: {
         id: productId,
         listingId,
