@@ -365,13 +365,17 @@ export class ProductMarketService {
     }
 
     if (location) {
-      const locationRegex = new RegExp(location, 'i');
-      andMatch.push({
-        $or: [
-          { 'storageUnit.address.city': locationRegex },
-          { 'storageUnit.address.state': locationRegex },
-        ],
-      });
+      const trimmedLocation = String(location).trim();
+      if (trimmedLocation) {
+        const escaped = trimmedLocation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const locationRegex = new RegExp(`^${escaped}$`, 'i');
+        andMatch.push({
+          $or: [
+            { 'storageUnit.address.city': locationRegex },
+            { 'storageUnit.address.state': locationRegex },
+          ],
+        });
+      }
     }
 
     const postLookupMatch = andMatch.length > 0 ? { $and: andMatch } : null;
@@ -675,13 +679,17 @@ export class ProductMarketService {
     }
 
     if (location) {
-      const locationRegex = new RegExp(location, 'i');
-      andMatch.push({
-        $or: [
-          { 'storageUnit.address.city': locationRegex },
-          { 'storageUnit.address.state': locationRegex },
-        ],
-      });
+      const trimmedLocation = String(location).trim();
+      if (trimmedLocation) {
+        const escaped = trimmedLocation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const locationRegex = new RegExp(`^${escaped}$`, 'i');
+        andMatch.push({
+          $or: [
+            { 'storageUnit.address.city': locationRegex },
+            { 'storageUnit.address.state': locationRegex },
+          ],
+        });
+      }
     }
 
     const postLookupMatch = andMatch.length > 0 ? { $and: andMatch } : null;
@@ -861,6 +869,14 @@ export class ProductMarketService {
           { $sort: { name: 1 } },
         ],
         locations: [
+          {
+            $match: {
+              'storageUnit.address.city': {
+                $exists: true,
+                $nin: [null, ''],
+              },
+            },
+          },
           {
             $group: {
               _id: {

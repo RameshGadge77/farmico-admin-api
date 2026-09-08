@@ -152,4 +152,24 @@ export class UpsertFundLeadFormDto {
   @IsString()
   @MaxLength(2000)
   description?: string;
+
+  /** When true, create an in-app/push acknowledgment for a marketplace enquiry. */
+  @IsOptional()
+  @IsBoolean()
+  acknowledgeEnquiry?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  enquiryRequestType?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  enquiryProduct?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  enquiryLocation?: string;
 }

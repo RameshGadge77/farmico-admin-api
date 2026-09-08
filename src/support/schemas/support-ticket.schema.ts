@@ -14,10 +14,13 @@ export class SupportTicket extends Document {
 
   @Prop({
     type: String,
-    enum: ['open', 'in_progress', 'resolved', 'closed'],
+    enum: ['open', 'pending', 'closed', 'in_progress', 'resolved'],
     default: 'open',
   })
   status: string;
+
+  @Prop({ type: String, unique: true, sparse: true })
+  ticketNumber?: string;
 }
 
 export const SupportTicketSchema =

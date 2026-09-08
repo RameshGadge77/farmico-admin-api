@@ -72,8 +72,10 @@ export class ProductListing extends Document {
   })
   status: string;
 
-  // Two-stage listing approval workflow
-  // Stage 1: Basic info approval (receiptId, skuId, quantity)
+  // Listing approval workflow
+  // Media-ready on create (approved_stage1). Single admin approval after media:
+  // pending_stage2 → approved_stage2 / rejected_stage2.
+  // Legacy values pending_stage1 / rejected_stage1 are still accepted for older rows.
   @Prop({
     type: String,
     enum: [
@@ -84,7 +86,7 @@ export class ProductListing extends Document {
       'approved_stage2',
       'rejected_stage2',
     ],
-    default: 'pending_stage1',
+    default: 'approved_stage1',
   })
   approvalStage: string;
 

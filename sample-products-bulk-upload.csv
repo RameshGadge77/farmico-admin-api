@@ -1,0 +1,4 @@
+commodity,packagingUnit,category,qualityType,quantity,description
+Wheat,Bag,Food Grains,Grade A,50,Optional description
+Rice,Quintal,Food Grains,Grade B,100,
+Maize,Bag,Food Grains,Grade A,50,

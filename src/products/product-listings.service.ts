@@ -1236,6 +1236,13 @@ export class ProductListingsService {
       throw new NotFoundException('Product listing not found');
     }
 
+    // Legacy Stage 1 waits are auto-cleared so sellers can complete media upload.
+    if (listing.approvalStage === 'pending_stage1') {
+      listing.approvalStage = 'approved_stage1';
+      listing.stage1ApprovedAt = new Date();
+      await listing.save();
+    }
+
     const listingObj = listing.toObject();
     await this.populateSeller(listingObj);
     await this.populateCreatedBy(listingObj);
@@ -1286,14 +1293,31 @@ export class ProductListingsService {
   }
 
   /**
-   * Get PENDING listings for a user (approvalStage: pending_stage1 or pending_stage2).
+   * Get PENDING listings for a user (approvalStage: pending_stage2).
+   * Stage 1 admin wait was removed; only final media approval is pending.
    * Populates productId, storageUnit, seller, createdBy,
    * stage1ApprovedBy, stage2ApprovedBy, approvedBy and nested product fields.
    * receiptId is not populated to avoid cast errors when stored as receipt number string.
    */
   async getPendingListings(userId: string): Promise<any[]> {
+    // Migrate any legacy Stage 1 waits so sellers can complete media upload.
+    await this.listingModel
+      .updateMany(
+        {
+          seller: new Types.ObjectId(userId),
+          approvalStage: 'pending_stage1',
+        },
+        {
+          $set: {
+            approvalStage: 'approved_stage1',
+            stage1ApprovedAt: new Date(),
+          },
+        },
+      )
+      .exec();
+
     const query = {
-      approvalStage: { $in: ['pending_stage1', 'pending_stage2'] },
+      approvalStage: 'pending_stage2',
       seller: new Types.ObjectId(userId),
     };
 
@@ -1374,15 +1398,13 @@ export class ProductListingsService {
 
   /**
    * Admin: Get pending listings across all sellers.
-   * By default returns both pending_stage1 and pending_stage2.
-   * If stage is provided, returns only that stage.
+   * Defaults to pending_stage2 (single approval queue after media submit).
+   * Stage 1 wait was removed from the listing flow.
    */
   async getAdminPendingListings(
     stage?: 'pending_stage1' | 'pending_stage2',
   ): Promise<any[]> {
-    const stageFilter = stage
-      ? [stage]
-      : (['pending_stage1', 'pending_stage2'] as const);
+    const stageFilter = stage ? [stage] : (['pending_stage2'] as const);
 
     const query = {
       approvalStage: { $in: stageFilter },
@@ -3577,7 +3599,7 @@ export class ProductListingsService {
       this.listingModel.countDocuments({ availableUnits: { $lt: 10 } }),
       this.listingModel.countDocuments({ status: 'active' }),
       this.listingModel.countDocuments({
-        approvalStage: { $in: ['pending_stage1', 'pending_stage2'] },
+        approvalStage: 'pending_stage2',
       }),
     ]);
     return {
@@ -3656,7 +3678,7 @@ export class ProductListingsService {
     const existingPendingListing = await this.listingModel
       .exists({
         seller: new Types.ObjectId(sellerId),
-        approvalStage: { $in: ['pending_stage1', 'pending_stage2'] },
+        approvalStage: 'pending_stage2',
       })
       .exec();
 
@@ -3712,7 +3734,8 @@ export class ProductListingsService {
     // Validate listing quantity against product's lowest tradeable kg
     await this.validateAvailableUnits(resolvedProductObjectId, safeQuantity);
 
-    // Create listing with Stage 1 approval status
+    // Stage 1 admin approval removed: listing is media-ready on create.
+    // Single admin approval happens after media submit (pending_stage2).
     const listing = new this.listingModel({
       productId: resolvedProductObjectId,
       receiptId,
@@ -3730,8 +3753,9 @@ export class ProductListingsService {
       ...(sku.bestBefore ? { bestBefore: sku.bestBefore } : {}),
       seller: new Types.ObjectId(sellerId),
       createdBy: new Types.ObjectId(sellerId),
-      approvalStage: 'pending_stage1',
-      status: 'inactive', // Inactive until both stages approved
+      approvalStage: 'approved_stage1',
+      stage1ApprovedAt: new Date(),
+      status: 'inactive', // Inactive until final admin approval
     });
 
     const savedListing = await listing.save();
@@ -3844,9 +3868,16 @@ export class ProductListingsService {
     //   );
     // }
 
+    // Accept legacy pending_stage1 and auto-promote so media upload can proceed.
+    if (listing.approvalStage === 'pending_stage1') {
+      listing.approvalStage = 'approved_stage1';
+      listing.stage1ApprovedAt = new Date();
+      await listing.save();
+    }
+
     if (listing.approvalStage !== 'approved_stage1') {
       throw new BadRequestException(
-        'Can only upload media after Stage 1 approval',
+        'Can only upload media before final approval submission',
       );
     }
 
@@ -3931,6 +3962,13 @@ export class ProductListingsService {
       throw new ForbiddenException(
         'You can only confirm media upload for your own listings',
       );
+    }
+
+    // Accept legacy pending_stage1 and auto-promote so confirm can proceed.
+    if (listing.approvalStage === 'pending_stage1') {
+      listing.approvalStage = 'approved_stage1';
+      listing.stage1ApprovedAt = new Date();
+      await listing.save();
     }
 
     if (listing.approvalStage !== 'approved_stage1') {

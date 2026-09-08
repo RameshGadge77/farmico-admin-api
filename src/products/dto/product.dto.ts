@@ -205,3 +205,23 @@ export class UpdateSKUDto {
   @IsOptional()
   bestBefore?: string;
 }
+
+export class BulkUploadProductsResponseDto {
+  totalProcessed: number;
+  successful: number;
+  failed: number;
+  errors: {
+    row: number;
+    commodity: string;
+    error: string;
+  }[];
+  createdProducts: {
+    id: string;
+    name: string;
+    commodity: string;
+    category: string;
+    packagingUnit: string;
+    qualityType: string;
+    lowestTradeableUnit: number;
+  }[];
+}

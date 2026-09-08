@@ -67,7 +67,7 @@ export class AppConfigService {
       channel,
       storeUrl: this.getStoreUrl(config, query.platform, channel),
       message:
-        'A new version of FARMICO World is available. Please update the app to continue securely and access the latest features.',
+        'This update is required to keep using FARMICO World. Your current version is no longer supported. Update now to continue.',
     };
   }
 

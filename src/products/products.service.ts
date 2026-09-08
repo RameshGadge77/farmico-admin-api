@@ -6,15 +6,26 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Product } from './schemas/product.schema';
-import { ProductDto, ProductFilterDto, CreateSKUDto, UpdateSKUDto } from './dto/product.dto';
+import {
+  ProductDto,
+  ProductFilterDto,
+  CreateSKUDto,
+  UpdateSKUDto,
+  BulkUploadProductsResponseDto,
+} from './dto/product.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
-import { ProductAttribute } from '../product-attributes/schemas/attribute.schema';
+import {
+  AttributeType,
+  ProductAttribute,
+} from '../product-attributes/schemas/attribute.schema';
 import { Commodity } from './schemas/commodity.schema';
 import { ProductListing } from './schemas/product-listing.schema';
 import { StorageUnit } from '../storage/schemas/storage-unit.schema';
 import { Trade } from '../orderbook/trade.schema';
 import { SKU } from './schemas/sku.schema';
+import * as csv from 'csv-parser';
+import { Readable } from 'stream';
 
 @Injectable()
 export class ProductsService {
@@ -105,6 +116,10 @@ export class ProductsService {
       );
     }
 
+    if (productDto.images?.length) {
+      imageUrls = [...imageUrls, ...productDto.images];
+    }
+
     console.log({ productData });
     // Save to DB
     const product = new this.productModel({
@@ -116,6 +131,245 @@ export class ProductsService {
     console.log({ product });
 
     return product.save();
+  }
+
+  private isMongoId(value: string): boolean {
+    return Types.ObjectId.isValid(value) && String(new Types.ObjectId(value)) === value;
+  }
+
+  private async resolveCommodity(value: string): Promise<Commodity | null> {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (this.isMongoId(trimmed)) {
+      return this.commodityModel.findById(trimmed);
+    }
+    return this.commodityModel.findOne({
+      name: new RegExp(`^${trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+      isActive: { $ne: false },
+    });
+  }
+
+  private async resolveAttribute(
+    value: string,
+    type: AttributeType,
+  ): Promise<ProductAttribute | null> {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (this.isMongoId(trimmed)) {
+      const attr = await this.attributeModel.findById(trimmed);
+      if (!attr || attr.type !== type) return null;
+      return attr;
+    }
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return this.attributeModel.findOne({
+      type,
+      isActive: { $ne: false },
+      $or: [
+        { name: new RegExp(`^${escaped}$`, 'i') },
+        { value: new RegExp(`^${escaped}$`, 'i') },
+      ],
+    });
+  }
+
+  private parseImageUrls(raw?: string): string[] {
+    if (!raw?.trim()) return [];
+    return raw
+      .split(/[|;,]/)
+      .map((url) => url.trim())
+      .filter(Boolean);
+  }
+
+  async bulkUpload(
+    csvBuffer: Buffer,
+    adminId: string,
+  ): Promise<BulkUploadProductsResponseDto> {
+    const result: BulkUploadProductsResponseDto = {
+      totalProcessed: 0,
+      successful: 0,
+      failed: 0,
+      errors: [],
+      createdProducts: [],
+    };
+
+    const rows: Record<string, string>[] = [];
+    const csvString = csvBuffer.toString();
+    const stream = Readable.from([csvString]);
+
+    return new Promise((resolve, reject) => {
+      stream
+        .pipe(csv())
+        .on('data', (row) => {
+          rows.push(row);
+        })
+        .on('end', async () => {
+          result.totalProcessed = rows.length;
+
+          for (let i = 0; i < rows.length; i++) {
+            const row = rows[i];
+            const rowNumber = i + 2;
+            const commodityLabel =
+              row.commodity?.trim() || row.Commodity?.trim() || 'Unknown';
+
+            try {
+              const commodityValue = row.commodity?.trim() || row.Commodity?.trim();
+              const packagingValue =
+                row.packagingUnit?.trim() || row.packaging?.trim();
+              const categoryValue = row.category?.trim();
+              const qualityValue =
+                row.qualityType?.trim() ||
+                row.quality?.trim() ||
+                row.grade?.trim() ||
+                row.Grade?.trim();
+              const quantityRaw =
+                row.quantity?.trim() ||
+                row.Quantity?.trim() ||
+                row.lowestTradeableUnit?.trim() ||
+                row.ltu?.trim();
+              const description =
+                row.description?.trim() || row.Description?.trim() || undefined;
+              const imageUrls = this.parseImageUrls(
+                row.images || row.imageUrls || row.Images,
+              );
+
+              if (
+                !commodityValue ||
+                !packagingValue ||
+                !categoryValue ||
+                !qualityValue ||
+                !quantityRaw
+              ) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error:
+                    'Missing required fields (commodity, packagingUnit, category, qualityType/grade, quantity)',
+                });
+                continue;
+              }
+
+              const lowestTradeableUnit = Number.parseInt(quantityRaw, 10);
+              if (
+                !Number.isFinite(lowestTradeableUnit) ||
+                lowestTradeableUnit < 1
+              ) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error: 'quantity must be an integer >= 1',
+                });
+                continue;
+              }
+
+              const [commodity, packagingUnit, category, qualityType] =
+                await Promise.all([
+                  this.resolveCommodity(commodityValue),
+                  this.resolveAttribute(
+                    packagingValue,
+                    AttributeType.PACKAGING,
+                  ),
+                  this.resolveAttribute(categoryValue, AttributeType.CATEGORY),
+                  this.resolveAttribute(qualityValue, AttributeType.QUALITY),
+                ]);
+
+              if (!commodity) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error: `Commodity not found: ${commodityValue}`,
+                });
+                continue;
+              }
+              if (!packagingUnit) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error: `Packaging unit not found: ${packagingValue}`,
+                });
+                continue;
+              }
+              if (!category) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error: `Category not found: ${categoryValue}`,
+                });
+                continue;
+              }
+              if (!qualityType) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error: `Quality type not found: ${qualityValue}`,
+                });
+                continue;
+              }
+
+              const existing = await this.productModel.findOne({
+                commodity: commodity._id,
+                packagingUnit: packagingUnit._id,
+                category: category._id,
+                qualityType: qualityType._id,
+                isActive: { $ne: false },
+              });
+
+              if (existing) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error:
+                    'Product already exists for this commodity + packaging + category + quality combination',
+                });
+                continue;
+              }
+
+              const product = await this.create(
+                {
+                  commodity: String(commodity._id),
+                  packagingUnit: String(packagingUnit._id),
+                  category: String(category._id),
+                  qualityType: String(qualityType._id),
+                  lowestTradeableUnit,
+                  description,
+                  images: imageUrls.length ? imageUrls : undefined,
+                },
+                adminId,
+              );
+
+              result.successful++;
+              result.createdProducts.push({
+                id: String(product._id),
+                name: product.name,
+                commodity: commodity.name,
+                category: category.name,
+                packagingUnit: packagingUnit.name,
+                qualityType: qualityType.name,
+                lowestTradeableUnit: product.lowestTradeableUnit,
+              });
+            } catch (error) {
+              result.failed++;
+              result.errors.push({
+                row: rowNumber,
+                commodity: commodityLabel,
+                error: error?.message || 'Unknown error occurred',
+              });
+            }
+          }
+
+          resolve(result);
+        })
+        .on('error', (error) => {
+          reject(
+            new BadRequestException(`CSV parsing error: ${error.message}`),
+          );
+        });
+    });
   }
 
   async findAll(

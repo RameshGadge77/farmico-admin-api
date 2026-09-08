@@ -96,6 +96,10 @@ export class FundsService {
       productsInterested: string[];
       interestedInTradeFinance: boolean;
       description?: string;
+      acknowledgeEnquiry?: boolean;
+      enquiryRequestType?: string;
+      enquiryProduct?: string;
+      enquiryLocation?: string;
     },
   ) {
     this.validateObjectId(userId, 'user ID');
@@ -123,6 +127,44 @@ export class FundsService {
       )
       .lean()
       .exec();
+
+    if (data.acknowledgeEnquiry) {
+      const requestType =
+        data.enquiryRequestType?.trim() || 'Product Inquiry';
+      const product =
+        data.enquiryProduct?.trim() ||
+        productsInterested[0] ||
+        'your enquiry';
+      const location = data.enquiryLocation?.trim();
+      const title = 'Enquiry Received';
+      const message = location
+        ? `We've received your ${requestType.toLowerCase()} for ${product} (${location}). Our FARMICO World team will contact you shortly.`
+        : `We've received your ${requestType.toLowerCase()} for ${product}. Our FARMICO World team will contact you shortly.`;
+
+      await this.notificationsService.publishSafe({
+        recipientId: userId,
+        recipientModel: 'User',
+        title,
+        message,
+        type: NotificationType.SUCCESS,
+        channels: ['in_app', 'push'],
+        metadata: {
+          event: 'enquiry_submitted',
+          requestType,
+          product,
+          location: location || null,
+          leadFormId: (leadForm as any)?._id?.toString?.() || null,
+        },
+        push: {
+          title,
+          body: `Your enquiry was submitted successfully. We'll contact you soon.`,
+          data: {
+            event: 'enquiry_submitted',
+            requestType,
+          },
+        },
+      });
+    }
 
     const hasFundHistory = await this.hasUserFundHistory(userId);
     return {

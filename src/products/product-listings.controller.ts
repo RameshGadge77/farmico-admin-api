@@ -617,7 +617,8 @@ export class ProductListingsController {
       dto.grossWeightPerUnit,
     );
     return {
-      message: 'Listing Stage 1 created successfully. Awaiting admin approval.',
+      message:
+        'Listing created successfully. Review details and complete media upload.',
       listing,
     };
   }

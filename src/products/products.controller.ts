@@ -9,13 +9,18 @@ import {
   Query,
   UseGuards,
   Req,
+  Res,
   UseInterceptors,
   UploadedFiles,
+  UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   FileFieldsInterceptor,
+  FileInterceptor,
   FilesInterceptor,
 } from '@nestjs/platform-express';
+import { Response } from 'express';
 import { ProductsService } from './products.service';
 import {
   ProductDto,
@@ -47,6 +52,37 @@ export class ProductsController {
     @Req() req,
   ) {
     return this.productsService.create(productDto, req.user._id, files?.images);
+  }
+
+  @Post('bulk-upload')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(FileInterceptor('csvFile'))
+  async bulkUpload(@UploadedFile() file: Express.Multer.File, @Req() req) {
+    if (!file) {
+      throw new BadRequestException('CSV file is required');
+    }
+
+    if (file.mimetype !== 'text/csv' && !file.originalname.endsWith('.csv')) {
+      throw new BadRequestException('File must be a CSV file');
+    }
+
+    return this.productsService.bulkUpload(file.buffer, req.user._id);
+  }
+
+  @Get('bulk-upload/template')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  downloadBulkUploadTemplate(@Res() res: Response) {
+    const csvTemplate =
+      'commodity,packagingUnit,category,qualityType,quantity,description\nWheat,Bag,Food Grains,Grade A,50,Optional description\nRice,Quintal,Food Grains,Grade B,100,\n';
+
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename=products_template.csv',
+    );
+    res.send(csvTemplate);
   }
 
   @Get()
