@@ -4,6 +4,7 @@ import {
   IsString,
   IsNumber,
   Min,
+  Max,
   IsMongoId,
   IsArray,
   IsUrl,
@@ -12,21 +13,50 @@ import {
 import { PaginationDto } from '../../common/pagination.dto';
 import { Transform } from 'class-transformer';
 
+const optionalTrimmedString = ({ value }: { value: unknown }) => {
+  if (value === undefined || value === null) return undefined;
+  const trimmed = `${value}`.trim();
+  return trimmed === '' ? undefined : trimmed;
+};
+
+const optionalNumber = ({ value }: { value: unknown }) => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = typeof value === 'number' ? value : parseFloat(`${value}`);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
 export class ProductDto {
   @IsString()
   @IsOptional()
-  @Transform(({ value }) => {
-    if (value === undefined || value === null) {
-      return undefined;
-    }
-    const trimmed = `${value}`.trim();
-    return trimmed === '' ? undefined : trimmed;
-  })
+  @Transform(optionalTrimmedString)
   description?: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'Origin is required.' })
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) return value;
+    return `${value}`.trim();
+  })
+  origin: string;
+
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return value;
+    const parsed = typeof value === 'number' ? value : parseFloat(`${value}`);
+    return Number.isFinite(parsed) ? parsed : value;
+  })
+  @IsNumber({}, { message: 'Gross weight per unit must be a number.' })
+  @Min(0, { message: 'Gross weight per unit must be 0 or greater.' })
+  grossWeightPerUnit: number;
+
+  @IsOptional()
+  @Transform(optionalNumber)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  apiPercent?: number;
 
   @IsNumber()
   @Min(1)
-  @Transform(({ value }) => parseInt(value, 10))
   @Transform(({ value }) => parseInt(value, 10))
   lowestTradeableUnit: number;
 
@@ -121,14 +151,35 @@ export class UpdateProductDto {
 
   @IsOptional()
   @IsString()
-  @Transform(({ value }) => {
-    if (value === undefined || value === null) {
-      return undefined;
-    }
-    const trimmed = `${value}`.trim();
-    return trimmed === '' ? undefined : trimmed;
-  })
+  @Transform(optionalTrimmedString)
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'Origin is required.' })
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) return value;
+    const trimmed = `${value}`.trim();
+    return trimmed === '' ? value : trimmed;
+  })
+  origin?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return value;
+    const parsed = typeof value === 'number' ? value : parseFloat(`${value}`);
+    return Number.isFinite(parsed) ? parsed : value;
+  })
+  @IsNumber({}, { message: 'Gross weight per unit must be a number.' })
+  @Min(0, { message: 'Gross weight per unit must be 0 or greater.' })
+  grossWeightPerUnit?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  @Transform(optionalNumber)
+  apiPercent?: number;
 
   @IsOptional()
   @IsMongoId()

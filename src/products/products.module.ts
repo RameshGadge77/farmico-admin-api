@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ProductsService } from './products.service';
 import { ProductsController } from './products.controller';
@@ -38,6 +38,11 @@ import { TransactionsModule } from '../transactions/transactions.module';
 import { Order, OrderSchema } from '../orderbook/order.schema';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { License, LicenseSchema } from '../licenses/license.schema';
+import {
+  DealActivityEvent,
+  DealActivityEventSchema,
+} from '../orderbook/schemas/deal-activity-event.schema';
+import { OrderbookModule } from '../orderbook/orderbook.module';
 
 @Module({
   imports: [
@@ -56,12 +61,14 @@ import { License, LicenseSchema } from '../licenses/license.schema';
       { name: Trade.name, schema: TradeSchema },
       { name: Order.name, schema: OrderSchema },
       { name: License.name, schema: LicenseSchema },
+      { name: DealActivityEvent.name, schema: DealActivityEventSchema },
     ]),
     S3Module,
     LicensesModule,
     ProductAttributesModule,
     TransactionsModule,
     NotificationsModule,
+    forwardRef(() => OrderbookModule),
   ],
   controllers: [
     ProductsController,

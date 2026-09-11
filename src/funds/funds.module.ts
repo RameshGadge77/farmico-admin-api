@@ -8,6 +8,10 @@ import {
   FundLeadForm,
   FundLeadFormSchema,
 } from './fund-lead-form.schema';
+import {
+  MarketplaceEnquiry,
+  MarketplaceEnquirySchema,
+} from './marketplace-enquiry.schema';
 import { Trade, TradeSchema } from '../orderbook/trade.schema';
 import { Order, OrderSchema } from '../orderbook/order.schema';
 import { Product, ProductSchema } from '../products/schemas/product.schema';
@@ -28,6 +32,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: Admin.name, schema: AdminSchema },
       { name: FundRequest.name, schema: FundRequestSchema },
       { name: FundLeadForm.name, schema: FundLeadFormSchema },
+      { name: MarketplaceEnquiry.name, schema: MarketplaceEnquirySchema },
       { name: Trade.name, schema: TradeSchema },
       { name: Order.name, schema: OrderSchema },
       { name: Product.name, schema: ProductSchema },

@@ -28,6 +28,10 @@ import { DealRoomService } from '../deal-room/deal-room.service';
 import { OrderBrokerService } from './order-broker.service';
 import { PriceGateway } from './price.gateway';
 import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
+import {
+  DealActivityAction,
+  DealActivityEvent,
+} from './schemas/deal-activity-event.schema';
 
 @Injectable()
 export class MatchingService {
@@ -42,8 +46,11 @@ export class MatchingService {
     @InjectModel(ProductListing.name)
     private productListingModel: Model<ProductListing>,
     @InjectModel(Watchlist.name) private watchlistModel: Model<Watchlist>,
+    @InjectModel(DealActivityEvent.name)
+    private dealActivityEventModel: Model<DealActivityEvent>,
     private productMarketService: ProductMarketService,
     private sellerInventoryService: SellerInventoryService,
+    @Inject(forwardRef(() => ProductListingsService))
     private productListingsService: ProductListingsService,
     private fundsService: FundsService,
     private atomicOrderService: AtomicOrderService,
@@ -392,6 +399,136 @@ export class MatchingService {
 
   private getOrderUserId(order: any): string {
     return order?.userId?.toString?.() ?? String(order?.userId ?? '');
+  }
+
+  private readonly nonUpdatableOrderStatuses = [
+    'FILLED',
+    'CANCELLED',
+    'WITHDRAWN',
+    'PAUSED',
+  ] as const;
+
+  private resolveMarketStatus(filledQuantity: number): string {
+    return filledQuantity > 0 ? 'PARTIALLY_FILLED' : 'OPEN';
+  }
+
+  private async recordDealActivity(params: {
+    orderId?: Types.ObjectId | string;
+    productListingId?: Types.ObjectId | string;
+    action: DealActivityAction;
+    actorUserId?: Types.ObjectId | string;
+    actorUserModel?: string;
+    oldValue?: string;
+    newValue?: string;
+    resultingMarketStatus?: string;
+    note?: string;
+    meta?: Record<string, unknown>;
+  }) {
+    await this.dealActivityEventModel.create({
+      orderId: params.orderId
+        ? new Types.ObjectId(params.orderId.toString())
+        : undefined,
+      productListingId: params.productListingId
+        ? new Types.ObjectId(params.productListingId.toString())
+        : undefined,
+      action: params.action,
+      actorUserId: params.actorUserId
+        ? new Types.ObjectId(params.actorUserId.toString())
+        : new Types.ObjectId(),
+      actorUserModel: params.actorUserModel,
+      oldValue: params.oldValue,
+      newValue: params.newValue,
+      resultingMarketStatus: params.resultingMarketStatus,
+      note: params.note,
+      meta: params.meta,
+    });
+  }
+
+  private assertOrderOwnership(order: any, userId?: string) {
+    if (userId && order.userId.toString() !== userId) {
+      throw new Error('Unauthorized: You can only manage your own orders');
+    }
+  }
+
+  private async createFilledSnapshotIfNeeded(order: any) {
+    if (order.status !== 'PARTIALLY_FILLED' || (order.filledQuantity || 0) <= 0) {
+      return;
+    }
+
+    const existingFilledSnapshot = await this.orderModel.findOne({
+      parentOrderId: order._id,
+      entryType: 'FILLED_SNAPSHOT',
+    });
+
+    if (existingFilledSnapshot) {
+      return;
+    }
+
+    await this.orderModel.create({
+      userId: order.userId,
+      userModel: order.userModel,
+      productId: order.productId,
+      productListingId: order.productListingId,
+      activeSkuId: order.activeSkuId,
+      parentOrderId: order._id,
+      entryType: 'FILLED_SNAPSHOT',
+      symbol: order.symbol,
+      skuId: order.skuId,
+      deliveryAddressId: order.deliveryAddressId,
+      grn: order.grn,
+      retained: order.retained,
+      dispatched: order.dispatched,
+      side: order.side,
+      orderType: order.orderType,
+      price: order.price,
+      quantity: order.filledQuantity,
+      status: 'FILLED',
+      filledQuantity: order.filledQuantity,
+      remainingQuantity: 0,
+    });
+  }
+
+  private async releaseSellListingRemaining(order: any) {
+    if (
+      order.side !== 'SELL' ||
+      order.remainingQuantity <= 0 ||
+      !order.productListingId
+    ) {
+      return;
+    }
+
+    try {
+      await this.productListingsService.releaseListedQuantity(
+        order.productListingId.toString(),
+        order.remainingQuantity,
+      );
+    } catch (error) {
+      console.warn(
+        'Failed to release listing/inventory:',
+        error.message,
+      );
+    }
+  }
+
+  private async releaseBuyOrderFunds(order: any, orderId: string) {
+    if (order.side !== 'BUY' || order.remainingQuantity <= 0) {
+      return;
+    }
+
+    try {
+      const remainingCost = order.price * order.remainingQuantity;
+      await this.fundsService.releaseFunds(
+        order.userId.toString(),
+        remainingCost,
+        orderId,
+        `Funds released from cancelled buy order`,
+      );
+    } catch (error) {
+      console.warn(
+        'Failed to release funds during cancellation:',
+        error.message,
+      );
+    }
   }
 
   private isSameOrderOwner(firstOrder: any, secondOrder: any): boolean {
@@ -1622,112 +1759,53 @@ export class MatchingService {
     }
   }
 
-  async cancelOrder(orderId: string) {
+  async cancelOrder(orderId: string, userId?: string) {
     const order = await this.orderModel.findById(orderId);
 
     if (!order) {
       throw new Error('Order not found');
     }
 
+    this.assertOrderOwnership(order, userId);
+
     if (order.status === 'FILLED' || order.status === 'CANCELLED') {
       throw new Error('Cannot cancel order in current status');
     }
 
-    if (
-      order.status === 'PARTIALLY_FILLED' &&
-      (order.filledQuantity || 0) > 0
-    ) {
-      const existingFilledSnapshot = await this.orderModel.findOne({
-        parentOrderId: order._id,
-        entryType: 'FILLED_SNAPSHOT',
-      });
+    await this.createFilledSnapshotIfNeeded(order);
 
-      if (!existingFilledSnapshot) {
-        await this.orderModel.create({
-          userId: order.userId,
-          userModel: order.userModel,
-          productId: order.productId,
-          productListingId: order.productListingId,
-          activeSkuId: order.activeSkuId,
-          parentOrderId: order._id,
-          entryType: 'FILLED_SNAPSHOT',
-          symbol: order.symbol,
-          skuId: order.skuId,
-          deliveryAddressId: order.deliveryAddressId,
-          grn: order.grn,
-          retained: order.retained,
-          dispatched: order.dispatched,
-          side: order.side,
-          orderType: order.orderType,
-          price: order.price,
-          quantity: order.filledQuantity,
-          status: 'FILLED',
-          filledQuantity: order.filledQuantity,
-          remainingQuantity: 0,
-        });
-      }
-    }
-
-    // Remove from orderbook
     await OrderBookManager.removeOrder(order);
 
     // If it's a sell order with remaining quantity, return quantity to listing (release listedQuantity â†’ availableUnits)
-    if (
-      order.side === 'SELL' &&
-      order.remainingQuantity > 0 &&
-      order.productListingId
-    ) {
-      try {
-        if (order.productListingId) {
-          await this.productListingsService.releaseListedQuantity(
-            order.productListingId.toString(),
-            order.remainingQuantity,
-          );
-        } else {
-          await this.sellerInventoryService.releaseInventory(
-            order.userId.toString(),
-            order.productId.toString(),
-            order.remainingQuantity,
-          );
-        }
-      } catch (error) {
-        console.warn(
-          'Failed to release listing/inventory during cancellation:',
-          error.message,
-        );
-      }
-    }
+    await this.releaseSellListingRemaining(order);
+    await this.releaseBuyOrderFunds(order, orderId);
 
-    // If it's a buy order with remaining quantity, release funds
-    if (order.side === 'BUY' && order.remainingQuantity > 0) {
-      try {
-        const remainingCost = order.price * order.remainingQuantity;
-        await this.fundsService.releaseFunds(
-          order.userId.toString(),
-          remainingCost,
-          orderId,
-          `Funds released from cancelled buy order`,
-        );
-      } catch (error) {
-        console.warn(
-          'Failed to release funds during cancellation:',
-          error.message,
-        );
-      }
-    }
-
-    // Update order status
     await this.orderModel.updateOne(
       { _id: orderId },
       { $set: { status: 'CANCELLED' } },
     );
+
+    if (userId) {
+      await this.recordDealActivity({
+        orderId: order._id.toString(),
+        productListingId: order.productListingId?.toString(),
+        action: DealActivityAction.CANCELLED,
+        actorUserId: userId,
+        actorUserModel: order.userModel,
+        resultingMarketStatus: 'CANCELLED',
+      });
+    }
 
     return { success: true, message: 'Order cancelled successfully' };
   }
 
   async updateOrder(
     orderId: string,
-    updateData: { price?: number; quantity?: number },
+    updateData: {
+      price?: number;
+      quantity?: number;
+      availableQuantity?: number;
+    },
     userId?: string,
   ) {
     const order = await this.orderModel.findById(orderId);
@@ -1735,163 +1813,428 @@ export class MatchingService {
       throw new Error('Order not found');
     }
 
-    // Verify ownership if userId is provided
-    if (userId && order.userId.toString() !== userId) {
-      throw new Error('Unauthorized: You can only update your own orders');
-    }
+    this.assertOrderOwnership(order, userId);
 
-    // Only allow updates to OPEN or PARTIALLY_FILLED limit orders
     if (order.orderType !== 'LIMIT') {
       throw new Error('Only limit orders can be updated');
     }
 
-    if (order.status === 'FILLED' || order.status === 'CANCELLED') {
-      throw new Error('Cannot update order in current status');
+    if (this.nonUpdatableOrderStatuses.includes(order.status as any)) {
+      if (order.status === 'PAUSED') {
+        throw new Error(
+          'Cannot update a paused deal. Resume the deal first, then update price or quantity.',
+        );
+      }
+      throw new Error(`Cannot update order in ${order.status} status`);
     }
 
-    // Validate update data
-    if (updateData.price && updateData.price <= 0) {
+    if (
+      updateData.price === undefined &&
+      updateData.quantity === undefined &&
+      updateData.availableQuantity === undefined
+    ) {
+      throw new Error('Provide price, quantity, or availableQuantity to update');
+    }
+
+    if (updateData.price !== undefined && updateData.price <= 0) {
       throw new Error('Price must be positive');
     }
 
-    if (updateData.quantity && updateData.quantity <= 0) {
-      throw new Error('Quantity must be positive');
+    const filledQuantity = Number(order.filledQuantity || 0);
+    let nextQuantity: number | undefined;
+    const quantityChanging =
+      updateData.availableQuantity !== undefined ||
+      updateData.quantity !== undefined;
+
+    if (updateData.availableQuantity !== undefined) {
+      const availableQuantity = Number(updateData.availableQuantity);
+      if (availableQuantity < 0) {
+        throw new Error(
+          `Available quantity cannot be negative (${filledQuantity} bags are already executed/reserved).`,
+        );
+      }
+      nextQuantity = filledQuantity + availableQuantity;
+    } else if (updateData.quantity !== undefined) {
+      nextQuantity = Number(updateData.quantity);
+      if (nextQuantity <= 0) {
+        throw new Error('Quantity must be positive');
+      }
+      if (nextQuantity < filledQuantity) {
+        throw new Error(
+          `Quantity cannot be below ${filledQuantity} because ${filledQuantity} bags are already executed/reserved.`,
+        );
+      }
     }
 
-    // For partially filled orders, new quantity must be >= filled quantity
-    if (updateData.quantity && updateData.quantity < order.filledQuantity) {
-      throw new Error(
-        'New quantity cannot be less than already filled quantity',
-      );
-    }
+    const oldPrice = order.price;
+    const oldQuantity = order.quantity;
 
-    // Remove current order from Redis order book
     await this.removeOrderFromBook(order);
 
-    // Release current quantity from listing (return to availableUnits) when updating sell order
-    if (
-      order.side === 'SELL' &&
-      order.remainingQuantity > 0 &&
-      order.productListingId
-    ) {
-      try {
-        if (order.productListingId) {
+    if (quantityChanging) {
+      if (
+        order.side === 'SELL' &&
+        order.remainingQuantity > 0 &&
+        order.productListingId
+      ) {
+        try {
           await this.productListingsService.releaseListedQuantity(
             order.productListingId.toString(),
             order.remainingQuantity,
           );
-        } else {
+        } catch (error) {
+          console.warn(
+            'Failed to release listing/inventory during update:',
+            error.message,
+          );
+        }
+      } else if (
+        order.side === 'SELL' &&
+        order.remainingQuantity > 0 &&
+        !order.productListingId
+      ) {
+        try {
           await this.sellerInventoryService.releaseInventory(
             order.userId.toString(),
             order.productId.toString(),
             order.remainingQuantity,
           );
+        } catch (error) {
+          console.warn(
+            'Failed to release inventory during update:',
+            error.message,
+          );
         }
-      } catch (error) {
-        console.warn(
-          'Failed to release listing/inventory during update:',
-          error.message,
-        );
       }
     }
 
-    // Prepare update fields
     const updateFields: any = {};
 
     if (updateData.price !== undefined) {
       updateFields.price = updateData.price;
     }
 
-    if (updateData.quantity !== undefined) {
-      updateFields.quantity = updateData.quantity;
-      updateFields.remainingQuantity =
-        updateData.quantity - order.filledQuantity;
+    if (nextQuantity !== undefined) {
+      updateFields.quantity = nextQuantity;
+      updateFields.remainingQuantity = nextQuantity - filledQuantity;
     }
 
-    // Update order in database
     await this.orderModel.updateOne({ _id: orderId }, { $set: updateFields });
 
-    // Get updated order
     const updatedOrder = await this.orderModel.findById(orderId);
 
-    // Deduct from listing again (addListedQuantity) for updated sell order quantity
-    if (
-      updatedOrder.side === 'SELL' &&
-      updatedOrder.remainingQuantity > 0 &&
-      updatedOrder.productListingId
-    ) {
-      try {
-        if (updatedOrder.productListingId) {
+    if (quantityChanging) {
+      if (
+        updatedOrder.side === 'SELL' &&
+        updatedOrder.remainingQuantity > 0 &&
+        updatedOrder.productListingId
+      ) {
+        try {
           await this.productListingsService.addListedQuantity(
             updatedOrder.productListingId.toString(),
             updatedOrder.remainingQuantity,
           );
-        } else {
+        } catch (error) {
+          await this.orderModel.updateOne(
+            { _id: orderId },
+            {
+              $set: {
+                price: order.price,
+                quantity: order.quantity,
+                remainingQuantity: order.remainingQuantity,
+              },
+            },
+          );
+          if (order.side === 'SELL' && order.remainingQuantity > 0) {
+            if (order.productListingId) {
+              await this.productListingsService.addListedQuantity(
+                order.productListingId.toString(),
+                order.remainingQuantity,
+              );
+            } else {
+              await this.sellerInventoryService.reserveInventory(
+                order.userId.toString(),
+                order.productId.toString(),
+                order.remainingQuantity,
+              );
+            }
+          }
+          throw new Error(
+            `Insufficient available kg / inventory: ${error.message}`,
+          );
+        }
+      } else if (
+        updatedOrder.side === 'SELL' &&
+        updatedOrder.remainingQuantity > 0 &&
+        !updatedOrder.productListingId
+      ) {
+        try {
           await this.sellerInventoryService.reserveInventory(
             updatedOrder.userId.toString(),
             updatedOrder.productId.toString(),
             updatedOrder.remainingQuantity,
           );
-        }
-      } catch (error) {
-        // Revert the update
-        await this.orderModel.updateOne(
-          { _id: orderId },
-          {
-            $set: {
-              price: order.price,
-              quantity: order.quantity,
-              remainingQuantity: order.remainingQuantity,
+        } catch (error) {
+          await this.orderModel.updateOne(
+            { _id: orderId },
+            {
+              $set: {
+                price: order.price,
+                quantity: order.quantity,
+                remainingQuantity: order.remainingQuantity,
+              },
             },
-          },
-        );
-        if (updatedOrder.productListingId) {
-          await this.productListingsService.releaseListedQuantity(
-            updatedOrder.productListingId.toString(),
-            updatedOrder.remainingQuantity,
+          );
+          throw new Error(
+            `Insufficient available kg / inventory: ${error.message}`,
           );
         }
-        if (
-          order.side === 'SELL' &&
-          order.remainingQuantity > 0 &&
-          order.productListingId
-        ) {
-          await this.productListingsService.addListedQuantity(
-            order.productListingId.toString(),
-            order.remainingQuantity,
-          );
-        }
-        if (order.side === 'SELL' && order.remainingQuantity > 0) {
-          if (order.productListingId) {
-            await this.productListingsService.addListedQuantity(
-              order.productListingId.toString(),
-              order.remainingQuantity,
-            );
-          } else {
-            await this.sellerInventoryService.reserveInventory(
-              order.userId.toString(),
-              order.productId.toString(),
-              order.remainingQuantity,
-            );
-          }
-        }
-        throw new Error(
-          `Insufficient available kg / inventory: ${error.message}`,
-        );
       }
     }
 
-    // Add updated order back to Redis order book
-    await OrderBookManager.addOrder(updatedOrder);
+    if (updatedOrder.remainingQuantity > 0) {
+      await OrderBookManager.addOrder(updatedOrder);
+      await this.match(updatedOrder.symbol);
+    }
 
-    // Try to match the updated order
-    await this.match(updatedOrder.symbol);
+    const resultingMarketStatus =
+      updatedOrder.remainingQuantity > 0
+        ? this.resolveMarketStatus(filledQuantity)
+        : updatedOrder.status;
+
+    if (userId) {
+      if (
+        updateData.price !== undefined &&
+        Number(updateData.price) !== Number(oldPrice)
+      ) {
+        await this.recordDealActivity({
+          orderId: updatedOrder._id.toString(),
+          productListingId: updatedOrder.productListingId?.toString(),
+          action: DealActivityAction.PRICE_CHANGED,
+          actorUserId: userId,
+          actorUserModel: updatedOrder.userModel,
+          oldValue: String(oldPrice),
+          newValue: String(updateData.price),
+          resultingMarketStatus,
+        });
+      }
+
+      if (nextQuantity !== undefined && nextQuantity !== oldQuantity) {
+        await this.recordDealActivity({
+          orderId: updatedOrder._id.toString(),
+          productListingId: updatedOrder.productListingId?.toString(),
+          action: DealActivityAction.QUANTITY_CHANGED,
+          actorUserId: userId,
+          actorUserModel: updatedOrder.userModel,
+          oldValue: String(oldQuantity),
+          newValue: String(nextQuantity),
+          resultingMarketStatus,
+        });
+      }
+    }
 
     return {
       success: true,
       message: 'Order updated successfully',
       order: updatedOrder,
     };
+  }
+
+  async pauseOrder(orderId: string, userId?: string) {
+    const order = await this.orderModel.findById(orderId);
+    if (!order) {
+      throw new Error('Order not found');
+    }
+
+    this.assertOrderOwnership(order, userId);
+
+    if (order.status === 'PAUSED') {
+      return { success: true, message: 'Order is already paused', order };
+    }
+
+    if (['FILLED', 'CANCELLED', 'WITHDRAWN'].includes(order.status)) {
+      throw new Error(`Cannot pause order in ${order.status} status`);
+    }
+
+    await OrderBookManager.removeOrder(order);
+
+    const statusBeforePause =
+      order.status === 'PARTIALLY_FILLED' ? 'PARTIALLY_FILLED' : 'OPEN';
+    const pausedAt = new Date();
+
+    await this.orderModel.updateOne(
+      { _id: orderId },
+      {
+        $set: {
+          status: 'PAUSED',
+          statusBeforePause,
+          pausedAt,
+        },
+      },
+    );
+
+    if (userId) {
+      await this.recordDealActivity({
+        orderId: order._id.toString(),
+        productListingId: order.productListingId?.toString(),
+        action: DealActivityAction.PAUSED,
+        actorUserId: userId,
+        actorUserModel: order.userModel,
+        oldValue: statusBeforePause,
+        newValue: 'PAUSED',
+        resultingMarketStatus: 'PAUSED',
+      });
+    }
+
+    const updatedOrder = await this.orderModel.findById(orderId);
+    return { success: true, message: 'Order paused successfully', order: updatedOrder };
+  }
+
+  async resumeOrder(orderId: string, userId?: string) {
+    const order = await this.orderModel.findById(orderId);
+    if (!order) {
+      throw new Error('Order not found');
+    }
+
+    this.assertOrderOwnership(order, userId);
+
+    if (order.status !== 'PAUSED') {
+      throw new Error('Only paused orders can be resumed');
+    }
+
+    const remainingQuantity =
+      order.remainingQuantity ??
+      Math.max(0, Number(order.quantity || 0) - Number(order.filledQuantity || 0));
+
+    if (!order.price || order.price <= 0) {
+      throw new Error(
+        'Cannot resume: set a price greater than zero before resuming this deal.',
+      );
+    }
+
+    if (remainingQuantity <= 0) {
+      throw new Error(
+        'Cannot resume: no remaining quantity is available on this deal.',
+      );
+    }
+
+    if (order.side === 'SELL' && order.productListingId) {
+      const listing = await this.productListingModel
+        .findById(order.productListingId)
+        .select('status deletedAt')
+        .lean();
+
+      if (!listing) {
+        throw new Error(
+          'Cannot resume: the linked product listing was not found.',
+        );
+      }
+
+      if (listing.deletedAt) {
+        throw new Error(
+          'Cannot resume: the linked product listing has been archived.',
+        );
+      }
+
+      if (listing.status !== 'active') {
+        throw new Error(
+          'Cannot resume: the linked product listing is not active.',
+        );
+      }
+    }
+
+    const restoredStatus =
+      order.statusBeforePause ||
+      this.resolveMarketStatus(Number(order.filledQuantity || 0));
+
+    await this.orderModel.updateOne(
+      { _id: orderId },
+      {
+        $set: { status: restoredStatus },
+        $unset: { statusBeforePause: '', pausedAt: '' },
+      },
+    );
+
+    const updatedOrder = await this.orderModel.findById(orderId);
+    await OrderBookManager.addOrder(updatedOrder);
+    await this.match(updatedOrder.symbol);
+
+    if (userId) {
+      await this.recordDealActivity({
+        orderId: order._id.toString(),
+        productListingId: order.productListingId?.toString(),
+        action: DealActivityAction.RESUMED,
+        actorUserId: userId,
+        actorUserModel: order.userModel,
+        oldValue: 'PAUSED',
+        newValue: restoredStatus,
+        resultingMarketStatus: restoredStatus,
+      });
+    }
+
+    return {
+      success: true,
+      message: 'Order resumed successfully',
+      order: updatedOrder,
+    };
+  }
+
+  async withdrawOrder(orderId: string, userId?: string) {
+    const order = await this.orderModel.findById(orderId);
+
+    if (!order) {
+      throw new Error('Order not found');
+    }
+
+    this.assertOrderOwnership(order, userId);
+
+    if (order.status === 'WITHDRAWN') {
+      return { success: true, message: 'Order is already withdrawn', order };
+    }
+
+    if (order.status === 'FILLED') {
+      throw new Error('Cannot withdraw a fully filled order');
+    }
+
+    await this.createFilledSnapshotIfNeeded(order);
+
+    if (order.status !== 'PAUSED') {
+      await OrderBookManager.removeOrder(order);
+    }
+
+    await this.releaseSellListingRemaining(order);
+    await this.releaseBuyOrderFunds(order, orderId);
+
+    const withdrawnAt = new Date();
+    await this.orderModel.updateOne(
+      { _id: orderId },
+      { $set: { status: 'WITHDRAWN', withdrawnAt } },
+    );
+
+    if (userId) {
+      await this.recordDealActivity({
+        orderId: order._id.toString(),
+        productListingId: order.productListingId?.toString(),
+        action: DealActivityAction.WITHDRAWN,
+        actorUserId: userId,
+        actorUserModel: order.userModel,
+        resultingMarketStatus: 'WITHDRAWN',
+      });
+    }
+
+    const updatedOrder = await this.orderModel.findById(orderId);
+    return {
+      success: true,
+      message: 'Order withdrawn successfully',
+      order: updatedOrder,
+    };
+  }
+
+  async getOrderActivity(orderId: string) {
+    return this.dealActivityEventModel
+      .find({ orderId: new Types.ObjectId(orderId) })
+      .sort({ createdAt: -1 })
+      .lean();
   }
 
   async removeOrderFromBook(order: any) {

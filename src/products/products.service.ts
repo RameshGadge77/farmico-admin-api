@@ -99,6 +99,11 @@ export class ProductsService {
       category: new Types.ObjectId(productDto.category),
       qualityType: new Types.ObjectId(productDto.qualityType),
       lowestTradeableUnit: productDto.lowestTradeableUnit,
+      origin: productDto.origin.trim(),
+      grossWeightPerUnit: productDto.grossWeightPerUnit,
+      ...(productDto.apiPercent != null
+        ? { apiPercent: productDto.apiPercent }
+        : {}),
       createdBy: new Types.ObjectId(adminId),
     };
 
@@ -227,6 +232,18 @@ export class ProductsService {
                 row.ltu?.trim();
               const description =
                 row.description?.trim() || row.Description?.trim() || undefined;
+              const origin =
+                row.origin?.trim() || row.Origin?.trim() || undefined;
+              const grossWeightRaw =
+                row.grossWeightPerUnit?.trim() ||
+                row.grossWeight?.trim() ||
+                row.GrossWeightPerUnit?.trim() ||
+                row['Gross Weight Per Unit']?.trim();
+              const apiPercentRaw =
+                row.apiPercent?.trim() ||
+                row.api?.trim() ||
+                row.API?.trim() ||
+                undefined;
               const imageUrls = this.parseImageUrls(
                 row.images || row.imageUrls || row.Images,
               );
@@ -246,6 +263,52 @@ export class ProductsService {
                     'Missing required fields (commodity, packagingUnit, category, qualityType/grade, quantity)',
                 });
                 continue;
+              }
+
+              if (!origin) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error: 'Missing required field: origin',
+                });
+                continue;
+              }
+
+              const grossWeightPerUnit = Number.parseFloat(
+                String(grossWeightRaw ?? ''),
+              );
+              if (
+                !Number.isFinite(grossWeightPerUnit) ||
+                grossWeightPerUnit < 0
+              ) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  commodity: commodityLabel,
+                  error:
+                    'Missing or invalid required field: grossWeightPerUnit (number >= 0)',
+                });
+                continue;
+              }
+
+              let apiPercent: number | undefined;
+              if (apiPercentRaw) {
+                const parsedApi = Number.parseFloat(apiPercentRaw);
+                if (
+                  !Number.isFinite(parsedApi) ||
+                  parsedApi < 0 ||
+                  parsedApi > 100
+                ) {
+                  result.failed++;
+                  result.errors.push({
+                    row: rowNumber,
+                    commodity: commodityLabel,
+                    error: 'apiPercent must be a number between 0 and 100',
+                  });
+                  continue;
+                }
+                apiPercent = parsedApi;
               }
 
               const lowestTradeableUnit = Number.parseInt(quantityRaw, 10);
@@ -336,6 +399,9 @@ export class ProductsService {
                   category: String(category._id),
                   qualityType: String(qualityType._id),
                   lowestTradeableUnit,
+                  origin,
+                  grossWeightPerUnit,
+                  ...(apiPercent != null ? { apiPercent } : {}),
                   description,
                   images: imageUrls.length ? imageUrls : undefined,
                 },
@@ -1194,6 +1260,43 @@ export class ProductsService {
         );
       }
       updateData.lowestTradeableUnit = tradeableUnit;
+    }
+
+    if (productDto.origin !== undefined) {
+      const origin = `${productDto.origin || ''}`.trim();
+      if (!origin) {
+        throw new BadRequestException('Origin is required.');
+      }
+      updateData.origin = origin;
+    }
+
+    if (productDto.grossWeightPerUnit !== undefined) {
+      const weight =
+        typeof productDto.grossWeightPerUnit === 'string'
+          ? parseFloat(productDto.grossWeightPerUnit)
+          : productDto.grossWeightPerUnit;
+      if (!Number.isFinite(weight) || weight < 0) {
+        throw new BadRequestException(
+          'Gross weight per unit must be a number greater than or equal to 0',
+        );
+      }
+      updateData.grossWeightPerUnit = weight;
+    }
+
+    if (productDto.apiPercent !== undefined) {
+      const apiPercent =
+        typeof productDto.apiPercent === 'string'
+          ? parseFloat(productDto.apiPercent)
+          : productDto.apiPercent;
+      if (
+        apiPercent != null &&
+        (!Number.isFinite(apiPercent) || apiPercent < 0 || apiPercent > 100)
+      ) {
+        throw new BadRequestException(
+          'API % must be a number between 0 and 100',
+        );
+      }
+      updateData.apiPercent = apiPercent ?? null;
     }
 
     // Handle image uploads if files are provided

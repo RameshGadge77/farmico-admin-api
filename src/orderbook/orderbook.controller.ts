@@ -1489,6 +1489,65 @@ export class OrderbookController {
     }
   }
 
+  @Get(':id/activity')
+  @UseGuards(JwtUserAuthGuard)
+  async getOrderActivity(@Param('id') orderId: string, @Request() req) {
+    try {
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+
+      if (!Types.ObjectId.isValid(orderId)) {
+        throw new BadRequestException('Invalid order ID');
+      }
+
+      const order = await this.orderModel.findById(orderId).select('userId').lean();
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+
+      if (order.userId?.toString() !== userId.toString()) {
+        throw new BadRequestException('You can only view your own orders');
+      }
+
+      const activity = await this.matchingService.getOrderActivity(orderId);
+      return { orderId, activity };
+    } catch (error) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+      throw new BadRequestException(
+        `Failed to get order activity: ${error.message}`,
+      );
+    }
+  }
+
+  @Post('pause/:id')
+  @UseGuards(JwtUserAuthGuard)
+  async pauseOrderByPath(@Param('id') orderId: string, @Request() req) {
+    return this.pauseOrder(orderId, req);
+  }
+
+  @Post('resume/:id')
+  @UseGuards(JwtUserAuthGuard)
+  async resumeOrderByPath(@Param('id') orderId: string, @Request() req) {
+    return this.resumeOrder(orderId, req);
+  }
+
+  @Post('withdraw/:id')
+  @UseGuards(JwtUserAuthGuard)
+  async withdrawOrderByPath(@Param('id') orderId: string, @Request() req) {
+    return this.withdrawOrder(orderId, req);
+  }
+
   @Get(':id')
   @UseGuards(JwtUserAuthGuard)
   async getOrderById(@Param('id') orderId: string, @Request() req) {
@@ -1581,6 +1640,62 @@ export class OrderbookController {
       );
     } catch (error) {
       throw new BadRequestException(`Failed to update order: ${error.message}`);
+    }
+  }
+
+  @Post(':id/pause')
+  @UseGuards(JwtUserAuthGuard)
+  async pauseOrder(@Param('id') orderId: string, @Request() req) {
+    try {
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      return await this.matchingService.pauseOrder(orderId, userId.toString());
+    } catch (error) {
+      throw new BadRequestException(`Failed to pause order: ${error.message}`);
+    }
+  }
+
+  @Post(':id/resume')
+  @UseGuards(JwtUserAuthGuard)
+  async resumeOrder(@Param('id') orderId: string, @Request() req) {
+    try {
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      return await this.matchingService.resumeOrder(orderId, userId.toString());
+    } catch (error) {
+      throw new BadRequestException(`Failed to resume order: ${error.message}`);
+    }
+  }
+
+  @Post(':id/withdraw')
+  @UseGuards(JwtUserAuthGuard)
+  async withdrawOrder(@Param('id') orderId: string, @Request() req) {
+    try {
+      const userId =
+        req.user?._id || req.user?.userId || req.user?.sub || req.user?.id;
+      if (!userId) {
+        throw new BadRequestException(
+          'User ID not found in authentication token',
+        );
+      }
+      return await this.matchingService.withdrawOrder(
+        orderId,
+        userId.toString(),
+      );
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to withdraw order: ${error.message}`,
+      );
     }
   }
 

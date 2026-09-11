@@ -172,4 +172,14 @@ export class UpsertFundLeadFormDto {
   @IsString()
   @MaxLength(120)
   enquiryLocation?: string;
+
+  /** Canonical enquiry intent for duplicate checks. */
+  @IsOptional()
+  @IsIn(['buy', 'sell', 'inquire'])
+  enquiryRequestIntent?: 'buy' | 'sell' | 'inquire';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  enquiryProductId?: string;
 }

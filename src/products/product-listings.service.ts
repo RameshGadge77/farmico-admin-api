@@ -30,6 +30,8 @@ import {
   CreateListingFromReceiptDto,
   CreateListingFromReceiptDto2,
   UpdateListingTradeAssistanceDto,
+  UpdateListingLotAttributesDto,
+  VerifyListingLotAttributesDto,
 } from './dto/product-listing.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
@@ -41,6 +43,26 @@ import {
   LicenseStatus,
   LicenseType,
 } from '../licenses/license.schema';
+import {
+  ALL_LOT_ATTRIBUTE_KEYS,
+  getApplicableLotAttributeDefinitions,
+  getApplicableLotAttributeKeys,
+  isKnownLotAttributeKey,
+  LOT_ATTRIBUTE_DEFINITIONS,
+  LotAttributeKey,
+} from './lot-attributes.config';
+import {
+  LotMetric,
+  LotMetricVerificationStatus,
+} from './schemas/lot-metric.schema';
+import {
+  DealActivityAction,
+  DealActivityEvent,
+} from '../orderbook/schemas/deal-activity-event.schema';
+import { MatchingService } from '../orderbook/matching.service';
+
+type ListingV2StatusFilter = 'active' | 'paused' | 'withdrawn';
+
 @Injectable()
 export class ProductListingsService {
   constructor(
@@ -55,11 +77,15 @@ export class ProductListingsService {
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(License.name) private licenseModel: Model<License>,
+    @InjectModel(DealActivityEvent.name)
+    private dealActivityEventModel: Model<DealActivityEvent>,
     private s3Service: S3Service,
     @Inject(forwardRef(() => SellerInventoryService))
     private sellerInventoryService: SellerInventoryService,
     private transactionsService: TransactionsService,
     private notificationsService: NotificationsService,
+    @Inject(forwardRef(() => MatchingService))
+    private matchingService: MatchingService,
   ) {}
 
   private activeBrokerLicenseFilter(userId: string) {
@@ -82,6 +108,231 @@ export class ProductListingsService {
       'XXXXXXXXXXXXXX'.slice(0, Math.max(0, 14 - id.length)) +
       id.slice(-4)
     );
+  }
+
+  private getCommodityNameFromProduct(product: any): string | null {
+    if (!product) return null;
+    if (typeof product.commodity === 'string') return product.commodity;
+    if (product.commodity?.name) return String(product.commodity.name);
+    return null;
+  }
+
+  private appendLotMetricHistory(
+    metric: LotMetric,
+    value: string | number,
+    status: LotMetricVerificationStatus,
+    recordedBy?: string,
+    note?: string,
+  ) {
+    const history = Array.isArray(metric.history) ? [...metric.history] : [];
+    history.push({
+      value,
+      status,
+      recordedAt: new Date(),
+      ...(recordedBy && Types.ObjectId.isValid(recordedBy)
+        ? { recordedBy: new Types.ObjectId(recordedBy) }
+        : {}),
+      ...(note ? { note } : {}),
+    } as any);
+    metric.history = history as any;
+  }
+
+  private validateDeclaredLotValue(
+    key: LotAttributeKey,
+    value: string | number,
+  ): string | number {
+    const def = LOT_ATTRIBUTE_DEFINITIONS[key];
+    if (def.valueType === 'number') {
+      const num = typeof value === 'number' ? value : parseFloat(String(value));
+      if (!Number.isFinite(num)) {
+        throw new BadRequestException(`${def.label} must be a number`);
+      }
+      if (def.min !== undefined && num < def.min) {
+        throw new BadRequestException(
+          `${def.label} must be at least ${def.min}${def.unit || ''}`,
+        );
+      }
+      if (def.max !== undefined && num > def.max) {
+        throw new BadRequestException(
+          `${def.label} must be at most ${def.max}${def.unit || ''}`,
+        );
+      }
+      return num;
+    }
+    if (def.valueType === 'enum') {
+      const normalized = String(value).trim().toUpperCase();
+      if (!def.options?.includes(normalized)) {
+        throw new BadRequestException(
+          `${def.label} must be one of: ${def.options?.join(', ')}`,
+        );
+      }
+      return normalized;
+    }
+    const text = String(value).trim();
+    if (!text) {
+      throw new BadRequestException(`${def.label} cannot be empty`);
+    }
+    return text;
+  }
+
+  private buildSellerDeclaredMetric(
+    existing: LotMetric | undefined,
+    value: string | number,
+    userId: string,
+  ): LotMetric {
+    const hasVerified =
+      existing?.verified !== undefined &&
+      existing?.verified !== null &&
+      `${existing.verified}`.trim() !== '';
+    const metric: LotMetric = {
+      ...(existing || {}),
+      declared: value,
+      status: hasVerified
+        ? existing?.status || LotMetricVerificationStatus.FARMICO_VERIFIED
+        : LotMetricVerificationStatus.SELLER_DECLARED,
+      verified: existing?.verified,
+      verifiedBy: existing?.verifiedBy,
+      verifiedAt: existing?.verifiedAt,
+      history: existing?.history || [],
+    } as LotMetric;
+    this.appendLotMetricHistory(
+      metric,
+      value,
+      LotMetricVerificationStatus.SELLER_DECLARED,
+      userId,
+      'Seller declared lot attribute',
+    );
+    return metric;
+  }
+
+  /**
+   * Seller updates lot-level declared attributes for an applicable commodity.
+   * Does not overwrite FARMICO verified values.
+   */
+  async updateLotAttributesDeclared(
+    listingId: string,
+    dto: UpdateListingLotAttributesDto,
+    userId: string,
+  ) {
+    const userIsAdmin = await this.isAdmin(userId);
+    const listing = await this.listingModel
+      .findById(listingId)
+      .populate({
+        path: 'productId',
+        select: 'name commodity',
+        populate: {
+          path: 'commodity',
+          select: 'name',
+          model: 'Commodity',
+        },
+      })
+      .exec();
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (!userIsAdmin && listing.seller.toString() !== userId.toString()) {
+      throw new ForbiddenException('You can only update your own listings');
+    }
+
+    const commodityName = this.getCommodityNameFromProduct(listing.productId);
+    const applicable = new Set(getApplicableLotAttributeKeys(commodityName));
+    const payload = dto as Record<string, string | number | undefined>;
+
+    for (const key of ALL_LOT_ATTRIBUTE_KEYS) {
+      if (payload[key] === undefined) continue;
+      if (!applicable.has(key)) {
+        throw new BadRequestException(
+          `${LOT_ATTRIBUTE_DEFINITIONS[key].label} is not applicable for this commodity`,
+        );
+      }
+      const validated = this.validateDeclaredLotValue(key, payload[key] as any);
+      (listing as any)[key] = this.buildSellerDeclaredMetric(
+        (listing as any)[key],
+        validated,
+        userId,
+      );
+    }
+
+    await listing.save();
+    return this.findOne(listingId);
+  }
+
+  /**
+   * Admin sets FARMICO / AI verified lot values without overwriting seller declared.
+   */
+  async verifyLotAttributes(
+    listingId: string,
+    dto: VerifyListingLotAttributesDto,
+    adminId: string,
+  ) {
+    const listing = await this.listingModel
+      .findById(listingId)
+      .populate({
+        path: 'productId',
+        select: 'name commodity',
+        populate: {
+          path: 'commodity',
+          select: 'name',
+          model: 'Commodity',
+        },
+      })
+      .exec();
+
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (!Array.isArray(dto.attributes) || dto.attributes.length === 0) {
+      throw new BadRequestException('At least one attribute is required');
+    }
+
+    const commodityName = this.getCommodityNameFromProduct(listing.productId);
+    const applicable = new Set(getApplicableLotAttributeKeys(commodityName));
+
+    for (const item of dto.attributes) {
+      if (!isKnownLotAttributeKey(item.key)) {
+        throw new BadRequestException(`Unknown lot attribute: ${item.key}`);
+      }
+      if (!applicable.has(item.key)) {
+        throw new BadRequestException(
+          `${LOT_ATTRIBUTE_DEFINITIONS[item.key].label} is not applicable for this commodity`,
+        );
+      }
+      if (item.value === undefined || item.value === null || item.value === '') {
+        throw new BadRequestException(
+          `Verified value required for ${LOT_ATTRIBUTE_DEFINITIONS[item.key].label}`,
+        );
+      }
+
+      const status =
+        item.status === LotMetricVerificationStatus.AI_QUALITY_VERIFIED
+          ? LotMetricVerificationStatus.AI_QUALITY_VERIFIED
+          : LotMetricVerificationStatus.FARMICO_VERIFIED;
+
+      const validated = this.validateDeclaredLotValue(item.key, item.value);
+      const existing = ((listing as any)[item.key] || {}) as LotMetric;
+      const metric: LotMetric = {
+        declared: existing.declared,
+        verified: validated,
+        status,
+        verifiedBy: new Types.ObjectId(adminId),
+        verifiedAt: new Date(),
+        history: existing.history || [],
+      } as LotMetric;
+      this.appendLotMetricHistory(
+        metric,
+        validated,
+        status,
+        adminId,
+        item.note || 'FARMICO verification',
+      );
+      (listing as any)[item.key] = metric;
+    }
+
+    await listing.save();
+    return this.findOne(listingId);
   }
 
   private formatDateTime(date: Date | string): string {
@@ -1191,7 +1442,7 @@ export class ProductListingsService {
     return populatedListings;
   }
 
-  async findOne(id: string): Promise<ProductListing> {
+  async findOne(id: string): Promise<any> {
     const listing = await this.listingModel
       .findById(id)
       .populate({
@@ -1247,7 +1498,12 @@ export class ProductListingsService {
     await this.populateSeller(listingObj);
     await this.populateCreatedBy(listingObj);
 
-    return listingObj;
+    const commodityName = this.getCommodityNameFromProduct(listingObj?.productId);
+    return {
+      ...listingObj,
+      applicableLotAttributes:
+        getApplicableLotAttributeDefinitions(commodityName),
+    };
   }
 
   async getMediaBySkuId(skuId: string) {
@@ -1487,6 +1743,12 @@ export class ProductListingsService {
             documents: listingObj.documents || [],
           };
         }
+
+        const commodityName = this.getCommodityNameFromProduct(
+          listingObj?.productId,
+        );
+        listingObj.applicableLotAttributes =
+          getApplicableLotAttributeDefinitions(commodityName);
 
         return listingObj;
       }),
@@ -2146,9 +2408,13 @@ export class ProductListingsService {
    * with product, grade, price, quantity, SKU, list ID, date/time, warehouse, total.
    * No delivery/tax/transaction info (only for sold).
    */
-  async getListingsV2(sellerId: string): Promise<{
+  async getListingsV2(
+    sellerId: string,
+    statusFilter: ListingV2StatusFilter = 'active',
+  ): Promise<{
     orders: Array<{
       orderId: string;
+      productListingId: string;
       productName: string;
       grade: string;
       pricePerUnit: number;
@@ -2168,6 +2434,9 @@ export class ProductListingsService {
         createdAt: Date | string | null;
         updatedAt: Date | string | null;
       } | null;
+      images: string[];
+      origin: string;
+      grossWeightPerUnit: number | null;
       skuId: string;
       sku: Record<string, unknown> | null;
       listId: string;
@@ -2178,13 +2447,19 @@ export class ProductListingsService {
     }>;
   }> {
     const sellerObjectId = new Types.ObjectId(sellerId);
+    const statusByFilter: Record<ListingV2StatusFilter, string[]> = {
+      active: ['OPEN', 'PARTIALLY_FILLED'],
+      paused: ['PAUSED'],
+      withdrawn: ['WITHDRAWN'],
+    };
+    const orderStatuses = statusByFilter[statusFilter] ?? statusByFilter.active;
 
     const ordersAgg = await this.orderModel.aggregate([
       {
         $match: {
           userId: sellerObjectId,
           side: 'SELL',
-          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+          status: { $in: orderStatuses },
           productListingId: { $exists: true, $ne: null },
         },
       },
@@ -2298,6 +2573,56 @@ export class ProductListingsService {
             ],
           },
           packagingUnitDoc: { $arrayElemAt: ['$packagingUnit', 0] },
+          productListingId: { $toString: '$productListingId' },
+          images: { $ifNull: ['$listing.images', []] },
+          origin: {
+            $cond: [
+              {
+                $gt: [
+                  {
+                    $strLenCP: {
+                      $trim: {
+                        input: {
+                          $convert: {
+                            input: '$listing.origin',
+                            to: 'string',
+                            onError: '',
+                            onNull: '',
+                          },
+                        },
+                      },
+                    },
+                  },
+                  0,
+                ],
+              },
+              {
+                $trim: {
+                  input: {
+                    $convert: {
+                      input: '$listing.origin',
+                      to: 'string',
+                      onError: '',
+                      onNull: '',
+                    },
+                  },
+                },
+              },
+              {
+                $trim: {
+                  input: {
+                    $convert: {
+                      input: '$product.origin',
+                      to: 'string',
+                      onError: '',
+                      onNull: '',
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          grossWeightPerUnit: { $ifNull: ['$listing.grossWeightPerUnit', null] },
         },
       },
     ]);
@@ -2313,8 +2638,10 @@ export class ProductListingsService {
       const filledQty = o.filledQuantity ?? 0;
       const remainingQty =
         o.remainingQuantity ?? Math.max(0, quantity - filledQty);
+      const origin = String(o.origin || '').trim();
       return {
         orderId: o.orderId,
+        productListingId: o.productListingId ?? '',
         productName: o.productName ?? '',
         grade: o.grade ?? '',
         pricePerUnit: price,
@@ -2340,6 +2667,10 @@ export class ProductListingsService {
               updatedAt: packaging.updatedAt ?? null,
             }
           : null,
+        images: Array.isArray(o.images) ? o.images : [],
+        origin,
+        grossWeightPerUnit:
+          o.grossWeightPerUnit != null ? Number(o.grossWeightPerUnit) : null,
         skuId: o.skuId ?? '',
         listId: o.listId ?? '',
         dateTime: this.formatDateTime(o.createdAt),
@@ -2369,6 +2700,76 @@ export class ProductListingsService {
     return {
       orders: ordersWithSku,
     };
+  }
+
+  async softDeleteListing(
+    listingId: string,
+    userId: string,
+  ): Promise<{ message: string }> {
+    const listing = await this.listingModel.findById(listingId);
+    if (!listing) {
+      throw new NotFoundException('Product listing not found');
+    }
+
+    if (listing.seller.toString() !== userId.toString()) {
+      throw new ForbiddenException('You can only archive your own listings');
+    }
+
+    if (listing.deletedAt) {
+      return { message: 'Listing is already archived' };
+    }
+
+    const blockingOrders = await this.orderModel
+      .find({
+        productListingId: listing._id,
+        side: 'SELL',
+        status: { $in: ['OPEN', 'PARTIALLY_FILLED', 'PAUSED'] },
+      })
+      .select('_id')
+      .lean();
+
+    for (const order of blockingOrders) {
+      await this.matchingService.withdrawOrder(
+        order._id.toString(),
+        userId.toString(),
+      );
+    }
+
+    await this.listingModel.updateOne(
+      { _id: listingId },
+      {
+        $set: {
+          deletedAt: new Date(),
+          deletedBy: new Types.ObjectId(userId),
+          status: 'inactive',
+        },
+      },
+    );
+
+    await this.dealActivityEventModel.create({
+      productListingId: listing._id,
+      action: DealActivityAction.DELETED,
+      actorUserId: new Types.ObjectId(userId),
+      resultingMarketStatus: 'inactive',
+    });
+
+    return { message: 'Listing archived successfully' };
+  }
+
+  async pauseDeal(orderId: string, userId: string) {
+    return this.matchingService.pauseOrder(orderId, userId);
+  }
+
+  async resumeDeal(orderId: string, userId: string) {
+    return this.matchingService.resumeOrder(orderId, userId);
+  }
+
+  async withdrawDeal(orderId: string, userId: string) {
+    return this.matchingService.withdrawOrder(orderId, userId);
+  }
+
+  async getDealActivity(orderId: string) {
+    return this.matchingService.getOrderActivity(orderId);
   }
 
   /**
@@ -4005,6 +4406,52 @@ export class ProductListingsService {
     if (listing.approvalStage !== 'pending_stage2') {
       throw new BadRequestException(
         `Cannot approve Stage 2. Current stage: ${listing.approvalStage}`,
+      );
+    }
+
+    // Require warehouse lot inspection verification before approval.
+    const listingObj = listing.toObject ? listing.toObject() : listing;
+    const commodityName = this.getCommodityNameFromProduct(
+      (
+        await this.listingModel
+          .findById(listingId)
+          .populate({
+            path: 'productId',
+            select: 'name commodity',
+            populate: {
+              path: 'commodity',
+              select: 'name',
+              model: 'Commodity',
+            },
+          })
+          .lean()
+          .exec()
+      )?.productId,
+    );
+    const applicableKeys = getApplicableLotAttributeKeys(commodityName);
+    const unverifiedLabels: string[] = [];
+    for (const key of applicableKeys) {
+      const metric = (listingObj as any)?.[key];
+      const declared = metric?.declared;
+      const hasDeclared =
+        declared !== undefined &&
+        declared !== null &&
+        `${declared}`.trim() !== '';
+      // Only require verification for lot fields the seller actually provided.
+      if (!hasDeclared) continue;
+
+      const verified = metric?.verified;
+      const hasVerified =
+        verified !== undefined &&
+        verified !== null &&
+        `${verified}`.trim() !== '';
+      if (!hasVerified) {
+        unverifiedLabels.push(LOT_ATTRIBUTE_DEFINITIONS[key].label);
+      }
+    }
+    if (unverifiedLabels.length > 0) {
+      throw new BadRequestException(
+        `Verify lot information before approving. Missing FARMICO verified values for: ${unverifiedLabels.join(', ')}.`,
       );
     }
 

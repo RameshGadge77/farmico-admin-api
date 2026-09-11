@@ -1,6 +1,7 @@
 import {
   Injectable,
   BadRequestException,
+  ConflictException,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -13,6 +14,11 @@ import {
   FundLeadForm,
   FundLeadFormDocument,
 } from './fund-lead-form.schema';
+import {
+  MarketplaceEnquiry,
+  MarketplaceEnquiryDocument,
+  MarketplaceEnquiryRequestType,
+} from './marketplace-enquiry.schema';
 import { Trade } from '../orderbook/trade.schema';
 import { Order } from '../orderbook/order.schema';
 import { Product } from '../products/schemas/product.schema';
@@ -45,6 +51,8 @@ export class FundsService {
     private fundRequestModel: Model<FundRequestDocument>,
     @InjectModel(FundLeadForm.name)
     private fundLeadFormModel: Model<FundLeadFormDocument>,
+    @InjectModel(MarketplaceEnquiry.name)
+    private marketplaceEnquiryModel: Model<MarketplaceEnquiryDocument>,
     @InjectModel(Trade.name) private tradeModel: Model<Trade>,
     @InjectModel(Order.name) private orderModel: Model<Order>,
     @InjectModel(Product.name) private productModel: Model<Product>,
@@ -86,6 +94,39 @@ export class FundsService {
     };
   }
 
+  private normalizeEnquiryProductKey(
+    productId?: string | null,
+    productLabel?: string | null,
+  ): string {
+    const id = productId?.trim();
+    if (id && Types.ObjectId.isValid(id)) {
+      return id;
+    }
+    const label = (productLabel || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
+    return label || 'general product inquiry';
+  }
+
+  private resolveEnquiryRequestIntent(
+    intent?: string | null,
+    requestTypeLabel?: string | null,
+  ): MarketplaceEnquiryRequestType {
+    const normalizedIntent = intent?.trim().toLowerCase();
+    if (
+      normalizedIntent === 'buy' ||
+      normalizedIntent === 'sell' ||
+      normalizedIntent === 'inquire'
+    ) {
+      return normalizedIntent;
+    }
+    const label = (requestTypeLabel || '').trim().toLowerCase();
+    if (label.includes('sell')) return 'sell';
+    if (label.includes('inquir')) return 'inquire';
+    return 'buy';
+  }
+
   async upsertMyFundLeadForm(
     userId: string,
     data: {
@@ -100,6 +141,8 @@ export class FundsService {
       enquiryRequestType?: string;
       enquiryProduct?: string;
       enquiryLocation?: string;
+      enquiryRequestIntent?: 'buy' | 'sell' | 'inquire';
+      enquiryProductId?: string;
     },
   ) {
     this.validateObjectId(userId, 'user ID');
@@ -107,6 +150,43 @@ export class FundsService {
     const productsInterested = (data.productsInterested || [])
       .map((item) => item?.trim())
       .filter(Boolean);
+
+    const requestIntent = data.acknowledgeEnquiry
+      ? this.resolveEnquiryRequestIntent(
+          data.enquiryRequestIntent,
+          data.enquiryRequestType,
+        )
+      : null;
+    const productLabel =
+      data.enquiryProduct?.trim() ||
+      productsInterested[0] ||
+      'Marketplace enquiry';
+    const productKey = data.acknowledgeEnquiry
+      ? this.normalizeEnquiryProductKey(data.enquiryProductId, productLabel)
+      : null;
+
+    if (data.acknowledgeEnquiry && requestIntent && productKey) {
+      const existingEnquiry = await this.marketplaceEnquiryModel
+        .findOne({
+          userId: oid,
+          productKey,
+          requestType: requestIntent,
+        })
+        .lean()
+        .exec();
+      if (existingEnquiry) {
+        const intentLabel =
+          requestIntent === 'sell'
+            ? 'sell enquiry'
+            : requestIntent === 'inquire'
+              ? 'product inquiry'
+              : 'buy enquiry';
+        throw new ConflictException(
+          `You already submitted a ${intentLabel} for ${productLabel}. Our team will contact you shortly.`,
+        );
+      }
+    }
+
     const leadForm = await this.fundLeadFormModel
       .findOneAndUpdate(
         { userId: oid },
@@ -128,18 +208,50 @@ export class FundsService {
       .lean()
       .exec();
 
-    if (data.acknowledgeEnquiry) {
+    if (data.acknowledgeEnquiry && requestIntent && productKey) {
+      const location = data.enquiryLocation?.trim() || '';
+      const productObjectId =
+        data.enquiryProductId &&
+        Types.ObjectId.isValid(data.enquiryProductId.trim())
+          ? new Types.ObjectId(data.enquiryProductId.trim())
+          : null;
+
+      try {
+        await this.marketplaceEnquiryModel.create({
+          userId: oid,
+          requestType: requestIntent,
+          productKey,
+          productId: productObjectId,
+          productLabel,
+          location,
+          leadFormId: (leadForm as any)?._id || null,
+        });
+      } catch (error: any) {
+        if (error?.code === 11000) {
+          const intentLabel =
+            requestIntent === 'sell'
+              ? 'sell enquiry'
+              : requestIntent === 'inquire'
+                ? 'product inquiry'
+                : 'buy enquiry';
+          throw new ConflictException(
+            `You already submitted a ${intentLabel} for ${productLabel}. Our team will contact you shortly.`,
+          );
+        }
+        throw error;
+      }
+
       const requestType =
-        data.enquiryRequestType?.trim() || 'Product Inquiry';
-      const product =
-        data.enquiryProduct?.trim() ||
-        productsInterested[0] ||
-        'your enquiry';
-      const location = data.enquiryLocation?.trim();
+        data.enquiryRequestType?.trim() ||
+        (requestIntent === 'sell'
+          ? 'Sell Enquiry'
+          : requestIntent === 'inquire'
+            ? 'Product Inquiry'
+            : 'Buy Enquiry');
       const title = 'Enquiry Received';
       const message = location
-        ? `We've received your ${requestType.toLowerCase()} for ${product} (${location}). Our FARMICO World team will contact you shortly.`
-        : `We've received your ${requestType.toLowerCase()} for ${product}. Our FARMICO World team will contact you shortly.`;
+        ? `We've received your ${requestType.toLowerCase()} for ${productLabel} (${location}). Our FARMICO World team will contact you shortly.`
+        : `We've received your ${requestType.toLowerCase()} for ${productLabel}. Our FARMICO World team will contact you shortly.`;
 
       await this.notificationsService.publishSafe({
         recipientId: userId,
@@ -151,7 +263,9 @@ export class FundsService {
         metadata: {
           event: 'enquiry_submitted',
           requestType,
-          product,
+          requestIntent,
+          product: productLabel,
+          productKey,
           location: location || null,
           leadFormId: (leadForm as any)?._id?.toString?.() || null,
         },
@@ -161,6 +275,7 @@ export class FundsService {
           data: {
             event: 'enquiry_submitted',
             requestType,
+            requestIntent,
           },
         },
       });

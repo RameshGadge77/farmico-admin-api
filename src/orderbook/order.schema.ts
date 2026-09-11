@@ -104,10 +104,27 @@ export class Order extends Document {
   quantity: number;
 
   @Prop({
-    enum: ['OPEN', 'PARTIALLY_FILLED', 'FILLED', 'CANCELLED'],
+    enum: [
+      'OPEN',
+      'PARTIALLY_FILLED',
+      'FILLED',
+      'CANCELLED',
+      'PAUSED',
+      'WITHDRAWN',
+    ],
     default: 'OPEN',
   })
   status: string;
+
+  /** Status before pause, used to restore correctly on resume. */
+  @Prop({ type: String, required: false })
+  statusBeforePause?: string;
+
+  @Prop({ type: Date, required: false })
+  pausedAt?: Date;
+
+  @Prop({ type: Date, required: false })
+  withdrawnAt?: Date;
 
   // Track filled quantity for partial fills
   @Prop({ type: Number, default: 0 })

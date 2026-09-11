@@ -4,19 +4,24 @@ import {
   IsMongoId,
   IsNumber,
   Min,
+  Max,
   IsOptional,
   IsEnum,
   IsArray,
   IsUrl,
   IsDateString,
   IsBoolean,
+  ValidateNested,
+  IsIn,
 } from 'class-validator';
 import { PaginationDto } from '../../common/pagination.dto';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ListingBrokerSource,
   ListingTradeAssistanceMode,
+  LotMetricVerificationStatus,
 } from '../schemas/product-listing.schema';
+import { ALL_LOT_ATTRIBUTE_KEYS } from '../lot-attributes.config';
 
 export class CreateListingFromReceiptDto {
   @IsString()
@@ -79,6 +84,104 @@ export class CreateListingStage1Dto {
   @Min(0)
   @IsOptional()
   grossWeightPerUnit?: number;
+}
+
+/** Seller-declared lot metric values (nested declared/verified preserved server-side). */
+export class LotAttributeDeclaredValueDto {
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() || undefined : value,
+  )
+  @IsString()
+  @IsOptional()
+  cropSeason?: string;
+
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    const parsed = parseFloat(value as string);
+    return Number.isFinite(parsed) ? parsed : value;
+  })
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  @IsOptional()
+  moisturePercentage?: number;
+
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    const parsed = parseFloat(value as string);
+    return Number.isFinite(parsed) ? parsed : value;
+  })
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  @IsOptional()
+  brokenDamagedPercentage?: number;
+
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const normalized = value.trim().toUpperCase().replace(/[\s-]+/g, '_');
+    if (normalized === 'IN_SHELL' || normalized === 'INSHELL') return 'IN_SHELL';
+    if (normalized === 'KERNEL') return 'KERNEL';
+    return value.trim() || undefined;
+  })
+  @IsIn(['KERNEL', 'IN_SHELL'])
+  @IsOptional()
+  kernelInShell?: 'KERNEL' | 'IN_SHELL';
+
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() || undefined : value,
+  )
+  @IsString()
+  @IsOptional()
+  sizeCount?: string;
+
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    const parsed = parseFloat(value as string);
+    return Number.isFinite(parsed) ? parsed : value;
+  })
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  @IsOptional()
+  foreignMaterialPercentage?: number;
+}
+
+export class UpdateListingLotAttributesDto extends LotAttributeDeclaredValueDto {}
+
+export class VerifyLotAttributeItemDto {
+  @IsIn(ALL_LOT_ATTRIBUTE_KEYS)
+  key: (typeof ALL_LOT_ATTRIBUTE_KEYS)[number];
+
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      const asNumber = parseFloat(trimmed);
+      if (Number.isFinite(asNumber) && /^-?\d+(\.\d+)?$/.test(trimmed)) {
+        return asNumber;
+      }
+      return trimmed || undefined;
+    }
+    return value;
+  })
+  @IsOptional()
+  value?: string | number;
+
+  @IsEnum(LotMetricVerificationStatus)
+  @IsOptional()
+  status?: LotMetricVerificationStatus;
+
+  @IsString()
+  @IsOptional()
+  note?: string;
+}
+
+export class VerifyListingLotAttributesDto {
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => VerifyLotAttributeItemDto)
+  attributes: VerifyLotAttributeItemDto[];
 }
 
 // Stage 2: Media upload after Stage 1 approval

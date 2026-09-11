@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
+import { LotMetric, LotMetricSchema } from './lot-metric.schema';
 
 export enum ListingTradeAssistanceMode {
   DIRECT = 'direct',
@@ -10,6 +11,12 @@ export enum ListingBrokerSource {
   MY_BROKER = 'my_broker',
   FARMICO_BROKER = 'farmico_broker',
 }
+
+export {
+  LotMetric,
+  LotMetricHistoryEntry,
+  LotMetricVerificationStatus,
+} from './lot-metric.schema';
 
 @Schema({ timestamps: true })
 export class ProductListing extends Document {
@@ -36,6 +43,25 @@ export class ProductListing extends Document {
 
   @Prop({ type: Number, required: false, min: 0 })
   grossWeightPerUnit?: number;
+
+  // Lot-level seller-declared / FARMICO-verified metrics (not Product/Variant master)
+  @Prop({ type: LotMetricSchema, required: false })
+  cropSeason?: LotMetric;
+
+  @Prop({ type: LotMetricSchema, required: false })
+  moisturePercentage?: LotMetric;
+
+  @Prop({ type: LotMetricSchema, required: false })
+  brokenDamagedPercentage?: LotMetric;
+
+  @Prop({ type: LotMetricSchema, required: false })
+  kernelInShell?: LotMetric;
+
+  @Prop({ type: LotMetricSchema, required: false })
+  sizeCount?: LotMetric;
+
+  @Prop({ type: LotMetricSchema, required: false })
+  foreignMaterialPercentage?: LotMetric;
 
   // Quantity not sold (initially = originalQuantity; decreases when order is filled)
   @Prop({ type: Number, required: true, min: 0, default: 0 })
@@ -198,6 +224,13 @@ export class ProductListing extends Document {
 
   @Prop({ type: Date, required: false })
   tradeAssistanceUpdatedAt?: Date;
+
+  /** Soft-delete markers. Record is retained for audit / trade history. */
+  @Prop({ type: Date, required: false })
+  deletedAt?: Date;
+
+  @Prop({ type: Types.ObjectId, required: false })
+  deletedBy?: Types.ObjectId;
 }
 
 export const ProductListingSchema =

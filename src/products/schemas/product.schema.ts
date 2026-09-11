@@ -12,6 +12,16 @@ export class Product extends Document {
   @Prop({ required: false, trim: true })
   description?: string;
 
+  @Prop({ required: true, trim: true })
+  origin: string;
+
+  @Prop({ required: true, min: 0 })
+  grossWeightPerUnit: number;
+
+  /** Assay / API percentage (0–100). Optional catalog attribute. */
+  @Prop({ required: false, min: 0, max: 100 })
+  apiPercent?: number;
+
   @Prop({ type: Types.ObjectId, ref: 'Commodity', required: true })
   commodity: Types.ObjectId;
 

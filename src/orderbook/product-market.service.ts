@@ -291,7 +291,7 @@ export class ProductMarketService {
 
     const baseMatch: any = {
       side: 'SELL',
-      status: { $nin: ['CANCELLED', 'FILLED'] },
+      status: { $nin: ['CANCELLED', 'FILLED', 'PAUSED', 'WITHDRAWN'] },
     };
 
     if (seller) {
@@ -494,6 +494,9 @@ export class ProductMarketService {
             orderType: '$orderType',
             price: '$price',
           },
+          // Preserve sell-order Mongo IDs for the grouped marketplace card.
+          orderIds: { $push: '$_id' },
+          orderId: { $first: '$_id' },
           quantity: { $sum: '$quantity' },
           filledQuantity: { $sum: { $ifNull: ['$filledQuantity', 0] } },
           createdAt: { $max: '$createdAt' },
@@ -550,7 +553,9 @@ export class ProductMarketService {
       { $sort: { createdAt: -1 } },
       {
         $project: {
-          _id: 0,
+          _id: '$orderId',
+          orderId: '$orderId',
+          orderIds: 1,
           userId: '$_id.userId',
           userModel: '$_id.userModel',
           productId: '$_id.productId',
@@ -605,7 +610,7 @@ export class ProductMarketService {
 
     const baseMatch: any = {
       side: 'SELL',
-      status: { $nin: ['CANCELLED', 'FILLED'] },
+      status: { $nin: ['CANCELLED', 'FILLED', 'PAUSED', 'WITHDRAWN'] },
     };
 
     if (seller) {

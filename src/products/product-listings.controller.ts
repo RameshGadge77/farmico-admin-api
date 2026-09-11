@@ -37,6 +37,8 @@ import {
   RemoveListingMediaDto,
   UpdateListingTradeAssistanceDto,
   BulkReplaceMediaResponseDto,
+  UpdateListingLotAttributesDto,
+  VerifyListingLotAttributesDto,
 } from './dto/product-listing.dto';
 import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
@@ -317,8 +319,71 @@ export class ProductListingsController {
    */
   @Get('listingsv2')
   @UseGuards(JwtUserAuthGuard)
-  async getListingsV2(@Request() req) {
-    return this.listingsService.getListingsV2(req.user._id);
+  async getListingsV2(
+    @Request() req,
+    @Query('status') status?: 'active' | 'paused' | 'withdrawn',
+  ) {
+    const statusFilter =
+      status === 'paused' || status === 'withdrawn' ? status : 'active';
+    return this.listingsService.getListingsV2(req.user._id, statusFilter);
+  }
+
+  @Post('deals/:orderId/pause')
+  @UseGuards(JwtUserAuthGuard)
+  async pauseDeal(@Param('orderId') orderId: string, @Request() req) {
+    try {
+      return await this.listingsService.pauseDeal(
+        orderId,
+        req.user._id.toString(),
+      );
+    } catch (error) {
+      throw new BadRequestException(
+        error?.message || 'Failed to pause deal',
+      );
+    }
+  }
+
+  @Post('deals/:orderId/resume')
+  @UseGuards(JwtUserAuthGuard)
+  async resumeDeal(@Param('orderId') orderId: string, @Request() req) {
+    try {
+      return await this.listingsService.resumeDeal(
+        orderId,
+        req.user._id.toString(),
+      );
+    } catch (error) {
+      throw new BadRequestException(
+        error?.message || 'Failed to resume deal',
+      );
+    }
+  }
+
+  @Post('deals/:orderId/withdraw')
+  @UseGuards(JwtUserAuthGuard)
+  async withdrawDeal(@Param('orderId') orderId: string, @Request() req) {
+    try {
+      return await this.listingsService.withdrawDeal(
+        orderId,
+        req.user._id.toString(),
+      );
+    } catch (error) {
+      throw new BadRequestException(
+        error?.message || 'Failed to withdraw deal',
+      );
+    }
+  }
+
+  @Get('deals/:orderId/activity')
+  @UseGuards(JwtUserAuthGuard)
+  async getDealActivity(@Param('orderId') orderId: string, @Request() req) {
+    try {
+      const activity = await this.listingsService.getDealActivity(orderId);
+      return { orderId, activity };
+    } catch (error) {
+      throw new BadRequestException(
+        error?.message || 'Failed to load deal activity',
+      );
+    }
   }
 
   /**
@@ -474,6 +539,47 @@ export class ProductListingsController {
     );
   }
 
+  /**
+   * Seller: set/update lot-level declared attributes (SELLER_DECLARED).
+   * Does not overwrite FARMICO verified values.
+   */
+  @Patch(':id/lot-attributes')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  async updateLotAttributes(
+    @Param('id') id: string,
+    @Body() dto: UpdateListingLotAttributesDto,
+    @Request() req,
+  ) {
+    return this.listingsService.updateLotAttributesDeclared(
+      id,
+      dto,
+      req.user._id,
+    );
+  }
+
+  /**
+   * Admin: set FARMICO / AI verified lot values without overwriting seller declared.
+   */
+  @Post(':id/lot-attributes/verify')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async verifyLotAttributes(
+    @Param('id') id: string,
+    @Body() dto: VerifyListingLotAttributesDto,
+    @Request() req,
+  ) {
+    const listing = await this.listingsService.verifyLotAttributes(
+      id,
+      dto,
+      req.user._id,
+    );
+    return {
+      message: 'Lot attributes verified successfully',
+      listing,
+    };
+  }
+
   @Patch(':id/upload-media')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
@@ -549,6 +655,12 @@ export class ProductListingsController {
       dto.mediaUrl,
       req.user._id,
     );
+  }
+
+  @Post(':id/archive')
+  @UseGuards(JwtUserAuthGuard)
+  async archiveListing(@Param('id') id: string, @Request() req) {
+    return this.listingsService.softDeleteListing(id, req.user._id);
   }
 
   @Delete(':id')

@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -42,12 +42,17 @@ import {
 } from '../deal-room/schemas/deal-room.schema';
 import { OrderBrokerService } from './order-broker.service';
 import { SkuCmpService } from './sku-cmp.service';
+import {
+  DealActivityEvent,
+  DealActivityEventSchema,
+} from './schemas/deal-activity-event.schema';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Order.name, schema: OrderSchema },
       { name: Trade.name, schema: TradeSchema },
+      { name: DealActivityEvent.name, schema: DealActivityEventSchema },
       { name: Product.name, schema: ProductSchema },
       { name: ProductListing.name, schema: ProductListingSchema },
       { name: ProductAttribute.name, schema: ProductAttributeSchema },
@@ -71,7 +76,7 @@ import { SkuCmpService } from './sku-cmp.service';
     AtomicOrderModule, // Import AtomicOrderModule to access AtomicOrderService
     OrderStatusModule, // Import OrderStatusModule to access OrderStatusService
     StorageModule, // Import StorageModule to access StorageUnitService
-    ProductsModule, // Import ProductsModule to access SellerInventoryService and ProductListingsService
+    forwardRef(() => ProductsModule), // SellerInventoryService + ProductListingsService
     UserAddressesModule, // Import UserAddressesModule to access UserAddressesService
     DispatchModule, // Import DispatchModule to access DispatchService
     TransactionsModule, // Import TransactionsModule to log order transactions
