@@ -624,6 +624,10 @@ export class ProductListingsService {
     productId: Types.ObjectId,
     availableUnits: number,
   ) {
+    if (availableUnits === 0) {
+      return;
+    }
+
     const product = await this.productModel.findById(productId);
     if (!product) {
       throw new NotFoundException('Product not found');
