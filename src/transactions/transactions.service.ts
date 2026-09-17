@@ -441,7 +441,11 @@ export class TransactionsService {
       this.transactionModel
         .find(query)
         .populate('userId', 'name email phone')
-        .populate('productId', 'name sku')
+        .populate({
+          path: 'productId',
+          select: 'name sku commodity',
+          populate: { path: 'commodity', select: 'name' },
+        })
         .populate('productListingId')
         .populate('orderId')
         .populate('fundRequestId')
@@ -828,7 +832,11 @@ export class TransactionsService {
     const transaction = await this.transactionModel
       .findById(id)
       .populate('userId', 'name email phone')
-      .populate('productId', 'name sku')
+      .populate({
+        path: 'productId',
+        select: 'name sku commodity',
+        populate: { path: 'commodity', select: 'name' },
+      })
       .populate('productListingId')
       .populate('orderId')
       .populate('fundRequestId')

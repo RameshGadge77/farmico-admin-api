@@ -11,6 +11,9 @@ export class FundRequest {
   @Prop({ required: true })
   requestedAmount: number;
 
+  @Prop({ required: false })
+  allottedAmount?: number;
+
   @Prop({ maxlength: 500 })
   description: string;
 

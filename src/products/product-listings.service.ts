@@ -545,16 +545,38 @@ export class ProductListingsService {
 
   private getListingProductLabel(listing: any): string {
     const product = listing?.productId;
+    const commodity =
+      product?.commodity && typeof product.commodity === 'object'
+        ? product.commodity
+        : null;
+    if (commodity?.name) return commodity.name;
     if (product?.name) return product.name;
     if (listing?.skuId) return listing.skuId;
     return 'your listing';
+  }
+
+  private getComplianceDocuments(listing: any): string[] {
+    const docs = Array.isArray(listing?.documents)
+      ? listing.documents.filter(
+          (url: unknown): url is string =>
+            typeof url === 'string' && url.trim().length > 0,
+        )
+      : [];
+    const receiptUrl =
+      typeof listing?.externalStorage?.receiptImageUrl === 'string'
+        ? listing.externalStorage.receiptImageUrl.trim()
+        : '';
+    if (!receiptUrl) return docs;
+    return docs.filter((url) => url !== receiptUrl);
   }
 
   private getMissingRequiredListingMedia(listing: any): string[] {
     const missing: string[] = [];
     if ((listing?.images?.length || 0) < 1) missing.push('one image');
     if ((listing?.videos?.length || 0) < 1) missing.push('one video');
-    if ((listing?.documents?.length || 0) < 1) missing.push('one document');
+    if (this.getComplianceDocuments(listing).length < 1) {
+      missing.push('one document');
+    }
     return missing;
   }
 
@@ -817,7 +839,7 @@ export class ProductListingsService {
 
     const populatedListing = await this.listingModel
       .findById(savedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .exec();
 
     const listingObj = populatedListing.toObject();
@@ -978,7 +1000,7 @@ export class ProductListingsService {
     // Populate the listing
     const populatedListing = await this.listingModel
       .findById(savedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .exec();
 
@@ -1136,7 +1158,7 @@ export class ProductListingsService {
     // Populate the listing
     const populatedListing = await this.listingModel
       .findById(savedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .exec();
 
@@ -1430,7 +1452,7 @@ export class ProductListingsService {
 
     const listings = await this.listingModel
       .find(query)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .sort({ createdAt: -1 })
       .exec();
 
@@ -1502,9 +1524,17 @@ export class ProductListingsService {
     await this.populateSeller(listingObj);
     await this.populateCreatedBy(listingObj);
 
+    if (listingObj.productId && typeof listingObj.productId === 'object') {
+      const commodity = (listingObj.productId as any).commodity;
+      if (commodity && typeof commodity === 'object' && commodity.name) {
+        (listingObj.productId as any).name = commodity.name;
+      }
+    }
+
     const commodityName = this.getCommodityNameFromProduct(listingObj?.productId);
     return {
       ...listingObj,
+      documents: this.getComplianceDocuments(listingObj),
       applicableLotAttributes:
         getApplicableLotAttributeDefinitions(commodityName),
     };
@@ -2019,7 +2049,7 @@ export class ProductListingsService {
             side: 'SELL',
             status: { $ne: 'FILLED' },
           })
-          .populate('productId', 'name category')
+          .populate({ path: 'productId', select: 'name category commodity', populate: { path: 'commodity', select: 'name' } })
           .sort({ createdAt: -1 })
           .lean()
           .exec();
@@ -3446,7 +3476,7 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location address')
       .populate('preferredBrokerId', 'name fullName email phone companyName')
       .exec();
@@ -3686,7 +3716,7 @@ export class ProductListingsService {
 
     const updatedListing = await this.listingModel
       .findByIdAndUpdate(id, { $set: updateData }, { new: true })
-      .populate('productId', 'name category qualityType packagingUnit');
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } });
 
     const listingObj = updatedListing.toObject();
     await this.populateSeller(listingObj);
@@ -3822,12 +3852,21 @@ export class ProductListingsService {
           ),
         ),
       );
-      updateData.documents = [...(listing.documents || []), ...documentUrls];
+      // Keep cold-storage receipt out of compliance documents.
+      updateData.documents = [
+        ...this.getComplianceDocuments(listing),
+        ...documentUrls,
+      ];
+    } else if (listing.externalStorage?.receiptImageUrl) {
+      const cleaned = this.getComplianceDocuments(listing);
+      if (cleaned.length !== (listing.documents || []).length) {
+        updateData.documents = cleaned;
+      }
     }
 
     const updatedListing = await this.listingModel
       .findByIdAndUpdate(id, { $set: updateData }, { new: true })
-      .populate('productId', 'name category qualityType packagingUnit');
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } });
 
     const listingObj = updatedListing.toObject();
     await this.populateSeller(listingObj);
@@ -3889,7 +3928,7 @@ export class ProductListingsService {
         },
         { new: true },
       )
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .exec();
 
     const listingObj = updatedListing.toObject();
@@ -3956,7 +3995,7 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .populate('approvedBy', 'email name')
       .exec();
@@ -3993,7 +4032,7 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .exec();
   }
@@ -4146,6 +4185,7 @@ export class ProductListingsService {
       receiptId,
       skuId,
       storageUnit: resolvedStorageObjectId,
+      storageType: 'farmico_partner',
       origin: origin?.trim() || undefined,
       grossWeightPerUnit:
         typeof grossWeightPerUnit === 'number' && Number.isFinite(grossWeightPerUnit)
@@ -4167,7 +4207,139 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(savedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
+      .populate('storageUnit', 'name location address')
+      .populate('seller', 'name email')
+      .exec();
+  }
+
+  /**
+   * External cold storage: create media-ready listing without Farmico receipt/SKU warehouse.
+   * Seller provides facility details + receipt photo, then continues to document upload.
+   */
+  async createListingExternalStage1(
+    dto: {
+      brandName: string;
+      quantity: number;
+      facilityName: string;
+      facilityAddress: string;
+      facilityContact: string;
+    },
+    receiptImage: Express.Multer.File,
+    sellerId: string,
+  ): Promise<ProductListing> {
+    const userIsAdmin = await this.isAdmin(sellerId);
+    if (!userIsAdmin) {
+      const licenseValidation = await this.getActiveLicenseValidation(sellerId);
+      if (!licenseValidation.isValid) {
+        throw new ForbiddenException(
+          'Valid active license required to create product listings',
+        );
+      }
+    }
+
+    const safeQuantity = Number(dto.quantity);
+    if (!Number.isFinite(safeQuantity) || safeQuantity <= 0) {
+      throw new BadRequestException('Quantity must be greater than 0');
+    }
+
+    const brandName = String(dto.brandName || '').trim();
+    const facilityName = String(dto.facilityName || '').trim();
+    const facilityAddress = String(dto.facilityAddress || '').trim();
+    const facilityContact = String(dto.facilityContact || '').trim();
+    if (!brandName || !facilityName || !facilityAddress || !facilityContact) {
+      throw new BadRequestException(
+        'Brand name, facility name, address, and contact are required',
+      );
+    }
+
+    const existingPendingListing = await this.listingModel
+      .exists({
+        seller: new Types.ObjectId(sellerId),
+        approvalStage: 'pending_stage2',
+      })
+      .exec();
+
+    if (existingPendingListing) {
+      throw new ConflictException(
+        'You have a pending listing approval, please try after sometime',
+      );
+    }
+
+    const escapedBrand = brandName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const brandRegex = new RegExp(`^${escapedBrand}$`, 'i');
+
+    // Prefer an existing catalog product/SKU when the typed brand matches.
+    const matchedSku = await this.skuModel
+      .findOne({ brandName: brandRegex, status: 'active' })
+      .select('skuId productId bestBefore')
+      .exec();
+
+    let resolvedProductObjectId: Types.ObjectId | undefined;
+    let bestBefore: Date | undefined;
+
+    if (matchedSku?.productId && Types.ObjectId.isValid(String(matchedSku.productId))) {
+      resolvedProductObjectId = new Types.ObjectId(String(matchedSku.productId));
+      bestBefore = matchedSku.bestBefore || undefined;
+    } else {
+      const matchedProduct = await this.productModel
+        .findOne({ name: brandRegex })
+        .select('_id')
+        .lean()
+        .exec();
+      if (matchedProduct?._id) {
+        resolvedProductObjectId = new Types.ObjectId(String(matchedProduct._id));
+      }
+    }
+
+    if (resolvedProductObjectId) {
+      await this.validateAvailableUnits(resolvedProductObjectId, safeQuantity);
+    }
+
+    const receiptImageUrl = await this.s3Service.uploadFile(
+      receiptImage.buffer,
+      receiptImage.originalname,
+      receiptImage.mimetype,
+    );
+
+    const brandSlug = brandName
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24);
+    const generatedSkuId = `EXT-${brandSlug || 'BRAND'}-${Date.now()
+      .toString()
+      .slice(-8)}`;
+
+    const listing = new this.listingModel({
+      ...(resolvedProductObjectId ? { productId: resolvedProductObjectId } : {}),
+      skuId: generatedSkuId,
+      storageType: 'external',
+      externalStorage: {
+        name: facilityName,
+        address: facilityAddress,
+        contact: facilityContact,
+        receiptImageUrl,
+        brandName,
+      },
+      documents: [],
+      originalQuantity: safeQuantity,
+      availableUnits: safeQuantity,
+      listedQuantity: 0,
+      soldQuantity: 0,
+      ...(bestBefore ? { bestBefore } : {}),
+      seller: new Types.ObjectId(sellerId),
+      createdBy: new Types.ObjectId(sellerId),
+      approvalStage: 'approved_stage1',
+      stage1ApprovedAt: new Date(),
+      status: 'inactive',
+    });
+
+    const savedListing = await listing.save();
+
+    return this.listingModel
+      .findById(savedListing._id)
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location address')
       .populate('seller', 'name email')
       .exec();
@@ -4201,7 +4373,7 @@ export class ProductListingsService {
 
     const populatedListing = await this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .populate('stage1ApprovedBy', 'email name')
       .exec();
@@ -4240,7 +4412,7 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .exec();
   }
@@ -4348,7 +4520,7 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .exec();
   }
@@ -4389,7 +4561,7 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .exec();
   }
@@ -4525,7 +4697,7 @@ export class ProductListingsService {
 
     const populatedListing = await this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .populate('stage2ApprovedBy', 'email name')
       .exec();
@@ -4564,7 +4736,7 @@ export class ProductListingsService {
 
     return this.listingModel
       .findById(updatedListing._id)
-      .populate('productId', 'name category qualityType packagingUnit')
+      .populate({ path: 'productId', select: 'name category commodity qualityType packagingUnit', populate: { path: 'commodity', select: 'name' } })
       .populate('storageUnit', 'name location city')
       .exec();
   }
@@ -4572,7 +4744,7 @@ export class ProductListingsService {
   async getRecentListings(limit: number = 5) {
     return this.listingModel
       .find()
-      .populate('productId', 'name category')
+      .populate({ path: 'productId', select: 'name category commodity', populate: { path: 'commodity', select: 'name' } })
       .populate('seller', 'name email')
       .sort({ createdAt: -1 })
       .limit(limit)

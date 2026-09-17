@@ -2286,7 +2286,14 @@ export class DealRoomService {
       .populate('commonBrokerId', USER_SELECT)
       .populate('participants.userId', USER_SELECT)
       .populate('brokerAssignmentHistory.brokerId', USER_SELECT)
-      .populate('productId', 'name category packagingUnit')
+      .populate({
+        path: 'productId',
+        select: 'name category packagingUnit commodity',
+        populate: [
+          { path: 'commodity', select: 'name' },
+          { path: 'packagingUnit', select: 'name defaultQuantity type value' },
+        ],
+      })
       .populate({
         path: 'productId',
         populate: {
@@ -2408,8 +2415,10 @@ export class DealRoomService {
         .populate('commonBrokerId', USER_SELECT)
         .populate({
           path: 'productId',
-          select: 'name category qualityType packagingUnit lowestTradeableUnit',
+          select:
+            'name category commodity qualityType packagingUnit lowestTradeableUnit',
           populate: [
+            { path: 'commodity', select: 'name' },
             {
               path: 'category',
               select: 'name defaultQuantity type value',
@@ -2480,11 +2489,14 @@ export class DealRoomService {
       { path: 'brokerAssignmentHistory.brokerId', select: USER_SELECT },
       {
         path: 'productId',
-        select: 'name category packagingUnit',
-        populate: {
-          path: 'packagingUnit',
-          select: 'name defaultQuantity type value',
-        },
+        select: 'name category packagingUnit commodity',
+        populate: [
+          { path: 'commodity', select: 'name' },
+          {
+            path: 'packagingUnit',
+            select: 'name defaultQuantity type value',
+          },
+        ],
       },
       { path: 'productListingId' },
     ]);

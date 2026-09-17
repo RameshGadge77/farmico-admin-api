@@ -52,6 +52,23 @@ export class Product extends Document {
 
 export const ProductSchema = SchemaFactory.createForClass(Product);
 
+function applyCommodityDisplayName(_doc: unknown, ret: Record<string, any>) {
+  const commodity = ret?.commodity;
+  if (commodity && typeof commodity === 'object' && commodity.name) {
+    ret.name = commodity.name;
+  }
+  return ret;
+}
+
+ProductSchema.set('toJSON', {
+  virtuals: true,
+  transform: applyCommodityDisplayName,
+});
+ProductSchema.set('toObject', {
+  virtuals: true,
+  transform: applyCommodityDisplayName,
+});
+
 // Ensure indexes are created
 ProductSchema.index({ commodity: 1 });
 ProductSchema.index({ packagingUnit: 1 });

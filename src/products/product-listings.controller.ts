@@ -29,6 +29,7 @@ import {
   ApproveListingDto,
   RejectListingDto,
   CreateListingStage1Dto,
+  CreateListingExternalStage1Dto,
   UpdateListingStage2Dto,
   ApproveListingStage1Dto,
   RejectListingStage1Dto,
@@ -731,6 +732,44 @@ export class ProductListingsController {
     return {
       message:
         'Listing created successfully. Review details and complete media upload.',
+      listing,
+    };
+  }
+
+  /**
+   * External cold-storage Stage 1: facility details + receipt photo,
+   * then seller goes straight to document upload.
+   */
+  @Post('stage1-external')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN, Role.USER)
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [{ name: 'receiptImage', maxCount: 1 }],
+      LISTING_MEDIA_INTERCEPTOR_OPTIONS,
+    ),
+  )
+  async createListingExternalStage1(
+    @Body() dto: CreateListingExternalStage1Dto,
+    @UploadedFiles()
+    files: {
+      receiptImage?: Express.Multer.File[];
+    },
+    @Request() req,
+  ) {
+    const receiptImage = files?.receiptImage?.[0];
+    if (!receiptImage) {
+      throw new BadRequestException('Receipt image is required');
+    }
+
+    const listing = await this.listingsService.createListingExternalStage1(
+      dto,
+      receiptImage,
+      req.user._id,
+    );
+    return {
+      message:
+        'External storage listing created. Continue with document upload.',
       listing,
     };
   }

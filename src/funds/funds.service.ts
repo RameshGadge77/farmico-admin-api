@@ -81,9 +81,22 @@ export class FundsService {
   async getMyFundLeadForm(userId: string) {
     this.validateObjectId(userId, 'user ID');
     const oid = new Types.ObjectId(userId);
-    const [hasFundHistory, leadForm] = await Promise.all([
+    const [hasFundHistory, leadForm, enquiries] = await Promise.all([
       this.hasUserFundHistory(userId),
       this.fundLeadFormModel.findOne({ userId: oid }).lean().exec(),
+      this.marketplaceEnquiryModel
+        .find(
+          { userId: oid },
+          {
+            productKey: 1,
+            productId: 1,
+            requestType: 1,
+            productLabel: 1,
+            createdAt: 1,
+          },
+        )
+        .lean()
+        .exec(),
     ]);
 
     return {
@@ -91,6 +104,13 @@ export class FundsService {
       hasFundHistory,
       requiresLeadForm: !hasFundHistory,
       leadForm: leadForm ?? null,
+      submittedEnquiries: (enquiries || []).map((e: any) => ({
+        productKey: e.productKey,
+        productId: e.productId ? String(e.productId) : null,
+        requestType: e.requestType,
+        productLabel: e.productLabel,
+        createdAt: e.createdAt,
+      })),
     };
   }
 
@@ -130,12 +150,12 @@ export class FundsService {
   async upsertMyFundLeadForm(
     userId: string,
     data: {
-      name: string;
-      phoneNumber: string;
-      email: string;
-      city: string;
-      productsInterested: string[];
-      interestedInTradeFinance: boolean;
+      name?: string;
+      phoneNumber?: string;
+      email?: string;
+      city?: string;
+      productsInterested?: string[];
+      interestedInTradeFinance?: boolean | null;
       description?: string;
       acknowledgeEnquiry?: boolean;
       enquiryRequestType?: string;
@@ -147,6 +167,9 @@ export class FundsService {
   ) {
     this.validateObjectId(userId, 'user ID');
     const oid = new Types.ObjectId(userId);
+    const name = data.name?.trim() || '';
+    const email = data.email?.trim().toLowerCase() || '';
+    const phone = data.phoneNumber?.trim() || '';
     const productsInterested = (data.productsInterested || [])
       .map((item) => item?.trim())
       .filter(Boolean);
@@ -166,11 +189,22 @@ export class FundsService {
       : null;
 
     if (data.acknowledgeEnquiry && requestIntent && productKey) {
+      const productObjectId =
+        data.enquiryProductId &&
+        Types.ObjectId.isValid(data.enquiryProductId.trim())
+          ? new Types.ObjectId(data.enquiryProductId.trim())
+          : null;
+      const escapedLabel = productLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
       const existingEnquiry = await this.marketplaceEnquiryModel
         .findOne({
           userId: oid,
-          productKey,
           requestType: requestIntent,
+          $or: [
+            { productKey },
+            ...(productObjectId ? [{ productId: productObjectId }] : []),
+            { productLabel: new RegExp(`^${escapedLabel}$`, 'i') },
+          ],
         })
         .lean()
         .exec();
@@ -187,24 +221,39 @@ export class FundsService {
       }
     }
 
+    const leadFormUpdate: Record<string, unknown> = {
+      $set: {
+        userId: oid,
+        name,
+        phoneNumber: phone,
+        email,
+        city: data.city?.trim() || '',
+        interestedInTradeFinance: data.interestedInTradeFinance,
+      },
+    };
+
+    if (data.acknowledgeEnquiry) {
+      // Keep one contact profile per user, but accumulate products across enquiries.
+      if (productsInterested.length) {
+        leadFormUpdate.$addToSet = {
+          productsInterested: { $each: productsInterested },
+        };
+      }
+    } else {
+      leadFormUpdate.$set = {
+        ...(leadFormUpdate.$set as Record<string, unknown>),
+        productsInterested,
+        description:
+          data.description?.trim() || productsInterested.join(', ') || '',
+      };
+    }
+
     const leadForm = await this.fundLeadFormModel
-      .findOneAndUpdate(
-        { userId: oid },
-        {
-          $set: {
-            userId: oid,
-            name: data.name?.trim(),
-            phoneNumber: data.phoneNumber?.trim(),
-            email: data.email?.trim().toLowerCase(),
-            city: data.city?.trim() || '',
-            productsInterested,
-            interestedInTradeFinance: data.interestedInTradeFinance,
-            description:
-              data.description?.trim() || productsInterested.join(', ') || '',
-          },
-        },
-        { upsert: true, new: true, runValidators: true },
-      )
+      .findOneAndUpdate({ userId: oid }, leadFormUpdate, {
+        upsert: true,
+        new: true,
+        runValidators: true,
+      })
       .lean()
       .exec();
 
@@ -291,25 +340,28 @@ export class FundsService {
   }
 
   async createAnonymousFundLeadForm(data: {
-    name: string;
-    phoneNumber: string;
-    email: string;
-    city: string;
-    productsInterested: string[];
-    interestedInTradeFinance: boolean;
+    name?: string;
+    phoneNumber?: string;
+    email?: string;
+    city?: string;
+    productsInterested?: string[];
+    interestedInTradeFinance?: boolean | null;
     description?: string;
   }) {
+    const name = data.name?.trim() || '';
+    const email = data.email?.trim().toLowerCase() || '';
+    const phone = data.phoneNumber?.trim() || '';
     const productsInterested = (data.productsInterested || [])
       .map((item) => item?.trim())
       .filter(Boolean);
     const lead = await this.fundLeadFormModel.create({
       userId: null,
-      name: data.name?.trim(),
-      phoneNumber: data.phoneNumber?.trim(),
-      email: data.email?.trim().toLowerCase(),
+      name,
+      phoneNumber: phone,
+      email,
       city: data.city?.trim() || '',
       productsInterested,
-      interestedInTradeFinance: data.interestedInTradeFinance,
+      interestedInTradeFinance: data.interestedInTradeFinance ?? null,
       description:
         data.description?.trim() || productsInterested.join(', ') || '',
     });
@@ -325,39 +377,132 @@ export class FundsService {
     const skip = (safePage - 1) * safeLimit;
     const term = String(search || '').trim();
     const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const filter = term
-      ? {
-          $or: [
-            { name: { $regex: escapedTerm, $options: 'i' } },
-            { phoneNumber: { $regex: escapedTerm, $options: 'i' } },
-            { email: { $regex: escapedTerm, $options: 'i' } },
-            { city: { $regex: escapedTerm, $options: 'i' } },
-            { productsInterested: { $regex: escapedTerm, $options: 'i' } },
-            { description: { $regex: escapedTerm, $options: 'i' } },
-          ],
-        }
-      : {};
+    const regex = term ? new RegExp(escapedTerm, 'i') : null;
 
-    const [rows, total] = await Promise.all([
-      this.fundLeadFormModel
-        .find(filter)
+    // Each marketplace enquiry is its own row. Lead forms stay as contact profiles
+    // (one per user) and must not replace enquiry history in this list.
+    let enquiryFilter: Record<string, unknown> = {};
+    if (regex) {
+      const matchingLeads = await this.fundLeadFormModel
+        .find({
+          $or: [
+            { name: regex },
+            { phoneNumber: regex },
+            { email: regex },
+            { city: regex },
+            { productsInterested: regex },
+            { description: regex },
+          ],
+        })
+        .select('_id userId')
+        .lean()
+        .exec();
+
+      const leadIds = matchingLeads.map((lead) => lead._id).filter(Boolean);
+      const userIds = matchingLeads.map((lead) => lead.userId).filter(Boolean);
+
+      enquiryFilter = {
+        $or: [
+          { productLabel: regex },
+          { location: regex },
+          { requestType: regex },
+          ...(leadIds.length ? [{ leadFormId: { $in: leadIds } }] : []),
+          ...(userIds.length ? [{ userId: { $in: userIds } }] : []),
+        ],
+      };
+    }
+
+    const [enquiryRows, total] = await Promise.all([
+      this.marketplaceEnquiryModel
+        .find(enquiryFilter)
         .populate('userId', 'name fullName email phone')
-        .sort({ updatedAt: -1 })
+        .populate(
+          'leadFormId',
+          'name phoneNumber email city interestedInTradeFinance productsInterested description',
+        )
+        .sort({ createdAt: -1 })
         .skip(skip)
         .limit(safeLimit)
         .lean()
         .exec(),
-      this.fundLeadFormModel.countDocuments(filter).exec(),
+      this.marketplaceEnquiryModel.countDocuments(enquiryFilter).exec(),
     ]);
+
+    const missingLeadUserIds = enquiryRows
+      .filter((row) => !row.leadFormId && row.userId)
+      .map((row) => {
+        const user = row.userId as any;
+        return user?._id || user;
+      })
+      .filter(Boolean);
+
+    const fallbackLeads =
+      missingLeadUserIds.length > 0
+        ? await this.fundLeadFormModel
+            .find({ userId: { $in: missingLeadUserIds } })
+            .lean()
+            .exec()
+        : [];
+    const fallbackLeadByUserId = new Map(
+      fallbackLeads.map((lead) => [String(lead.userId), lead]),
+    );
+
+    const leads = enquiryRows.map((row) => {
+      const user = (row.userId && typeof row.userId === 'object'
+        ? row.userId
+        : null) as any;
+      const populatedLead =
+        row.leadFormId &&
+        typeof row.leadFormId === 'object' &&
+        !('buffer' in (row.leadFormId as object)) &&
+        'name' in (row.leadFormId as object)
+          ? (row.leadFormId as any)
+          : null;
+      const leadForm =
+        populatedLead ||
+        fallbackLeadByUserId.get(String(user?._id || row.userId)) ||
+        null;
+
+      const requestType = String(row.requestType || 'buy');
+      const requestLabel =
+        requestType === 'sell'
+          ? 'Sell'
+          : requestType === 'inquire'
+            ? 'Inquire'
+            : 'Buy';
+
+      return {
+        _id: row._id,
+        name: (leadForm as any)?.name || user?.fullName || user?.name || 'Unknown',
+        phoneNumber: (leadForm as any)?.phoneNumber || user?.phone || '',
+        email: (leadForm as any)?.email || user?.email || '',
+        city: (leadForm as any)?.city || '',
+        productsInterested: row.productLabel ? [row.productLabel] : [],
+        interestedInTradeFinance:
+          (leadForm as any)?.interestedInTradeFinance ?? null,
+        description:
+          [requestLabel, row.productLabel, row.location]
+            .filter(Boolean)
+            .join(' · ') ||
+          (leadForm as any)?.description ||
+          '',
+        requestType,
+        productLabel: row.productLabel || '',
+        location: row.location || '',
+        userId: row.userId,
+        createdAt: (row as any).createdAt,
+        updatedAt: (row as any).createdAt || (row as any).updatedAt,
+      };
+    });
 
     return {
       success: true,
-      leads: rows,
+      leads,
       pagination: {
         page: safePage,
         limit: safeLimit,
         total,
-        totalPages: Math.ceil(total / safeLimit),
+        totalPages: Math.max(1, Math.ceil(total / safeLimit)),
       },
     };
   }
@@ -1036,16 +1181,29 @@ export class FundsService {
     fundRequest.processedAt = new Date();
     fundRequest.adminComments = processDto.adminComments;
 
-    await fundRequest.save();
-
     // If approved, add funds to user's account using new fund system
     if (processDto.action === 'APPROVED') {
+      const allottedAmount =
+        processDto.allottedAmount !== undefined &&
+        processDto.allottedAmount !== null
+          ? Number(processDto.allottedAmount)
+          : fundRequest.requestedAmount;
+
+      if (!Number.isFinite(allottedAmount) || allottedAmount <= 0) {
+        throw new BadRequestException(
+          'Allotted amount must be a number greater than 0',
+        );
+      }
+
+      fundRequest.allottedAmount = allottedAmount;
+      await fundRequest.save();
+
       const recipientId = (fundRequest.userId as any)._id
         ? (fundRequest.userId as any)._id.toString()
         : fundRequest.userId.toString();
       await this.approveFunds(
         recipientId,
-        fundRequest.requestedAmount,
+        allottedAmount,
         adminId,
         `Fund request approved: ${fundRequest.description}`,
         'User',
@@ -1056,7 +1214,7 @@ export class FundsService {
         await this.transactionsService.logFundApproved({
           userId: (fundRequest.userId as any)._id.toString(),
           fundRequestId: fundRequest._id.toString(),
-          amount: fundRequest.requestedAmount,
+          amount: allottedAmount,
           approvedBy: adminId,
           description: `Fund request approved: ${fundRequest.description || 'No description'}`,
         });
@@ -1067,16 +1225,22 @@ export class FundsService {
 
       console.log(`✅ Fund request approved and funds added to user account`);
 
+      const allotmentNote =
+        allottedAmount !== fundRequest.requestedAmount
+          ? ` (₹${allottedAmount.toFixed(2)} allotted of ₹${fundRequest.requestedAmount.toFixed(2)} requested)`
+          : '';
+
       await this.notificationsService.publishSafe({
         recipientId,
         recipientModel: 'User',
         title: 'Balance Top-Up Approved',
-        message: `Your balance top-up request for ₹${fundRequest.requestedAmount.toFixed(2)} has been approved.`,
+        message: `Your balance top-up request for ₹${fundRequest.requestedAmount.toFixed(2)} has been approved${allotmentNote}.`,
         type: NotificationType.SUCCESS,
         channels: ['in_app', 'push'],
         metadata: {
           fundRequestId: fundRequest._id.toString(),
-          amount: fundRequest.requestedAmount,
+          amount: allottedAmount,
+          requestedAmount: fundRequest.requestedAmount,
           status: 'APPROVED',
           adminComments: fundRequest.adminComments,
         },
@@ -1089,10 +1253,12 @@ export class FundsService {
           },
         },
       });
+    } else {
+      await fundRequest.save();
     }
 
     console.log(
-      `📋 Fund request ${processDto.action}: ${fundRequest.requestedAmount}`,
+      `📋 Fund request ${processDto.action}: requested=${fundRequest.requestedAmount} allotted=${fundRequest.allottedAmount ?? 'n/a'}`,
     );
 
     return fundRequest;
@@ -1117,7 +1283,11 @@ export class FundsService {
           totalRequestedAmount: { $sum: '$requestedAmount' },
           totalApprovedAmount: {
             $sum: {
-              $cond: [{ $eq: ['$status', 'APPROVED'] }, '$requestedAmount', 0],
+              $cond: [
+                { $eq: ['$status', 'APPROVED'] },
+                { $ifNull: ['$allottedAmount', '$requestedAmount'] },
+                0,
+              ],
             },
           },
           averageRequestAmount: { $avg: '$requestedAmount' },

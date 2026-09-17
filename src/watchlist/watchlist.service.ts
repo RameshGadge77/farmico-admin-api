@@ -3,15 +3,18 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Product } from 'src/products/schemas/product.schema';
+import { Commodity } from 'src/products/schemas/commodity.schema';
 import { Watchlist } from 'src/schemas/watchlist.schema';
 import { ProductFilterDto } from 'src/products/dto/product.dto';
 import { ProductAttribute } from 'src/product-attributes/schemas/attribute.schema';
 import { ActiveSku } from 'src/products/schemas/active-sku.schema';
+import { resolveProductDisplayName } from 'src/common/product-display-name';
 
 @Injectable()
 export class WatchlistService {
   constructor(
     @InjectModel(Product.name) private productModel: Model<Product>,
+    @InjectModel(Commodity.name) private commodityModel: Model<Commodity>,
     @InjectModel(Watchlist.name) private watchistModel: Model<Watchlist>,
     @InjectModel(ProductAttribute.name)
     private attributeModel: Model<ProductAttribute>,
@@ -96,9 +99,17 @@ export class WatchlistService {
       _id: { $in: productIds },
     };
     if (search) {
+      const searchRegex = new RegExp(search, 'i');
+      const matchingCommodities = await this.commodityModel
+        .find({ name: searchRegex })
+        .select('_id')
+        .lean()
+        .exec();
+      const commodityIds = matchingCommodities.map((c) => c._id);
       query.$or = [
-        { name: new RegExp(search, 'i') },
-        { description: new RegExp(search, 'i') },
+        { name: searchRegex },
+        { description: searchRegex },
+        ...(commodityIds.length ? [{ commodity: { $in: commodityIds } }] : []),
       ];
     }
 
@@ -168,6 +179,11 @@ export class WatchlistService {
       const products = await this.productModel
         .find(query)
         .populate({
+          path: 'commodity',
+          select: 'name',
+          model: 'Commodity',
+        })
+        .populate({
           path: 'packagingUnit',
           select: 'name value type defaultQuantity',
           model: 'ProductAttribute',
@@ -188,7 +204,11 @@ export class WatchlistService {
 
       console.log('Found products:', products?.length || 0);
 
-      return products;
+      return products.map((product) => {
+        const obj = product.toObject();
+        obj.name = resolveProductDisplayName(obj as any, obj.name);
+        return obj as any;
+      });
     } catch (error) {
       console.error('Error in findAll:', error);
       return [];
@@ -211,6 +231,11 @@ export class WatchlistService {
         path: 'productId',
         model: 'Product',
         populate: [
+          {
+            path: 'commodity',
+            select: 'name',
+            model: 'Commodity',
+          },
           {
             path: 'packagingUnit',
             select: 'name value type defaultQuantity',
@@ -238,11 +263,21 @@ export class WatchlistService {
       };
     }
 
+    const data = activeSkus.map((sku) => {
+      const obj = sku.toObject() as any;
+      if (obj.productId && typeof obj.productId === 'object') {
+        obj.productId.name = resolveProductDisplayName(
+          obj.productId,
+          obj.productId.name,
+        );
+      }
+      return obj;
+    });
 
     return {
       success: true,
       message: 'Products found',
-      data: activeSkus,
+      data,
     };
   }
 }

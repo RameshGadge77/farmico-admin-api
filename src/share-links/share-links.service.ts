@@ -162,7 +162,11 @@ export class ShareLinksService {
 
     return {
       code: link.code,
-      productName: product.name || order.commodity?.name || 'Farmico product',
+      productName:
+        readName(order.commodity) ||
+        readName(product.commodity) ||
+        (typeof product.name === 'string' ? product.name : undefined) ||
+        'Farmico product',
       brand:
         order.sku?.brandName ||
         product.brandName ||

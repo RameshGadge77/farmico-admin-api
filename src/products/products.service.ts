@@ -92,7 +92,8 @@ export class ProductsService {
       `${commodity.name} - ${category.name} - ${packagingUnit.name} - ${qualityType.name}`;
 
     const productData = {
-      name: commodity.name, // Auto-populate name from commodity
+      // Kept for schema requirement; marketplace/admin display use commodity.name.
+      name: commodity.name,
       description,
       commodity: new Types.ObjectId(productDto.commodity),
       packagingUnit: new Types.ObjectId(productDto.packagingUnit),
@@ -1360,14 +1361,20 @@ export class ProductsService {
 
     const product = await this.productModel
       .findById(id)
-      .select('sku name images videos documents');
+      .populate('commodity', 'name')
+      .select('sku name commodity images videos documents');
     if (!product) {
       throw new NotFoundException('Product not found');
     }
 
+    const commodity =
+      product.commodity && typeof product.commodity === 'object'
+        ? (product.commodity as any).name
+        : undefined;
+
     return {
       productId: product._id,
-      name: product.name,
+      name: commodity || product.name,
       images: product.images || [],
       videos: product.videos || [],
       documents: product.documents || [],

@@ -20,8 +20,8 @@ export {
 
 @Schema({ timestamps: true })
 export class ProductListing extends Document {
-  @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
-  productId: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, ref: 'Product', required: false })
+  productId?: Types.ObjectId;
 
   // SKU ID - unique identifier for this listing (generated from receipt)
   @Prop({ type: String, required: true })
@@ -31,12 +31,38 @@ export class ProductListing extends Document {
   @Prop({ type: Types.ObjectId, ref: 'ActiveSku', required: false })
   skuDbId?: Types.ObjectId;
 
-  // Reference to the receipt this SKU/listing came from
-  @Prop({ type: Types.ObjectId, ref: 'Receipt', required: true })
-  receiptId: Types.ObjectId;
+  // Reference to the receipt this SKU/listing came from (optional for external storage)
+  @Prop({ type: Types.ObjectId, ref: 'Receipt', required: false })
+  receiptId?: Types.ObjectId;
 
-  @Prop({ type: Types.ObjectId, ref: 'StorageUnit', required: true })
-  storageUnit: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, ref: 'StorageUnit', required: false })
+  storageUnit?: Types.ObjectId;
+
+  /** Where inventory is stored for this listing. */
+  @Prop({
+    type: String,
+    enum: ['farmico_partner', 'external'],
+    default: 'farmico_partner',
+  })
+  storageType?: 'farmico_partner' | 'external';
+
+  @Prop({
+    type: {
+      name: { type: String },
+      address: { type: String },
+      contact: { type: String },
+      receiptImageUrl: { type: String },
+      brandName: { type: String },
+    },
+    required: false,
+  })
+  externalStorage?: {
+    name?: string;
+    address?: string;
+    contact?: string;
+    receiptImageUrl?: string;
+    brandName?: string;
+  };
 
   @Prop({ type: String, required: false, trim: true })
   origin?: string;

@@ -13,6 +13,7 @@ import {
   IsBoolean,
   ValidateNested,
   IsIn,
+  MaxLength,
 } from 'class-validator';
 import { PaginationDto } from '../../common/pagination.dto';
 import { Transform, Type } from 'class-transformer';
@@ -84,6 +85,38 @@ export class CreateListingStage1Dto {
   @Min(0)
   @IsOptional()
   grossWeightPerUnit?: number;
+}
+
+/** External cold-storage listing create (skips Farmico/partner receipt flow). */
+export class CreateListingExternalStage1Dto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  brandName: string;
+
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    const parsed = parseFloat(value as string);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  })
+  @IsNumber()
+  @Min(1)
+  quantity: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  facilityName: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  facilityAddress: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  facilityContact: string;
 }
 
 /** Seller-declared lot metric values (nested declared/verified preserved server-side). */

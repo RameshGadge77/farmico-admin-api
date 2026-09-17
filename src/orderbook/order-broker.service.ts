@@ -13,6 +13,7 @@ import { getBrokerAssignmentResponseWindowMs } from './broker-assignment-expiry'
 import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
 import { Order } from './order.schema';
 
+import { resolveProductDisplayName } from '../common/product-display-name';
 import { DealRoomService } from '../deal-room/deal-room.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
@@ -158,7 +159,10 @@ export class OrderBrokerService {
     assignedByUserId: string,
   ) {
     const productName =
-      (order.productId as { name?: string } | undefined)?.name || order.symbol;
+      resolveProductDisplayName(
+        order.productId as { name?: string; commodity?: { name?: string } },
+        order.symbol,
+      ) || order.symbol;
     const owner =
       order.userId && typeof order.userId === 'object'
         ? (order.userId as {
@@ -239,7 +243,11 @@ export class OrderBrokerService {
         { new: true },
       )
       .populate('userId', 'name fullName companyName email')
-      .populate('productId', 'name category')
+      .populate({
+        path: 'productId',
+        select: 'name category commodity',
+        populate: { path: 'commodity', select: 'name' },
+      })
       .exec();
 
     const orderObj = updated!.toObject();
@@ -302,7 +310,11 @@ export class OrderBrokerService {
         { new: true },
       )
       .populate('userId', 'name email')
-      .populate('productId', 'name category')
+      .populate({
+        path: 'productId',
+        select: 'name category commodity',
+        populate: { path: 'commodity', select: 'name' },
+      })
       .exec();
 
     const orderObj = updated!.toObject();
@@ -359,7 +371,11 @@ export class OrderBrokerService {
       this.orderModel
         .find(filter)
         .populate('userId', 'name email fullName phone companyName')
-        .populate('productId', 'name category')
+        .populate({
+        path: 'productId',
+        select: 'name category commodity',
+        populate: { path: 'commodity', select: 'name' },
+      })
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limitNum)
@@ -419,7 +435,11 @@ export class OrderBrokerService {
     const [orders, total] = await Promise.all([
       this.orderModel
         .find(filter)
-        .populate('productId', 'name category')
+        .populate({
+        path: 'productId',
+        select: 'name category commodity',
+        populate: { path: 'commodity', select: 'name' },
+      })
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limitNum)

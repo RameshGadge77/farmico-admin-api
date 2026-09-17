@@ -214,7 +214,7 @@ export class OrderbookController {
         this.orderModel
           .find(filter)
           .populate('userId', 'name email')
-          .populate('productId', 'name category')
+          .populate({ path: 'productId', select: 'name category commodity', populate: { path: 'commodity', select: 'name' } })
           .sort({ createdAt: -1 })
           .skip(skip)
           .limit(limitNum)
@@ -612,7 +612,7 @@ export class OrderbookController {
         .find(filter)
         .populate('buyOrderId', 'userId symbol')
         .populate('sellOrderId', 'userId symbol')
-        .populate('productId', 'name')
+        .populate({ path: 'productId', select: 'name commodity', populate: { path: 'commodity', select: 'name' } })
         .sort({ createdAt: -1 })
         .limit(validLimit)
         .exec();
@@ -736,7 +736,7 @@ export class OrderbookController {
         .find(filter)
         .populate('buyOrderId', 'userId symbol')
         .populate('sellOrderId', 'userId symbol')
-        .populate('productId', 'name')
+        .populate({ path: 'productId', select: 'name commodity', populate: { path: 'commodity', select: 'name' } })
         .sort({ createdAt: -1 });
 
       // Apply limit if provided
@@ -1021,7 +1021,7 @@ export class OrderbookController {
       // Get orders
       const orders = await this.orderModel
         .find(filter)
-        .populate('productId', 'name category')
+        .populate({ path: 'productId', select: 'name category commodity', populate: { path: 'commodity', select: 'name' } })
         .sort({ createdAt: -1 })
         .limit(validLimit)
         .exec();
@@ -1074,7 +1074,7 @@ export class OrderbookController {
       // Get orders with populated details
       const orders = await this.orderModel
         .find(filter)
-        .populate('productId', 'name category images')
+        .populate({ path: 'productId', select: 'name category images commodity', populate: { path: 'commodity', select: 'name' } })
         .sort({ createdAt: -1 })
         .limit(limitNum)
         .exec();
@@ -1148,11 +1148,14 @@ export class OrderbookController {
           .find(filter)
           .populate({
             path: 'productId',
-            select: 'name category images packagingUnit',
-            populate: {
-              path: 'packagingUnit',
-              select: 'name defaultQuantity type value',
-            },
+            select: 'name category images packagingUnit commodity',
+            populate: [
+              {
+                path: 'packagingUnit',
+                select: 'name defaultQuantity type value',
+              },
+              { path: 'commodity', select: 'name' },
+            ],
           })
           .populate('brokerId', 'name fullName companyName email phone')
           .sort({ createdAt: -1 })
@@ -1179,6 +1182,14 @@ export class OrderbookController {
           { $unwind: { path: '$product', preserveNullAndEmptyArrays: true } },
           {
             $lookup: {
+              from: 'commodities',
+              localField: 'product.commodity',
+              foreignField: '_id',
+              as: 'commodityDoc',
+            },
+          },
+          {
+            $lookup: {
               from: 'productattributes',
               localField: 'product.packagingUnit',
               foreignField: '_id',
@@ -1190,9 +1201,15 @@ export class OrderbookController {
               _id: 1,
               productId: {
                 _id: '$product._id',
-                name: '$product.name',
+                name: {
+                  $ifNull: [
+                    { $arrayElemAt: ['$commodityDoc.name', 0] },
+                    '$product.name',
+                  ],
+                },
                 category: '$product.category',
                 images: '$product.images',
+                commodity: { $arrayElemAt: ['$commodityDoc', 0] },
                 packagingUnit: { $arrayElemAt: ['$packagingUnit', 0] },
               },
               packagingUnit: { $arrayElemAt: ['$packagingUnit', 0] },

@@ -27,6 +27,7 @@ import { Watchlist } from '../schemas/watchlist.schema';
 import { DealRoomService } from '../deal-room/deal-room.service';
 import { OrderBrokerService } from './order-broker.service';
 import { PriceGateway } from './price.gateway';
+import { resolveProductDisplayName } from '../common/product-display-name';
 import { OrderBrokerAssignedStatus } from './order-broker-assignment.enum';
 import {
   DealActivityAction,
@@ -126,11 +127,11 @@ export class MatchingService {
 
     let product: any = null;
     if (resolvedProductId && Types.ObjectId.isValid(resolvedProductId)) {
-      product = await this.productModel
-        .findById(resolvedProductId)
-        .populate('packagingUnit category qualityType')
-        .select('name packagingUnit category qualityType')
-        .lean();
+        product = await this.productModel
+          .findById(resolvedProductId)
+          .populate('commodity packagingUnit category qualityType')
+          .select('name commodity packagingUnit category qualityType')
+          .lean();
     }
 
     if (!product && symbol) {
@@ -143,13 +144,14 @@ export class MatchingService {
       if (activeSkuProductId && Types.ObjectId.isValid(activeSkuProductId)) {
         product = await this.productModel
           .findById(activeSkuProductId)
-          .populate('packagingUnit category qualityType')
-          .select('name packagingUnit category qualityType')
+          .populate('commodity packagingUnit category qualityType')
+          .select('name commodity packagingUnit category qualityType')
           .lean();
       }
     }
 
-    const productName = product?.name || 'this product';
+    const productName =
+      resolveProductDisplayName(product as any, 'this product') || 'this product';
     const grade = listing?.qualityGrade || this.getAttributeLabel(product?.qualityType);
     const packagingUnit =
       this.getAttributeLabel(product?.packagingUnit) || 'Unit';
@@ -678,14 +680,19 @@ export class MatchingService {
 
     const [watchlists, product] = await Promise.all([
       this.watchlistModel.find({ skus: activeSku._id }).select('user').lean(),
-      this.productModel.findById(activeSku.productId).select('name').lean(),
+      this.productModel
+        .findById(activeSku.productId)
+        .populate('commodity', 'name')
+        .select('name commodity')
+        .lean(),
     ]);
 
     if (!watchlists.length) {
       return;
     }
 
-    const productName = product?.name || symbol;
+    const productName =
+      resolveProductDisplayName(product as any, symbol) || symbol;
     const dropAmount = Number((previousPrice - currentPrice).toFixed(2));
     const uniqueUsers = Array.from(
       new Set(watchlists.map((watchlist) => watchlist.user.toString())),

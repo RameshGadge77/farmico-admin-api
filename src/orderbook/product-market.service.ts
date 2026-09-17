@@ -309,7 +309,7 @@ export class ProductMarketService {
       const searchRegex = new RegExp(search, 'i');
       andMatch.push({
         $or: [
-          { 'product.name': searchRegex },
+          { 'commodity.name': searchRegex },
           { 'product.sku': searchRegex },
           { 'listing.skuId': searchRegex },
           { symbol: searchRegex },
@@ -535,6 +535,26 @@ export class ProductMarketService {
             $subtract: ['$quantity', { $ifNull: ['$filledQuantity', 0] }],
           },
           brokerAssisted: { $gt: ['$brokerAssistedCount', 0] },
+          // Display name comes from commodity — do not use/link product.name.
+          product: {
+            $cond: [
+              { $ifNull: ['$product', false] },
+              {
+                $mergeObjects: [
+                  '$product',
+                  {
+                    name: {
+                      $ifNull: ['$commodity.name', '$product.name'],
+                    },
+                    commodity: {
+                      $ifNull: ['$commodity', '$product.commodity'],
+                    },
+                  },
+                ],
+              },
+              '$product',
+            ],
+          },
           status: {
             $switch: {
               branches: [
@@ -628,7 +648,7 @@ export class ProductMarketService {
       const searchRegex = new RegExp(search, 'i');
       andMatch.push({
         $or: [
-          { 'product.name': searchRegex },
+          { 'commodity.name': searchRegex },
           { 'product.sku': searchRegex },
           { 'listing.skuId': searchRegex },
           { symbol: searchRegex },

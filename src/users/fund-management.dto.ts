@@ -1,3 +1,4 @@
+import { Transform, Type } from 'class-transformer';
 import {
   IsNumber,
   IsString,
@@ -9,9 +10,7 @@ import {
   IsEmail,
   IsBoolean,
   IsArray,
-  ArrayMinSize,
 } from 'class-validator';
-import { Type } from 'class-transformer';
 
 export class ApproveFundsDto {
   @IsString()
@@ -116,6 +115,12 @@ export class ProcessFundRequestDto {
   @IsIn(['APPROVED', 'REJECTED'])
   action: 'APPROVED' | 'REJECTED';
 
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  @Min(0.01, { message: 'Allotted amount must be greater than 0' })
+  allottedAmount?: number;
+
   @IsString()
   @IsOptional()
   @MaxLength(500)
@@ -123,30 +128,49 @@ export class ProcessFundRequestDto {
 }
 
 export class UpsertFundLeadFormDto {
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsOptional()
   @IsString()
   @MaxLength(150)
-  name: string;
+  name?: string;
 
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.trim() ? value.trim() : undefined,
+  )
+  @IsOptional()
   @IsString()
   @MaxLength(32)
-  phoneNumber: string;
+  phoneNumber?: string;
 
-  @IsEmail()
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.trim()
+      ? value.trim().toLowerCase()
+      : undefined,
+  )
+  @IsOptional()
+  @IsEmail({}, { message: 'Please provide a valid email address.' })
   @MaxLength(200)
-  email: string;
+  email?: string;
 
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() : '',
+  )
+  @IsOptional()
   @IsString()
   @MaxLength(120)
-  city: string;
+  city?: string;
 
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @IsString({ each: true })
   @MaxLength(200, { each: true })
-  productsInterested: string[];
+  productsInterested?: string[];
 
+  @IsOptional()
   @IsBoolean()
-  interestedInTradeFinance: boolean;
+  interestedInTradeFinance?: boolean | null;
 
   @IsOptional()
   @IsString()

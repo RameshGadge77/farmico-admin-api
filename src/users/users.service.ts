@@ -640,7 +640,19 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    return user;
+
+    const [aadhaar, pan, gst] = await Promise.all([
+      this.aadhaarModel.findOne({ user: id }).lean(),
+      this.panModel.findOne({ user: id }).lean(),
+      this.gstModel.findOne({ user: id }).lean(),
+    ]);
+
+    return {
+      ...user.toObject(),
+      aadhaar,
+      pan,
+      gst,
+    } as User;
   }
 
   async findOneWithActiveLicense(id: string): Promise<User> {
@@ -970,7 +982,7 @@ export class UsersService {
         })
         .sort({ createdAt: -1 })
         .select(
-          'name email designation companyName dateOfBirth createdAt updatedAt',
+          'name email phone designation companyName companyType dateOfBirth createdAt updatedAt',
         )
         .lean();
 
@@ -1967,6 +1979,7 @@ export class UsersService {
         dateOfBirth: user.dateOfBirth,
         designation: user.designation,
         companyName: user.companyName,
+        companyType: user.companyType,
         panNumber: user.panNumber,
         gstNumber: user.gstNumber,
         role: user.role,

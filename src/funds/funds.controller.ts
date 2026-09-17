@@ -353,7 +353,10 @@ export class FundsController {
       request: {
         id: (processedRequest as any)._id,
         status: processedRequest.status,
-        amount: processedRequest.requestedAmount,
+        amount:
+          processedRequest.allottedAmount ?? processedRequest.requestedAmount,
+        requestedAmount: processedRequest.requestedAmount,
+        allottedAmount: processedRequest.allottedAmount,
         processedAt: processedRequest.processedAt,
         adminComments: processedRequest.adminComments,
       },

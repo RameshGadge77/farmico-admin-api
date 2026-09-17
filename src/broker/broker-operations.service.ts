@@ -24,6 +24,7 @@ import {
   DealRoomParticipantStatus,
   DealRoomStatus,
 } from '../deal-room/schemas/deal-room.schema';
+import { resolveProductDisplayName } from '../common/product-display-name';
 import { BrokerService } from './broker.service';
 import { BrokerProfile } from './broker-profile.schema';
 import { User } from '../users/user.schema';
@@ -792,6 +793,7 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
     );
     const product = room.productId as unknown as {
       name?: string;
+      commodity?: { name?: string };
       images?: string[];
       packagingUnit?: { name?: string; defaultQuantity?: number } | null;
     };
@@ -909,7 +911,7 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
         (item) => item.key === 'dispatch_coordinated',
       )?.status,
       dealCode: room.dealCode ?? `D-${room._id.toString().slice(-4)}`,
-      commodity: product?.name ?? room.symbol ?? '—',
+      commodity: resolveProductDisplayName(product as any, room.symbol) || '—',
       quantity: room.quantity,
       quantityLabel: this.formatQuantityLabel(room.quantity, packagingUnit),
       productImages,
@@ -1019,6 +1021,7 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       typeof order.toObject === 'function' ? order.toObject() : order;
     const product = orderObj.productId as unknown as {
       name?: string;
+      commodity?: { name?: string };
       images?: string[];
       packagingUnit?: { name?: string; defaultQuantity?: number } | null;
     };
@@ -1059,7 +1062,8 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       productListingId: this.idString(orderObj.productListingId) ?? null,
       tradeId: null,
       dealCode: `O-${orderObj._id.toString().slice(-4)}`,
-      commodity: product?.name ?? orderObj.symbol ?? '—',
+      commodity:
+        resolveProductDisplayName(product as any, orderObj.symbol) || '—',
       quantity: effectiveQuantity,
       quantityLabel: this.formatQuantityLabel(
         effectiveQuantity,
@@ -1304,11 +1308,14 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       .populate('invitedSellerBrokerId', USER_SELECT)
       .populate({
         path: 'productId',
-        select: 'name category images packagingUnit',
-        populate: {
-          path: 'packagingUnit',
-          select: 'name defaultQuantity type value',
-        },
+        select: 'name category images packagingUnit commodity',
+        populate: [
+          {
+            path: 'packagingUnit',
+            select: 'name defaultQuantity type value',
+          },
+          { path: 'commodity', select: 'name' },
+        ],
       })
       .populate('productListingId', 'images')
       .sort({ updatedAt: -1 })
@@ -1351,11 +1358,14 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       .populate('userId', USER_SELECT)
       .populate({
         path: 'productId',
-        select: 'name category images packagingUnit',
-        populate: {
-          path: 'packagingUnit',
-          select: 'name defaultQuantity type value',
-        },
+        select: 'name category images packagingUnit commodity',
+        populate: [
+          {
+            path: 'packagingUnit',
+            select: 'name defaultQuantity type value',
+          },
+          { path: 'commodity', select: 'name' },
+        ],
       })
       .populate('productListingId', 'images')
       .sort({ updatedAt: -1 })
@@ -1431,11 +1441,14 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
       .populate('invitedSellerBrokerId', USER_SELECT)
       .populate({
         path: 'productId',
-        select: 'name category images packagingUnit',
-        populate: {
-          path: 'packagingUnit',
-          select: 'name defaultQuantity type value',
-        },
+        select: 'name category images packagingUnit commodity',
+        populate: [
+          {
+            path: 'packagingUnit',
+            select: 'name defaultQuantity type value',
+          },
+          { path: 'commodity', select: 'name' },
+        ],
       })
       .populate('productListingId', 'images')
       .sort({ closedAt: -1, updatedAt: -1 })
@@ -1508,7 +1521,11 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
     const rooms = await this.dealRoomModel
       .find(this.brokerRoomFilter(brokerUserId))
       .populate('tradeId', 'symbol price quantity buyOrderId sellOrderId')
-      .populate('productId', 'name')
+      .populate({
+        path: 'productId',
+        select: 'name commodity',
+        populate: { path: 'commodity', select: 'name' },
+      })
       .sort({ updatedAt: -1 })
       .lean()
       .exec();
@@ -1565,12 +1582,16 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
           }
         }
 
-        const product = room.productId as unknown as { name?: string };
+        const product = room.productId as unknown as {
+          name?: string;
+          commodity?: { name?: string };
+        };
         return {
           dealRoomId: room._id,
           tradeId: room.tradeId,
           dealCode: room.dealCode,
-          commodity: product?.name ?? room.symbol,
+          commodity:
+            resolveProductDisplayName(product, room.symbol) || room.symbol,
           matchedValue: tradeValue,
           matchedValueLabel: this.formatInr(tradeValue),
           commissionAmount: amount,
@@ -1791,7 +1812,7 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
 
     const populated = await order.populate([
       { path: 'userId', select: USER_SELECT },
-      { path: 'productId', select: 'name category' },
+      { path: 'productId', select: 'name category commodity', populate: { path: 'commodity', select: 'name' } },
     ]);
     const broker = await this.userModel
       .findById(brokerUserId)
@@ -1831,8 +1852,13 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
         autoRejected: expired,
         side: order.side,
         productName:
-          (populated.productId as unknown as { name?: string })?.name ||
-          order.symbol,
+          resolveProductDisplayName(
+            populated.productId as unknown as {
+              name?: string;
+              commodity?: { name?: string };
+            },
+            order.symbol,
+          ) || order.symbol,
         notes,
       },
       push: {

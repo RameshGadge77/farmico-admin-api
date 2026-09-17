@@ -75,7 +75,8 @@ export class ReceiptsService {
       .populate('updatedBy', 'name email')
       .populate({
         path: 'items.productId',
-        select: 'name category unit',
+        select: 'name category unit commodity',
+        populate: { path: 'commodity', select: 'name' },
       })
       .populate({
         path: 'items.storageUnitId',
@@ -95,7 +96,8 @@ export class ReceiptsService {
       .populate('updatedBy', 'name email')
       .populate({
         path: 'items.productId',
-        select: 'name category unit grade variety description',
+        select: 'name category unit grade variety description commodity',
+        populate: { path: 'commodity', select: 'name' },
       })
       .populate({
         path: 'items.storageUnitId',
@@ -136,8 +138,9 @@ export class ReceiptsService {
       .populate('updatedBy', 'name email')
       .populate({
         path: 'items.productId',
-        select: 'name category packagingUnit qualityType',
+        select: 'name category packagingUnit qualityType commodity',
         populate: [
+          { path: 'commodity', select: 'name' },
           {
             path: 'category',
             select: 'name value type defaultQuantity',
@@ -373,7 +376,8 @@ export class ReceiptsService {
       .populate('updatedBy', 'name email')
       .populate({
         path: 'items.productId',
-        select: 'name category unit',
+        select: 'name category unit commodity',
+        populate: { path: 'commodity', select: 'name' },
       })
       .populate({
         path: 'items.storageUnitId',

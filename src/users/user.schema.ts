@@ -58,6 +58,9 @@ export class User {
   @Prop({ required: false })
   companyName: string;
 
+  @Prop({ required: false })
+  companyType: string;
+
   @Prop({ type: [String], default: [] })
   documents: string[];
 
