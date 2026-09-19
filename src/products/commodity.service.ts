@@ -78,8 +78,11 @@ export class CommodityService {
       query.name = new RegExp(search, 'i');
     }
 
+    // Admin list defaults to active commodities so soft-deleted rows disappear.
     if (isActive !== undefined) {
       query.isActive = isActive;
+    } else {
+      query.isActive = { $ne: false };
     }
 
     const [data, total] = await Promise.all([
@@ -100,7 +103,7 @@ export class CommodityService {
       data.map(async (commodity) => {
         // Find all products for this commodity with populated fields
         const products = await this.productModel
-          .find({ commodity: commodity._id })
+          .find({ commodity: commodity._id, isActive: { $ne: false } })
           .populate('packagingUnit')
           .populate('category')
           .populate('qualityType')
@@ -231,25 +234,38 @@ export class CommodityService {
 
     const commodity = await this.commodityModel.findById(id);
     if (!commodity) {
-      throw new NotFoundException('Product category not found');
+      throw new NotFoundException('Commodity not found');
     }
 
-    // Instead of hard delete, mark as inactive
-    await this.commodityModel.findByIdAndUpdate(id, { isActive: false });
+    const linkedProducts = await this.productModel
+      .find({
+        commodity: new Types.ObjectId(id),
+        isActive: { $ne: false },
+      })
+      .select('name')
+      .lean()
+      .exec();
 
-    return { message: 'Product category deactivated successfully' };
+    if (linkedProducts.length > 0) {
+      const sampleNames = linkedProducts
+        .slice(0, 3)
+        .map((product) => product.name || 'Unnamed product')
+        .join(', ');
+      const remaining = linkedProducts.length - 3;
+      const productPreview =
+        remaining > 0 ? `${sampleNames}, and ${remaining} more` : sampleNames;
+
+      throw new ConflictException(
+        `Cannot delete commodity "${commodity.name}" because ${linkedProducts.length} product(s) are linked to it (${productPreview}). Delete those products first, then try again.`,
+      );
+    }
+
+    await this.commodityModel.findByIdAndDelete(id);
+
+    return { message: 'Commodity deleted successfully' };
   }
 
   async hardDelete(id: string): Promise<{ message: string }> {
-    if (!Types.ObjectId.isValid(id)) {
-      throw new BadRequestException('Invalid commodity ID format');
-    }
-
-    const result = await this.commodityModel.findByIdAndDelete(id);
-    if (!result) {
-      throw new NotFoundException('Product category not found');
-    }
-
-    return { message: 'Product category deleted successfully' };
+    return this.remove(id);
   }
 }
