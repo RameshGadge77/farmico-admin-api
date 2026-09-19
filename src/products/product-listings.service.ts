@@ -4060,6 +4060,60 @@ export class ProductListingsService {
    * TWO-STAGE APPROVAL WORKFLOW
    */
 
+  private async assertReceiptNotAlreadyInUse(
+    sellerId: string,
+    receiptId: string,
+  ): Promise<void> {
+    const normalized = String(receiptId || '').trim();
+    if (!normalized) {
+      throw new BadRequestException('Receipt ID is required');
+    }
+
+    const receiptLower = normalized.toLowerCase();
+    const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const receiptRegex = new RegExp(`^${escaped}$`, 'i');
+
+    const skusWithReceipt = await this.skuModel
+      .find({ receiptId: receiptRegex })
+      .select('skuId')
+      .lean()
+      .exec();
+    const skuIds = skusWithReceipt
+      .map((sku) => String(sku.skuId || '').trim())
+      .filter(Boolean);
+
+    const inProgressListings = await this.listingModel
+      .find({
+        seller: new Types.ObjectId(sellerId),
+        approvalStage: {
+          $in: ['pending_stage1', 'approved_stage1', 'pending_stage2'],
+        },
+        $or: [
+          { storageType: 'farmico_partner' },
+          { storageType: { $exists: false } },
+          { storageType: null },
+        ],
+      })
+      .select('receiptId skuId')
+      .lean()
+      .exec();
+
+    const alreadyUsed = inProgressListings.some((listing) => {
+      if (listing.receiptId != null) {
+        const stored = String(listing.receiptId).trim().toLowerCase();
+        if (stored && stored === receiptLower) return true;
+      }
+      const listingSkuId = String(listing.skuId || '').trim();
+      return Boolean(listingSkuId && skuIds.includes(listingSkuId));
+    });
+
+    if (alreadyUsed) {
+      throw new ConflictException(
+        'This receipt is already used in a listing request. Use a different receipt or wait for the existing request to finish.',
+      );
+    }
+  }
+
   /**
    * Stage 1: Seller creates listing with basic info only (receiptId, skuId, quantity)
    */
@@ -4119,18 +4173,7 @@ export class ProductListingsService {
       throw new BadRequestException('Quantity must be greater than 0');
     }
 
-    const existingPendingListing = await this.listingModel
-      .exists({
-        seller: new Types.ObjectId(sellerId),
-        approvalStage: 'pending_stage2',
-      })
-      .exec();
-
-    if (existingPendingListing) {
-      throw new ConflictException(
-        'You have a pending listing approval, please try after sometime',
-      );
-    }
+    await this.assertReceiptNotAlreadyInUse(sellerId, String(receiptId || ''));
 
     const sku = await this.skuModel
       .findOne({ skuId })
@@ -4250,19 +4293,6 @@ export class ProductListingsService {
     if (!brandName || !facilityName || !facilityAddress || !facilityContact) {
       throw new BadRequestException(
         'Brand name, facility name, address, and contact are required',
-      );
-    }
-
-    const existingPendingListing = await this.listingModel
-      .exists({
-        seller: new Types.ObjectId(sellerId),
-        approvalStage: 'pending_stage2',
-      })
-      .exec();
-
-    if (existingPendingListing) {
-      throw new ConflictException(
-        'You have a pending listing approval, please try after sometime',
       );
     }
 
