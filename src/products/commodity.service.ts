@@ -78,11 +78,8 @@ export class CommodityService {
       query.name = new RegExp(search, 'i');
     }
 
-    // Admin list defaults to active commodities so soft-deleted rows disappear.
-    if (isActive !== undefined) {
+    if (isActive === true || isActive === false) {
       query.isActive = isActive;
-    } else {
-      query.isActive = { $ne: false };
     }
 
     const [data, total] = await Promise.all([
@@ -260,7 +257,11 @@ export class CommodityService {
       );
     }
 
-    await this.commodityModel.findByIdAndDelete(id);
+    // Always hard-delete so the row leaves the admin list immediately.
+    const deleted = await this.commodityModel.findByIdAndDelete(id).exec();
+    if (!deleted) {
+      throw new NotFoundException('Commodity not found');
+    }
 
     return { message: 'Commodity deleted successfully' };
   }
