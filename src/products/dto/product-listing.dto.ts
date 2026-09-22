@@ -457,9 +457,26 @@ export class RejectListingStage1Dto {
 }
 
 export class ApproveListingStage2Dto {
+  /** Optional; path param is the listing id. Kept for older clients. */
   @IsMongoId()
-  @IsNotEmpty()
-  listingId: string;
+  @IsOptional()
+  listingId?: string;
+
+  /** Required for external cold-storage listings: catalog product to allot. */
+  @IsMongoId()
+  @IsOptional()
+  productId?: string;
+
+  /** Required for external cold-storage listings: allotted quantity. */
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    const parsed = parseFloat(value as string);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  })
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  quantity?: number;
 }
 
 export class RejectListingStage2Dto {

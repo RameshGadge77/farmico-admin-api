@@ -891,10 +891,18 @@ export class ProductListingsController {
   @Post('stage2-admin/:id/approve')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  async approveListingStage2(@Param('id') id: string, @Request() req) {
+  async approveListingStage2(
+    @Param('id') id: string,
+    @Body() dto: ApproveListingStage2Dto = {},
+    @Request() req,
+  ) {
     const listing = await this.listingsService.approveListingStage2(
       id,
       req.user._id,
+      {
+        productId: dto?.productId,
+        quantity: dto?.quantity,
+      },
     );
     return {
       message: 'Listing fully approved and now active on marketplace',

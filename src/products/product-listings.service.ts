@@ -4360,6 +4360,7 @@ export class ProductListingsService {
       ...(bestBefore ? { bestBefore } : {}),
       seller: new Types.ObjectId(sellerId),
       createdBy: new Types.ObjectId(sellerId),
+      // Media-ready so seller can upload docs before the single admin approval.
       approvalStage: 'approved_stage1',
       stage1ApprovedAt: new Date(),
       status: 'inactive',
@@ -4537,7 +4538,7 @@ export class ProductListingsService {
 
     this.assertRequiredListingMedia(listing);
 
-    listing.approvalStage = 'pending_stage2'; // Move to Stage 2 pending
+    listing.approvalStage = 'pending_stage2';
 
     if (additionalData?.description) {
       listing.description = additionalData.description;
@@ -4597,11 +4598,13 @@ export class ProductListingsService {
   }
 
   /**
-   * Stage 2 Approval: Admin approves media
+   * Single admin approval (legacy name stage2).
+   * External listings also require productId + allotted quantity in this step.
    */
   async approveListingStage2(
     listingId: string,
     adminId: string,
+    allotment?: { productId?: string; quantity?: number },
   ): Promise<ProductListing> {
     const listing = await this.listingModel.findById(listingId);
 
@@ -4611,11 +4614,46 @@ export class ProductListingsService {
 
     if (listing.approvalStage !== 'pending_stage2') {
       throw new BadRequestException(
-        `Cannot approve Stage 2. Current stage: ${listing.approvalStage}`,
+        `Cannot approve listing. Current stage: ${listing.approvalStage}`,
       );
     }
 
-    // Require warehouse lot inspection verification before approval.
+    const isExternal = listing.storageType === 'external';
+
+    if (isExternal) {
+      const productId = allotment?.productId?.trim();
+      const quantity = Number(allotment?.quantity);
+      if (!productId || !Types.ObjectId.isValid(productId)) {
+        throw new BadRequestException(
+          'Product is required to approve an external cold-storage listing',
+        );
+      }
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new BadRequestException(
+          'Allotted quantity must be greater than 0',
+        );
+      }
+
+      const productExists = await this.productModel.exists({ _id: productId });
+      if (!productExists) {
+        throw new NotFoundException('Product not found');
+      }
+
+      await this.validateAvailableUnits(
+        new Types.ObjectId(productId),
+        quantity,
+      );
+
+      listing.productId = new Types.ObjectId(productId);
+      listing.originalQuantity = quantity;
+      listing.availableUnits = quantity;
+    } else if (!listing.productId) {
+      throw new BadRequestException(
+        'Listing is missing a product and cannot be approved',
+      );
+    }
+
+    // Require lot verification for any declared fields (partner and external).
     const listingObj = listing.toObject ? listing.toObject() : listing;
     const commodityName = this.getCommodityNameFromProduct(
       (
@@ -4643,7 +4681,6 @@ export class ProductListingsService {
         declared !== undefined &&
         declared !== null &&
         `${declared}`.trim() !== '';
-      // Only require verification for lot fields the seller actually provided.
       if (!hasDeclared) continue;
 
       const verified = metric?.verified;
@@ -4661,19 +4698,19 @@ export class ProductListingsService {
       );
     }
 
-    // Approve Stage 2 - listing is now fully approved
+    // Approve — listing is now fully approved
     listing.approvalStage = 'approved_stage2';
     listing.stage2ApprovedBy = new Types.ObjectId(adminId);
     listing.stage2ApprovedAt = new Date();
-    listing.status = 'active'; // Now active on marketplace
-    listing.approvalStatus = 'approved'; // Legacy field
+    listing.status = 'active';
+    listing.approvalStatus = 'approved';
 
     const updatedListing = await listing.save();
 
     // Update seller inventory
     await this.sellerInventoryService.addInventory(
       listing.seller.toString(),
-      listing.productId.toString(),
+      listing.productId!.toString(),
       listing.availableUnits,
     );
 

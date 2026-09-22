@@ -124,10 +124,10 @@ export class ProductListing extends Document {
   })
   status: string;
 
-  // Listing approval workflow
-  // Media-ready on create (approved_stage1). Single admin approval after media:
-  // pending_stage2 → approved_stage2 / rejected_stage2.
-  // Legacy values pending_stage1 / rejected_stage1 are still accepted for older rows.
+  // Listing approval workflow (product UX is single-stage).
+  // Partner + external: media-ready on create (approved_stage1) → pending_stage2 → approved_stage2.
+  // External approve also requires admin product allotment + quantity.
+  // Legacy pending_stage1 / rejected_stage1 still accepted for older rows.
   @Prop({
     type: String,
     enum: [
