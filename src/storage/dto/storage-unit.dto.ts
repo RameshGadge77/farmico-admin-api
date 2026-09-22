@@ -128,10 +128,11 @@ export class CreateStorageUnitDto {
   @Type(() => ManagerDto)
   manager?: ManagerDto;
 
+  @IsOptional()
   @IsObject()
   @ValidateNested()
   @Type(() => CapacityDto)
-  capacity: CapacityDto;
+  capacity?: CapacityDto;
 
   @IsOptional()
   @IsObject()

@@ -357,12 +357,16 @@ export class StorageUnitService {
     const currentUtilized = storageUnit.utilizedStorage.amount || 0;
     const newUtilizedAmount = currentUtilized + quantityToAdd;
 
-    // Check capacity constraint
-    const totalCapacity = storageUnit.capacity.total;
-    if (newUtilizedAmount > totalCapacity) {
+    // Check capacity constraint when a total is configured
+    const totalCapacity = storageUnit.capacity?.total;
+    if (
+      typeof totalCapacity === 'number' &&
+      Number.isFinite(totalCapacity) &&
+      newUtilizedAmount > totalCapacity
+    ) {
       throw new Error(
         `Cannot utilize ${quantityToAdd} ${unit}. Would exceed storage capacity. ` +
-          `Current: ${currentUtilized}/${totalCapacity} ${storageUnit.capacity.unit || unit}`,
+          `Current: ${currentUtilized}/${totalCapacity} ${storageUnit.capacity?.unit || unit}`,
       );
     }
 
@@ -441,11 +445,17 @@ export class StorageUnitService {
       );
     }
 
-    const totalCapacity = storageUnit.capacity.total;
+    const totalCapacity =
+      typeof storageUnit.capacity?.total === 'number'
+        ? storageUnit.capacity.total
+        : null;
     const utilized = storageUnit.utilizedStorage?.amount || 0;
-    const available = totalCapacity - utilized;
+    const available =
+      totalCapacity == null ? null : Math.max(0, totalCapacity - utilized);
     const utilizationPercentage =
-      totalCapacity > 0 ? (utilized / totalCapacity) * 100 : 0;
+      totalCapacity && totalCapacity > 0
+        ? (utilized / totalCapacity) * 100
+        : null;
 
     return {
       storageUnitId,
@@ -453,8 +463,11 @@ export class StorageUnitService {
       totalCapacity,
       utilized,
       available,
-      utilizationPercentage: Math.round(utilizationPercentage * 100) / 100,
-      unit: storageUnit.capacity.unit || 'units',
+      utilizationPercentage:
+        utilizationPercentage == null
+          ? null
+          : Math.round(utilizationPercentage * 100) / 100,
+      unit: storageUnit.capacity?.unit || 'units',
     };
   }
 }

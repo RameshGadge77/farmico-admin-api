@@ -78,10 +78,11 @@ export class StorageUnit extends Document {
         enum: ['kg', 'liters', 'cubic_meters', 'units'],
         default: 'units',
       },
-      total: { type: Number, required: true },
+      total: { type: Number, required: false },
     },
+    required: false,
   })
-  capacity: Record<string, any>;
+  capacity?: Record<string, any>;
 
   @Prop({
     type: {
