@@ -43,6 +43,9 @@ export class StorageUnit extends Document {
   @Prop({ type: String, unique: true, trim: true })
   storeId: string;
 
+  @Prop({ type: String, trim: true })
+  name: string;
+
   @Prop({ type: String, enum: ['warehouse', 'cold_storage'], required: true })
   type: string;
 

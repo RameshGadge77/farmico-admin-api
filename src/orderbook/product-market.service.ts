@@ -367,14 +367,21 @@ export class ProductMarketService {
     if (location) {
       const trimmedLocation = String(location).trim();
       if (trimmedLocation) {
-        const escaped = trimmedLocation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const locationRegex = new RegExp(`^${escaped}$`, 'i');
-        andMatch.push({
-          $or: [
-            { 'storageUnit.address.city': locationRegex },
-            { 'storageUnit.address.state': locationRegex },
-          ],
-        });
+        if (Types.ObjectId.isValid(trimmedLocation)) {
+          andMatch.push({
+            'storageUnit._id': new Types.ObjectId(trimmedLocation),
+          });
+        } else {
+          const escaped = trimmedLocation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const locationRegex = new RegExp(`^${escaped}$`, 'i');
+          andMatch.push({
+            $or: [
+              { 'storageUnit.address.city': locationRegex },
+              { 'storageUnit.address.state': locationRegex },
+              { 'storageUnit.name': locationRegex },
+            ],
+          });
+        }
       }
     }
 
@@ -706,14 +713,21 @@ export class ProductMarketService {
     if (location) {
       const trimmedLocation = String(location).trim();
       if (trimmedLocation) {
-        const escaped = trimmedLocation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const locationRegex = new RegExp(`^${escaped}$`, 'i');
-        andMatch.push({
-          $or: [
-            { 'storageUnit.address.city': locationRegex },
-            { 'storageUnit.address.state': locationRegex },
-          ],
-        });
+        if (Types.ObjectId.isValid(trimmedLocation)) {
+          andMatch.push({
+            'storageUnit._id': new Types.ObjectId(trimmedLocation),
+          });
+        } else {
+          const escaped = trimmedLocation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const locationRegex = new RegExp(`^${escaped}$`, 'i');
+          andMatch.push({
+            $or: [
+              { 'storageUnit.address.city': locationRegex },
+              { 'storageUnit.address.state': locationRegex },
+              { 'storageUnit.name': locationRegex },
+            ],
+          });
+        }
       }
     }
 
@@ -904,18 +918,15 @@ export class ProductMarketService {
           },
           {
             $group: {
-              _id: {
-                city: '$storageUnit.address.city',
-                state: '$storageUnit.address.state',
-                country: '$storageUnit.address.country',
-              },
+              _id: '$storageUnit._id',
               city: { $first: '$storageUnit.address.city' },
+              name: { $first: '$storageUnit.name' },
               state: { $first: '$storageUnit.address.state' },
               country: { $first: '$storageUnit.address.country' },
               count: { $sum: 1 },
             },
           },
-          { $sort: { city: 1, state: 1, country: 1 } },
+          { $sort: { city: 1, name: 1 } },
         ],
         prices: [
           {
