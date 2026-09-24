@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { isRawSkuId } from '../common/display-label';
 import { Notification, NotificationType } from './schemas/notification.schema';
 import {
   CreateNotificationDto,
@@ -20,6 +21,31 @@ export class NotificationsService {
     private notificationModel: Model<Notification>,
     private readonly notificationQueueService: NotificationQueueService,
   ) {}
+
+  private scrubSkuIdsFromText(text: string, replacement = 'your listing') {
+    if (!text) return text;
+    return text
+      .replace(/\bSKU-[A-Za-z0-9_-]+\b/gi, replacement)
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\s+([.,;:!?])/g, '$1')
+      .trim();
+  }
+
+  private sanitizeMetadata(metadata?: Record<string, any>) {
+    if (!metadata || typeof metadata !== 'object') return metadata;
+    const next: Record<string, any> = { ...metadata };
+    for (const key of [
+      'productName',
+      'productDescriptor',
+      'brandName',
+      'symbol',
+    ]) {
+      if (typeof next[key] === 'string' && isRawSkuId(next[key])) {
+        delete next[key];
+      }
+    }
+    return next;
+  }
 
   async create(createDto: CreateNotificationDto, adminId: string) {
     const notification = await this.notificationModel.create({
@@ -64,24 +90,41 @@ export class NotificationsService {
 
   async publish(input: PublishNotificationInput) {
     const channels = input.channels?.length ? input.channels : ['in_app'];
+    const sanitizedInput: PublishNotificationInput = {
+      ...input,
+      title: this.scrubSkuIdsFromText(input.title),
+      message: this.scrubSkuIdsFromText(input.message),
+      metadata: this.sanitizeMetadata(input.metadata),
+      push: input.push
+        ? {
+            ...input.push,
+            title: input.push.title
+              ? this.scrubSkuIdsFromText(input.push.title)
+              : input.push.title,
+            body: input.push.body
+              ? this.scrubSkuIdsFromText(input.push.body)
+              : input.push.body,
+          }
+        : input.push,
+    };
     const notification = await this.notificationModel.create(
-      this.buildNotificationPayload(input),
+      this.buildNotificationPayload(sanitizedInput),
     );
 
-    const notificationTitle = this.resolveNotificationTitle(input);
+    const notificationTitle = this.resolveNotificationTitle(sanitizedInput);
 
     if (channels.includes('push')) {
       const pushJob: PushNotificationJob = {
         notificationId: notification._id.toString(),
-        recipientId: input.recipientId,
-        recipientModel: input.recipientModel,
+        recipientId: sanitizedInput.recipientId,
+        recipientModel: sanitizedInput.recipientModel,
         title: notificationTitle,
-        body: input.push?.body || input.message,
+        body: sanitizedInput.push?.body || sanitizedInput.message,
         data: {
           notificationId: notification._id.toString(),
-          type: input.type || NotificationType.INFO,
-          ...input.metadata,
-          ...input.push?.data,
+          type: sanitizedInput.type || NotificationType.INFO,
+          ...sanitizedInput.metadata,
+          ...sanitizedInput.push?.data,
         },
         attemptsMade: 0,
       };
@@ -100,10 +143,10 @@ export class NotificationsService {
     if (shouldSendEmail || shouldSendSms) {
       const deliveryJob: NotificationDeliveryJob = {
         notificationId: notification._id.toString(),
-        recipientId: input.recipientId,
-        recipientModel: input.recipientModel,
+        recipientId: sanitizedInput.recipientId,
+        recipientModel: sanitizedInput.recipientModel,
         title: notificationTitle,
-        message: input.push?.body || input.message,
+        message: sanitizedInput.push?.body || sanitizedInput.message,
         sendEmail: shouldSendEmail,
         sendSms: shouldSendSms,
         attemptsMade: 0,
@@ -245,10 +288,10 @@ export class NotificationsService {
     return {
       recipientId: new Types.ObjectId(createDto.recipientId),
       recipientModel: createDto.recipientModel,
-      title: createDto.title,
-      message: createDto.message,
+      title: this.scrubSkuIdsFromText(createDto.title),
+      message: this.scrubSkuIdsFromText(createDto.message),
       type: createDto.type || NotificationType.INFO,
-      metadata: createDto.metadata,
+      metadata: this.sanitizeMetadata(createDto.metadata),
     };
   }
 

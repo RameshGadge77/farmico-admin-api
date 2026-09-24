@@ -158,11 +158,10 @@ export class OrderBrokerService {
     brokerId: string,
     assignedByUserId: string,
   ) {
-    const productName =
-      resolveProductDisplayName(
-        order.productId as { name?: string; commodity?: { name?: string } },
-        order.symbol,
-      ) || order.symbol;
+    const productName = resolveProductDisplayName(
+      order.productId as { name?: string; commodity?: { name?: string } },
+      '',
+    );
     const owner =
       order.userId && typeof order.userId === 'object'
         ? (order.userId as {

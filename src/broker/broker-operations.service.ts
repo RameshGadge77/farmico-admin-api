@@ -1857,8 +1857,8 @@ export class BrokerOperationsService implements OnModuleInit, OnModuleDestroy {
               name?: string;
               commodity?: { name?: string };
             },
-            order.symbol,
-          ) || order.symbol,
+            '',
+          ) || undefined,
         notes,
       },
       push: {

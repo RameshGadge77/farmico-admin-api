@@ -3,6 +3,8 @@
  * Stored product.name is legacy and must not drive UI/API labels.
  */
 
+import { isRawSkuId } from './display-label';
+
 export type ProductLike = {
   name?: string | null;
   commodity?: { name?: string | null } | string | null;
@@ -22,9 +24,13 @@ export function resolveProductDisplayName(
 
   const fromProduct =
     typeof product?.name === 'string' ? product.name.trim() : '';
-  if (fromProduct) return fromProduct;
+  if (fromProduct && !isRawSkuId(fromProduct)) return fromProduct;
 
-  return fallback;
+  const safeFallback =
+    typeof fallback === 'string' ? fallback.trim() : '';
+  if (safeFallback && !isRawSkuId(safeFallback)) return safeFallback;
+
+  return '';
 }
 
 /** Rewrite product.name from populated commodity (mutates plain objects). */

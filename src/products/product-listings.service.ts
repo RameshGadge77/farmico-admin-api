@@ -551,7 +551,6 @@ export class ProductListingsService {
         : null;
     if (commodity?.name) return commodity.name;
     if (product?.name) return product.name;
-    if (listing?.skuId) return listing.skuId;
     return 'your listing';
   }
 
@@ -2766,6 +2765,7 @@ export class ProductListingsService {
       await this.matchingService.withdrawOrder(
         order._id.toString(),
         userId.toString(),
+        { skipNotification: true },
       );
     }
 
@@ -2786,6 +2786,34 @@ export class ProductListingsService {
       actorUserId: new Types.ObjectId(userId),
       resultingMarketStatus: 'inactive',
     });
+
+    try {
+      const productLabel = this.getListingProductLabel(listing);
+      const recipientId = this.toObjectIdString(listing.seller) || userId.toString();
+      await this.notificationsService.publishSafe({
+        recipientId,
+        recipientModel: await this.getRecipientModel(recipientId),
+        title: 'Listing deleted',
+        message: `${productLabel} was archived and removed from your live listings.`,
+        type: NotificationType.INFO,
+        channels: ['in_app', 'push'],
+        metadata: {
+          event: 'listing_deleted',
+          listingId: listing._id.toString(),
+          skuId: listing.skuId,
+        },
+        push: {
+          title: 'Listing deleted',
+          body: `${productLabel} was archived and removed from your live listings.`,
+          data: {
+            event: 'listing_deleted',
+            listingId: listing._id.toString(),
+          },
+        },
+      });
+    } catch (error) {
+      console.warn('Failed to publish listing delete notification:', error);
+    }
 
     return { message: 'Listing archived successfully' };
   }

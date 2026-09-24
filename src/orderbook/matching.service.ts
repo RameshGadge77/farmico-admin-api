@@ -246,6 +246,55 @@ export class MatchingService {
     });
   }
 
+  private async notifyListingManaged(
+    order: any,
+    event:
+      | 'listing_price_updated'
+      | 'listing_qty_updated'
+      | 'listing_paused'
+      | 'listing_resumed'
+      | 'listing_withdrawn',
+    title: string,
+    message: string,
+  ) {
+    if (!order?.userId) return;
+    if (String(order.side || '').toUpperCase() !== 'SELL') return;
+
+    const recipientModel: 'User' | 'Admin' =
+      ((order.userModel as 'User' | 'Admin') || 'User') === 'Admin'
+        ? 'Admin'
+        : 'User';
+
+    await this.notificationsService.publishSafe({
+      recipientId: order.userId.toString(),
+      recipientModel,
+      title,
+      message,
+      type: NotificationType.INFO,
+      channels: ['in_app', 'push'],
+      metadata: {
+        event,
+        orderId: order._id?.toString?.(),
+        listingId: order.productListingId?.toString?.(),
+        symbol: order.symbol,
+        side: order.side,
+        status: order.status,
+        price: order.price,
+        quantity: order.quantity,
+        remainingQuantity: order.remainingQuantity,
+      },
+      push: {
+        title,
+        body: message,
+        data: {
+          event,
+          orderId: order._id?.toString?.(),
+          listingId: order.productListingId?.toString?.(),
+        },
+      },
+    });
+  }
+
   private async notifyTradeMatched({
     trade,
     actualBuyOrder,
@@ -692,7 +741,7 @@ export class MatchingService {
     }
 
     const productName =
-      resolveProductDisplayName(product as any, symbol) || symbol;
+      resolveProductDisplayName(product as any, '') || 'a watched product';
     const dropAmount = Number((previousPrice - currentPrice).toFixed(2));
     const uniqueUsers = Array.from(
       new Set(watchlists.map((watchlist) => watchlist.user.toString())),
@@ -2040,6 +2089,45 @@ export class MatchingService {
       }
     }
 
+    try {
+      const details = await this.buildOrderNotificationDetails(updatedOrder);
+      if (
+        updateData.price !== undefined &&
+        Number(updateData.price) !== Number(oldPrice)
+      ) {
+        const priceText = details.priceLabel
+          ? details.priceLabel
+          : String(updateData.price);
+        await this.notifyListingManaged(
+          updatedOrder,
+          'listing_price_updated',
+          'Price updated',
+          `Your listing for ${details.productDescriptor} price was updated to ${priceText}.`,
+        );
+      }
+      if (nextQuantity !== undefined && nextQuantity !== oldQuantity) {
+        const available =
+          Number(updatedOrder.remainingQuantity ?? 0) ||
+          Math.max(
+            0,
+            Number(updatedOrder.quantity || 0) -
+              Number(updatedOrder.filledQuantity || 0),
+          );
+        const qtyDetails = await this.buildOrderNotificationDetails(
+          updatedOrder,
+          { quantity: available },
+        );
+        await this.notifyListingManaged(
+          updatedOrder,
+          'listing_qty_updated',
+          'Quantity updated',
+          `Available quantity for ${qtyDetails.productDescriptor} is now ${qtyDetails.quantityLabel}.`,
+        );
+      }
+    } catch (error) {
+      console.warn('Failed to publish listing update notification:', error);
+    }
+
     return {
       success: true,
       message: 'Order updated successfully',
@@ -2094,6 +2182,20 @@ export class MatchingService {
     }
 
     const updatedOrder = await this.orderModel.findById(orderId);
+    try {
+      const details = await this.buildOrderNotificationDetails(
+        updatedOrder || order,
+      );
+      await this.notifyListingManaged(
+        updatedOrder || order,
+        'listing_paused',
+        'Listing paused',
+        `${details.productDescriptor} is paused and hidden from buyers.`,
+      );
+    } catch (error) {
+      console.warn('Failed to publish listing pause notification:', error);
+    }
+
     return { success: true, message: 'Order paused successfully', order: updatedOrder };
   }
 
@@ -2179,6 +2281,18 @@ export class MatchingService {
       });
     }
 
+    try {
+      const details = await this.buildOrderNotificationDetails(updatedOrder);
+      await this.notifyListingManaged(
+        updatedOrder,
+        'listing_resumed',
+        'Listing resumed',
+        `${details.productDescriptor} is live again.`,
+      );
+    } catch (error) {
+      console.warn('Failed to publish listing resume notification:', error);
+    }
+
     return {
       success: true,
       message: 'Order resumed successfully',
@@ -2186,7 +2300,11 @@ export class MatchingService {
     };
   }
 
-  async withdrawOrder(orderId: string, userId?: string) {
+  async withdrawOrder(
+    orderId: string,
+    userId?: string,
+    options?: { skipNotification?: boolean },
+  ) {
     const order = await this.orderModel.findById(orderId);
 
     if (!order) {
@@ -2230,6 +2348,23 @@ export class MatchingService {
     }
 
     const updatedOrder = await this.orderModel.findById(orderId);
+
+    if (!options?.skipNotification) {
+      try {
+        const details = await this.buildOrderNotificationDetails(
+          updatedOrder || order,
+        );
+        await this.notifyListingManaged(
+          updatedOrder || order,
+          'listing_withdrawn',
+          'Listing withdrawn',
+          `${details.productDescriptor} was withdrawn from the market. Remaining stock is no longer listed.`,
+        );
+      } catch (error) {
+        console.warn('Failed to publish listing withdraw notification:', error);
+      }
+    }
+
     return {
       success: true,
       message: 'Order withdrawn successfully',

@@ -1504,13 +1504,13 @@ export class UsersService {
   }
 
   /**
-   * Production app-user JWT ({ sub }, 10d). Used by signup/login and load-testing.
+   * Production app-user JWT ({ sub }, 30d). Used by signup/login and load-testing.
    */
   async generateAccessToken(id: ObjectId | string): Promise<string> {
     const accessToken = await this.jwtService.signAsync(
       { sub: id },
       {
-        expiresIn: '10d',
+        expiresIn: '30d',
       },
     );
     return accessToken;

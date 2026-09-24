@@ -50,6 +50,79 @@ export class ProductMarketService {
   }
 
   /**
+   * Resolve display/filter grade the same way the app card does:
+   * listing.qualityGrade → qualityType.value → qualityType.name → NOT_GRADED
+   */
+  private getResolvedGradeExpression() {
+    return {
+      $let: {
+        vars: {
+          listingGrade: {
+            $trim: {
+              input: {
+                $toString: { $ifNull: ['$listing.qualityGrade', ''] },
+              },
+            },
+          },
+          typeValue: {
+            $trim: {
+              input: {
+                $toString: { $ifNull: ['$qualityType.value', ''] },
+              },
+            },
+          },
+          typeName: {
+            $trim: {
+              input: {
+                $toString: { $ifNull: ['$qualityType.name', ''] },
+              },
+            },
+          },
+        },
+        in: {
+          $toUpper: {
+            $cond: [
+              { $and: [{ $ne: ['$$listingGrade', ''] }, { $ne: ['$$listingGrade', 'null'] }] },
+              '$$listingGrade',
+              {
+                $cond: [
+                  { $and: [{ $ne: ['$$typeValue', ''] }, { $ne: ['$$typeValue', 'null'] }] },
+                  '$$typeValue',
+                  {
+                    $cond: [
+                      { $and: [{ $ne: ['$$typeName', ''] }, { $ne: ['$$typeName', 'null'] }] },
+                      '$$typeName',
+                      'NOT_GRADED',
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    };
+  }
+
+  private buildGradeMatch(gradeFilter: string) {
+    const normalized = String(gradeFilter).trim().toUpperCase();
+    const isUngraded =
+      normalized === 'N/A' ||
+      normalized === 'NA' ||
+      normalized === 'NOT_GRADED' ||
+      normalized === 'NOT GRADED';
+
+    return {
+      $expr: {
+        $eq: [
+          this.getResolvedGradeExpression(),
+          isUngraded ? 'NOT_GRADED' : normalized,
+        ],
+      },
+    };
+  }
+
+  /**
    * Get all products that can be traded (have active listings)
    */
   async getAllTradableProducts() {
@@ -330,14 +403,7 @@ export class ProductMarketService {
     }
     const gradeFilter = grade || qualityGrade;
     if (gradeFilter) {
-      const normalizedGradeFilter = String(gradeFilter).trim().toUpperCase();
-      andMatch.push({
-        'listing.qualityGrade':
-          normalizedGradeFilter === 'N/A' ||
-          normalizedGradeFilter === 'NOT_GRADED'
-            ? { $in: [null, ''] }
-            : normalizedGradeFilter,
-      });
+      andMatch.push(this.buildGradeMatch(gradeFilter));
     }
     if (certificateGenerated) {
       andMatch.push({ 'listing.qualityAssessmentId': { $ne: null } });
@@ -676,14 +742,7 @@ export class ProductMarketService {
     }
     const gradeFilter = grade || qualityGrade;
     if (gradeFilter) {
-      const normalizedGradeFilter = String(gradeFilter).trim().toUpperCase();
-      andMatch.push({
-        'listing.qualityGrade':
-          normalizedGradeFilter === 'N/A' ||
-          normalizedGradeFilter === 'NOT_GRADED'
-            ? { $in: [null, ''] }
-            : normalizedGradeFilter,
-      });
+      andMatch.push(this.buildGradeMatch(gradeFilter));
     }
     if (certificateGenerated) {
       andMatch.push({ 'listing.qualityAssessmentId': { $ne: null } });
@@ -837,46 +896,10 @@ export class ProductMarketService {
         grades: [
           {
             $group: {
-              _id: {
-                $cond: [
-                  {
-                    $or: [
-                      { $eq: ['$listing.qualityGrade', null] },
-                      { $eq: ['$listing.qualityGrade', ''] },
-                    ],
-                  },
-                  'NOT_GRADED',
-                  '$listing.qualityGrade',
-                ],
-              },
-              name: {
-                $first: {
-                  $cond: [
-                    {
-                      $or: [
-                        { $eq: ['$listing.qualityGrade', null] },
-                        { $eq: ['$listing.qualityGrade', ''] },
-                      ],
-                    },
-                    'N/A',
-                    '$listing.qualityGrade',
-                  ],
-                },
-              },
-              value: {
-                $first: {
-                  $cond: [
-                    {
-                      $or: [
-                        { $eq: ['$listing.qualityGrade', null] },
-                        { $eq: ['$listing.qualityGrade', ''] },
-                      ],
-                    },
-                    'NOT_GRADED',
-                    '$listing.qualityGrade',
-                  ],
-                },
-              },
+              _id: this.getResolvedGradeExpression(),
+              name: { $first: this.getResolvedGradeExpression() },
+              value: { $first: this.getResolvedGradeExpression() },
+              count: { $sum: 1 },
             },
           },
           { $sort: { name: 1 } },
@@ -943,31 +966,54 @@ export class ProductMarketService {
     const [facets] = await this.orderModel.aggregate(pipeline);
     type FacetCategory = {
       _id?: unknown
+      name?: string
+      value?: string | null
       image?: string | null
       count?: number
     }
     const facetCategories = (facets?.categories || []) as FacetCategory[]
-    const categoryAttributes = await this.attributeModel
-      .find({ type: 'category', isActive: true })
-      .select('name value image')
-      .sort({ name: 1 })
-      .lean()
-    const facetCategoryById = new Map<string, FacetCategory>(
-      facetCategories.map((category) => [
-        String(category._id || ''),
-        category,
-      ]),
-    )
-    const categories = categoryAttributes.map((attribute) => {
-      const facetCategory = facetCategoryById.get(String(attribute._id))
-      return {
-        _id: attribute._id,
-        name: attribute.name,
-        value: attribute.value,
-        image: attribute.image || facetCategory?.image || null,
-        count: Number(facetCategory?.count) || 0,
-      }
-    })
+    const trimmedLocation = location ? String(location).trim() : ''
+
+    // When a location is active, only return categories that actually have
+    // listings there. Otherwise keep the full active-category catalog for landing.
+    let categories: Array<{
+      _id?: unknown
+      name?: string
+      value?: string | null
+      image?: string | null
+      count?: number
+    }>
+    if (trimmedLocation) {
+      categories = facetCategories.map((category) => ({
+        _id: category._id,
+        name: category.name,
+        value: category.value,
+        image: category.image || null,
+        count: Number(category.count) || 0,
+      }))
+    } else {
+      const categoryAttributes = await this.attributeModel
+        .find({ type: 'category', isActive: true })
+        .select('name value image')
+        .sort({ name: 1 })
+        .lean()
+      const facetCategoryById = new Map<string, FacetCategory>(
+        facetCategories.map((category) => [
+          String(category._id || ''),
+          category,
+        ]),
+      )
+      categories = categoryAttributes.map((attribute) => {
+        const facetCategory = facetCategoryById.get(String(attribute._id))
+        return {
+          _id: attribute._id,
+          name: attribute.name,
+          value: attribute.value,
+          image: attribute.image || facetCategory?.image || null,
+          count: Number(facetCategory?.count) || 0,
+        }
+      })
+    }
 
     return {
       commodities: facets?.commodities || [],

@@ -15,7 +15,7 @@ export class JwtUserStrategy extends PassportStrategy(Strategy, 'jwt-user') {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       // ignoreExpiration: false,
-      // expiresIn: '10d',
+      // expiresIn: '30d',
       secretOrKey: configService.get<string>('JWT_SECRET'),
     });
     console.log('JwtUserStrategy initialized');

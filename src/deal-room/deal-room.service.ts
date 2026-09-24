@@ -1473,7 +1473,6 @@ export class DealRoomService {
         dealRoomId: room._id.toString(),
         dealCode: this.dealRoomCode(room),
         side: input.side,
-        productName: room.symbol,
         ...input.metadata,
       },
       push: {
