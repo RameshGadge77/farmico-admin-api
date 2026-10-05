@@ -31,6 +31,7 @@ import { DealRoomModule } from './deal-room/deal-room.module';
 import { LoadTestingModule } from './load-testing/load-testing.module';
 import { AppConfigModule } from './app-config/app-config.module';
 import { ShareLinksModule } from './share-links/share-links.module';
+import { MetaModule } from './integrations/meta/meta.module';
 
 @Module({
   imports: [
@@ -70,6 +71,7 @@ import { ShareLinksModule } from './share-links/share-links.module';
     LoadTestingModule,
     AppConfigModule,
     ShareLinksModule,
+    MetaModule,
   ],
   controllers: [AppController],
   providers: [
