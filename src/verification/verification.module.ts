@@ -7,6 +7,10 @@ import { Pan, PanSchema } from 'src/schemas/pan.schema';
 import { Gst, GstSchema } from 'src/schemas/gst.schema';
 import { HttpModule } from '@nestjs/axios';
 import { User, UserSchema } from 'src/users/user.schema';
+import {
+  BusinessVerification,
+  BusinessVerificationSchema,
+} from './schemas/business-verification.schema';
 
 @Module({
   imports: [
@@ -16,6 +20,7 @@ import { User, UserSchema } from 'src/users/user.schema';
       { name: Pan.name, schema: PanSchema },
       { name: Gst.name, schema: GstSchema },
       { name: User.name, schema: UserSchema },
+      { name: BusinessVerification.name, schema: BusinessVerificationSchema },
     ]),
   ],
   controllers: [VerificationController],

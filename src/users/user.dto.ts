@@ -47,6 +47,10 @@ export class RegisterUserDto {
   @IsOptional()
   companyName?: string;
 
+  @IsString()
+  @IsOptional()
+  companyType?: string;
+
   @IsOptional()
   address?: {
     line1?: string;
@@ -98,6 +102,10 @@ export class UpdateInfoDto {
   @IsOptional()
   companyName?: string;
 
+  @IsString()
+  @IsOptional()
+  companyType?: string;
+
   @IsOptional()
   address?: {
     line1?: string;
@@ -141,6 +149,10 @@ export class CreateUserDto {
   @IsString()
   @IsOptional()
   companyName?: string;
+
+  @IsString()
+  @IsOptional()
+  companyType?: string;
 
   @IsOptional()
   address?: {

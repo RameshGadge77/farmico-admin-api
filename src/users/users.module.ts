@@ -36,6 +36,10 @@ import {
   SellerInventory,
   SellerInventorySchema,
 } from '../products/schemas/seller-inventory.schema';
+import {
+  BusinessVerification,
+  BusinessVerificationSchema,
+} from '../verification/schemas/business-verification.schema';
 
 @Module({
   imports: [
@@ -59,6 +63,7 @@ import {
       { name: Receipt.name, schema: ReceiptSchema },
       { name: Watchlist.name, schema: WatchlistSchema },
       { name: SellerInventory.name, schema: SellerInventorySchema },
+      { name: BusinessVerification.name, schema: BusinessVerificationSchema },
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

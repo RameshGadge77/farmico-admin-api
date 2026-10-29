@@ -32,6 +32,7 @@ import { User } from '../users/user.schema';
 import { NotFoundException } from '@nestjs/common';
 import { UserAddressesService } from '../user-addresses/user-addresses.service';
 import { OrderBrokerService } from './order-broker.service';
+import { UsersService } from '../users/users.service';
 import { AssignOrderBrokerDto } from './dto/assign-order-broker.dto';
 import {
   CoordinationChecklistStatus,
@@ -56,6 +57,7 @@ export class OrderbookController {
     private readonly priceGateway: PriceGateway,
     private readonly dispatchService: DispatchService,
     private readonly userAddressesService: UserAddressesService,
+    private readonly usersService: UsersService,
   ) {}
 
   @Post()
@@ -70,6 +72,10 @@ export class OrderbookController {
         throw new BadRequestException(
           'User ID not found in authentication token',
         );
+      }
+
+      if (req.user?.userType !== 'admin') {
+        await this.usersService.assertUserCanTrade(userId.toString());
       }
 
       const userModel = req.user?.userType === 'admin' ? 'Admin' : 'User';

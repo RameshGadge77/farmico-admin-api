@@ -54,6 +54,10 @@ import { FundLeadForm } from '../funds/fund-lead-form.schema';
 import { Receipt } from '../receipts/schemas/receipt.schema';
 import { Watchlist } from '../schemas/watchlist.schema';
 import { SellerInventory } from '../products/schemas/seller-inventory.schema';
+import {
+  BusinessVerification,
+  BusinessVerificationType,
+} from '../verification/schemas/business-verification.schema';
 
 @Injectable()
 export class UsersService {
@@ -79,6 +83,8 @@ export class UsersService {
     @InjectModel(Watchlist.name) private watchlistModel: Model<Watchlist>,
     @InjectModel(SellerInventory.name)
     private sellerInventoryModel: Model<SellerInventory>,
+    @InjectModel(BusinessVerification.name)
+    private businessVerificationModel: Model<BusinessVerification>,
     private jwtService: JwtService,
     private userAddressesService: UserAddressesService,
     private brokerService: BrokerService,
@@ -95,6 +101,108 @@ export class UsersService {
         pass: process.env.EMAIL_PASS.trim(),
       },
     });
+  }
+
+  private async getBusinessKybAccess(user: User) {
+    const profile = (user.businessProfile || {}) as Record<string, any>;
+    const entity = String(profile.entityType || user.companyType || '').toLowerCase();
+    const scope = String(profile.tradeScope || '').toLowerCase();
+    const required = [BusinessVerificationType.PAN];
+    if (profile.requiresGstin) required.push(BusinessVerificationType.GSTIN);
+    if (/(company|limited|llp)/.test(entity)) required.push(BusinessVerificationType.CIN);
+    if (profile.requiresFssai) required.push(BusinessVerificationType.FSSAI);
+    if (scope.includes('import') || scope.includes('export')) required.push(BusinessVerificationType.IEC);
+    if (profile.requiresBankVerification) required.push(BusinessVerificationType.BANK);
+    const licenceRequired = Boolean(
+      profile.requiresTradingLicense ||
+        profile.requiresApmcLicense ||
+        profile.requiresBrokerLicense,
+    );
+    const profileFieldsComplete = Boolean(
+      profile.entityType &&
+        profile.businessRole &&
+        Array.isArray(profile.productCategories) &&
+        profile.productCategories.length &&
+        profile.tradeIntent &&
+        Array.isArray(profile.primaryMarkets) &&
+        profile.primaryMarkets.length &&
+        profile.tradeScope &&
+        profile.registeredAddress?.line1 &&
+        profile.registeredAddress?.city &&
+        profile.registeredAddress?.state &&
+        profile.registeredAddress?.postalCode &&
+        profile.operatingAddress?.line1 &&
+        profile.operatingAddress?.city &&
+        profile.operatingAddress?.state &&
+        profile.operatingAddress?.postalCode &&
+        profile.whatsappConsent,
+    );
+    const documents = await this.businessVerificationModel
+      .find({ user: (user as any)._id })
+      .lean();
+    const byType = new Map(documents.map((document) => [document.type, document]));
+    const missing = required.filter((type) => !byType.has(type));
+    const pending = required.filter((type) => {
+      const status = byType.get(type)?.status;
+      return status && status !== 'approved';
+    });
+    const licencesComplete = !licenceRequired || Boolean(profile.licenceDocuments?.length);
+    return {
+      profileFieldsComplete,
+      required,
+      missing,
+      pending,
+      licencesComplete,
+      submitted:
+        profileFieldsComplete &&
+        missing.length === 0 &&
+        pending.every((type) => byType.get(type)?.status === 'pending_review') &&
+        licencesComplete,
+      approved:
+        profileFieldsComplete &&
+        missing.length === 0 &&
+        pending.length === 0 &&
+        licencesComplete,
+    };
+  }
+
+  /** Server-side policy check used by both listing and order routes. */
+  async assertUserCanTrade(userId: string) {
+    const user = await this.userModel.findById(userId);
+    if (!user) throw new NotFoundException('User not found');
+    const addresses = await this.userAddressesService.listByUser(userId);
+    const address = user.address || addresses.find((item) => item.isDefault) || addresses[0];
+    if (
+      !user.profileCompleted ||
+      !user.fullName?.trim() ||
+      !user.designation?.trim() ||
+      !user.companyName?.trim() ||
+      !address
+    ) {
+      throw new BadRequestException('Complete your profile before buying or listing');
+    }
+    const activeLicense = await this.licenseModel.findOne({
+      userId: new Types.ObjectId(userId),
+      status: LicenseStatus.ACTIVE,
+      $or: [
+        { expiryDate: { $exists: false } },
+        { expiryDate: null },
+        { expiryDate: { $gt: new Date() } },
+      ],
+    });
+    if (!activeLicense) {
+      throw new BadRequestException(
+        'Select an active marketplace role before buying or listing',
+      );
+    }
+    const kyb = await this.getBusinessKybAccess(user);
+    if (!kyb.profileFieldsComplete || kyb.missing.length || !kyb.licencesComplete) {
+      throw new BadRequestException('Complete the required business KYC/KYB details before buying or listing');
+    }
+    if (!kyb.approved || user.status !== 'approved') {
+      throw new BadRequestException('Your business KYC/KYB is pending admin approval');
+    }
+    return true;
   }
 
   private async notifyProfilePendingApproval(userId: string) {
@@ -447,6 +555,13 @@ export class UsersService {
         throw new ConflictException('User is not in pending status');
       }
 
+      const kyb = await this.getBusinessKybAccess(user);
+      if (approveUserDto.status === 'approved' && !kyb.submitted) {
+        throw new BadRequestException(
+          'Required business KYC/KYB details have not been submitted',
+        );
+      }
+
       const updateData: any = {
         status: approveUserDto.status,
         approvedBy: new Types.ObjectId(adminId),
@@ -508,6 +623,21 @@ export class UsersService {
           ),
         );
 
+        updatePromises.push(
+          this.businessVerificationModel.updateMany(
+            { user: id },
+            {
+              $set: {
+                status: 'approved',
+                reviewedBy: new Types.ObjectId(adminId),
+                reviewedAt: new Date(),
+                rejectionReason: undefined,
+              },
+            },
+            { session },
+          ),
+        );
+
         await Promise.all(updatePromises);
       }
 
@@ -560,16 +690,32 @@ export class UsersService {
           ),
         );
 
+        updatePromises.push(
+          this.businessVerificationModel.updateMany(
+            { user: id },
+            {
+              $set: {
+                status: 'rejected',
+                reviewedBy: new Types.ObjectId(adminId),
+                reviewedAt: new Date(),
+                rejectionReason: approveUserDto.rejectionReason,
+              },
+            },
+            { session },
+          ),
+        );
+
         await Promise.all(updatePromises);
       }
 
       await session.commitTransaction();
 
       // Fetch the complete user data with verification details
-      const [aadhaar, pan, gst] = await Promise.all([
+      const [aadhaar, pan, gst, businessVerifications] = await Promise.all([
         this.aadhaarModel.findOne({ user: id }).lean(),
         this.panModel.findOne({ user: id }).lean(),
         this.gstModel.findOne({ user: id }).lean(),
+        this.businessVerificationModel.find({ user: id }).lean(),
       ]);
 
       response = {
@@ -577,6 +723,7 @@ export class UsersService {
         aadhaar,
         pan,
         gst,
+        businessVerifications,
       };
     } catch (error) {
       if (session.inTransaction()) {
@@ -970,18 +1117,19 @@ export class UsersService {
         })
         .sort({ createdAt: -1 })
         .select(
-          'name email designation companyName dateOfBirth createdAt updatedAt',
+          'name email designation companyName companyType businessProfile dateOfBirth createdAt updatedAt',
         )
         .lean();
 
       // For each user, get their verification details
       const usersWithVerification = await Promise.all(
         pendingUsers.map(async (user) => {
-          const [aadhaar, pan, gst, addresses] = await Promise.all([
+          const [aadhaar, pan, gst, addresses, businessVerifications] = await Promise.all([
             this.aadhaarModel.findOne({ user: user._id }).lean(),
             this.panModel.findOne({ user: user._id }).lean(),
             this.gstModel.findOne({ user: user._id }).lean(),
             this.userAddressesService.listByUser(user._id.toString()),
+            this.businessVerificationModel.find({ user: user._id }).lean(),
           ]);
 
           return {
@@ -991,6 +1139,7 @@ export class UsersService {
             gst: gst,
             addresses,
             defaultAddress: addresses.find((addr) => addr.isDefault) || null,
+            businessVerifications,
           };
         }),
       );
@@ -1842,6 +1991,18 @@ export class UsersService {
           },
           { session },
         ),
+        this.businessVerificationModel.updateMany(
+          { user: userId },
+          {
+            $set: { status: 'pending_review' },
+            $unset: {
+              reviewedBy: '',
+              reviewedAt: '',
+              rejectionReason: '',
+            },
+          },
+          { session },
+        ),
       ]);
 
       await session.commitTransaction();
@@ -1904,11 +2065,13 @@ export class UsersService {
   /**
    * Returns which screen the user should see based on onboarding state:
    * - BUSINESS_DATA: personal profile not completed yet
-   * - LICENSE_PURCHASE: profile complete but no role/license selected
-   * - OK: profile complete and a role has been selected — no admin approval required
+   * - BUSINESS_KYB: legal/business details or required verification are missing
+   * - LICENSE_PURCHASE: profile + KYB submitted but no marketplace role selected
+   * - ADMIN_REVIEW: user submitted KYB and is waiting for an administrator
+   * - OK: profile, KYB, role, and approval are all complete
    */
   async getOnboardingScreen(userId: string): Promise<{
-    screen: 'BUSINESS_DATA' | 'LICENSE_PURCHASE' | 'OK';
+    screen: 'BUSINESS_DATA' | 'BUSINESS_KYB' | 'LICENSE_PURCHASE' | 'ADMIN_REVIEW' | 'OK';
   }> {
     const user = await this.userModel.findById(userId);
     if (!user) {
@@ -1919,6 +2082,22 @@ export class UsersService {
       return { screen: 'BUSINESS_DATA' };
     }
 
+    const addresses = await this.userAddressesService.listByUser(userId);
+    const address = user.address || addresses.find((item) => item.isDefault) || addresses[0];
+    if (
+      !user.fullName?.trim() ||
+      !user.designation?.trim() ||
+      !user.companyName?.trim() ||
+      !address
+    ) {
+      return { screen: 'BUSINESS_DATA' };
+    }
+
+    const kyb = await this.getBusinessKybAccess(user);
+    if (!kyb.profileFieldsComplete || kyb.missing.length || !kyb.licencesComplete) {
+      return { screen: 'BUSINESS_KYB' };
+    }
+
     const activeLicense = await this.licenseModel.findOne({
       userId: new Types.ObjectId(userId),
       status: LicenseStatus.ACTIVE,
@@ -1926,6 +2105,10 @@ export class UsersService {
     });
     if (!activeLicense) {
       return { screen: 'LICENSE_PURCHASE' };
+    }
+
+    if (user.status !== 'approved' || !kyb.approved) {
+      return { screen: 'ADMIN_REVIEW' };
     }
 
     return { screen: 'OK' };
@@ -1967,6 +2150,8 @@ export class UsersService {
         dateOfBirth: user.dateOfBirth,
         designation: user.designation,
         companyName: user.companyName,
+        companyType: user.companyType,
+        businessProfile: user.businessProfile ?? null,
         panNumber: user.panNumber,
         gstNumber: user.gstNumber,
         role: user.role,

@@ -42,6 +42,7 @@ import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
 import { Role } from '../common/roles.enum';
+import { UsersService } from '../users/users.service';
 
 const MAX_LISTING_IMAGES = 8;
 const MAX_LISTING_VIDEOS = 4;
@@ -110,7 +111,10 @@ const BULK_REPLACE_MEDIA_MAX_FILES = 50; // safety cap across all listings
 
 @Controller('product-listings')
 export class ProductListingsController {
-  constructor(private readonly listingsService: ProductListingsService) {}
+  constructor(
+    private readonly listingsService: ProductListingsService,
+    private readonly usersService: UsersService,
+  ) {}
 
   /**
    * POST /product-listings/bulk/replace-media
@@ -204,6 +208,9 @@ export class ProductListingsController {
     @Body() createListingDto: CreateProductListingDto,
     @Request() req,
   ) {
+    if (req.user?.userType !== 'admin') {
+      await this.usersService.assertUserCanTrade(req.user._id.toString());
+    }
     return this.listingsService.create(createListingDto, req.user._id, files);
   }
 
@@ -230,6 +237,9 @@ export class ProductListingsController {
     @Body() dto: CreateListingFromReceiptDto2,
     @Request() req,
   ) {
+    if (req.user?.userType !== 'admin') {
+      await this.usersService.assertUserCanTrade(req.user._id.toString());
+    }
     const listing = await this.listingsService.createFromReceipt2(
       dto,
       req.user?._id,
@@ -608,6 +618,9 @@ export class ProductListingsController {
     @Body() dto: CreateListingStage1Dto,
     @Request() req,
   ) {
+    if (req.user?.userType !== 'admin') {
+      await this.usersService.assertUserCanTrade(req.user._id.toString());
+    }
     const listing = await this.listingsService.createListingStage1(
       dto.skuId,
       dto.quantity,

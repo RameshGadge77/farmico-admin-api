@@ -76,6 +76,53 @@ export class User {
   @Prop({ type: Boolean, default: false })
   profileCompleted: boolean;
 
+  // Business-facing fields used to determine the user's KYB requirements.
+  // Keep this on the user so the trade gate can make a single, deterministic
+  // decision without exposing provider credentials or raw verification data.
+  @Prop({ type: String })
+  companyType?: string;
+
+  @Prop({
+    type: {
+      entityType: String,
+      businessRole: String,
+      productCategories: [String],
+      tradeIntent: String,
+      primaryMarkets: [String],
+      tradeScope: String,
+      registeredAddress: {
+        line1: String,
+        line2: String,
+        city: String,
+        state: String,
+        country: String,
+        postalCode: String,
+      },
+      operatingAddress: {
+        line1: String,
+        line2: String,
+        city: String,
+        state: String,
+        country: String,
+        postalCode: String,
+      },
+      warehouseStockDetails: String,
+      typicalMonthlyVolume: String,
+      companyWebsite: String,
+      yearEstablished: String,
+      whatsappConsent: Boolean,
+      marketingConsent: Boolean,
+      requiresGstin: Boolean,
+      requiresFssai: Boolean,
+      requiresBankVerification: Boolean,
+      requiresTradingLicense: Boolean,
+      requiresApmcLicense: Boolean,
+      requiresBrokerLicense: Boolean,
+      licenceDocuments: [String],
+    },
+    required: false,
+  })
+  businessProfile?: Record<string, unknown>;
   @Prop({ type: Boolean, default: false, index: true })
   isTestUser: boolean;
 

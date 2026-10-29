@@ -14,6 +14,16 @@ import { VerifyAadharDto } from './dto/verify-aadhar.dto';
 import { VerificationStatus } from './enum/verification-status.enum';
 import { AxiosError } from 'axios';
 import { User } from 'src/users/user.schema';
+import {
+  BusinessVerification,
+  BusinessVerificationType,
+} from './schemas/business-verification.schema';
+import {
+  BusinessProfileDto,
+  SendUdyamOtpDto,
+  SubmitUdyamOtpDto,
+  VerifyBusinessDocumentDto,
+} from './dto/business-verification.dto';
 
 @Injectable()
 export class VerificationService {
@@ -25,6 +35,8 @@ export class VerificationService {
     @InjectModel(Pan.name) private panModel: Model<Pan>,
     @InjectModel(Gst.name) private gstModel: Model<Gst>,
     @InjectModel(User.name) private userModel: Model<User>,
+    @InjectModel(BusinessVerification.name)
+    private businessVerificationModel: Model<BusinessVerification>,
   ) {}
 
   private getHeaders() {
@@ -302,5 +314,266 @@ export class VerificationService {
     } catch (error) {
       this.handleVerificationApiError(error, 'GST');
     }
+  }
+
+  private surepassBaseUrl() {
+    return (process.env.SUREPASS_BASE_URL || 'https://sandbox.surepass.app').replace(/\/$/, '');
+  }
+
+  private surepassHeaders() {
+    const token = process.env.SUREPASS_JWT_TOKEN;
+    if (!token) {
+      throw new InternalServerErrorException(
+        'Surepass is not configured. Set SUREPASS_JWT_TOKEN on the server.',
+      );
+    }
+    return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  }
+
+  private async callSurepass(path: string, body: Record<string, unknown>) {
+    try {
+      const response = await firstValueFrom(
+        this.http.post(`${this.surepassBaseUrl()}${path}`, body, {
+          headers: this.surepassHeaders(),
+        }),
+      );
+      const payload = response.data;
+      if (!payload?.success) {
+        throw new HttpException(
+          { success: false, message: payload?.message || 'Verification could not be completed' },
+          payload?.status_code || 400,
+        );
+      }
+      return payload;
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      const axiosError = error as AxiosError<any>;
+      throw new HttpException(
+        {
+          success: false,
+          message:
+            axiosError.response?.data?.message ||
+            'Verification provider is unavailable. Please try again.',
+        },
+        axiosError.response?.status || 502,
+      );
+    }
+  }
+
+  private endpointFor(type: BusinessVerificationType) {
+    switch (type) {
+      case BusinessVerificationType.PAN:
+        return { path: '/api/v1/pan/pan-comprehensive', payload: (id: string) => ({ id_number: id.toUpperCase(), masked_aadhaar_variant: 'v1, v2, empty' }) };
+      case BusinessVerificationType.GSTIN:
+        return { path: '/api/v1/corporate/gstin', payload: (id: string) => ({ id_number: id.toUpperCase() }) };
+      case BusinessVerificationType.CIN:
+        return { path: '/api/v1/corporate/company-details', payload: (id: string) => ({ id_number: id.toUpperCase() }) };
+      case BusinessVerificationType.FSSAI:
+        return { path: '/api/v1/corporate/fssai', payload: (id: string) => ({ id_number: id }) };
+      case BusinessVerificationType.IEC:
+        return { path: '/api/v1/corporate/iec-details', payload: (id: string) => ({ iec_number: id.toUpperCase() }) };
+      default:
+        throw new HttpException({ success: false, message: 'Unsupported business verification type' }, 400);
+    }
+  }
+
+  async saveBusinessProfile(userId: ObjectId, profile: BusinessProfileDto) {
+    const user = await this.userModel.findById(userId);
+    if (!user) throw new HttpException('User not found', 404);
+    this.assertCompleteBusinessProfile(profile);
+
+    if (
+      profile.licenceDocuments?.some(
+        (url) => !user.documents?.includes(url),
+      )
+    ) {
+      throw new HttpException(
+        {
+          success: false,
+          message: 'Licence evidence must be uploaded to your Farmico profile',
+        },
+        400,
+      );
+    }
+
+    await this.userModel.findByIdAndUpdate(userId, {
+      $set: {
+        businessProfile: profile,
+        companyType: profile.entityType,
+        // Any material KYB change must be reviewed again.
+        status: 'pending',
+        rejectionReason: undefined,
+      },
+    });
+    return this.getBusinessVerificationSummary(userId);
+  }
+
+  private assertCompleteBusinessProfile(profile: BusinessProfileDto) {
+    const missing: string[] = [];
+    const hasAddress = (address?: Record<string, string>) =>
+      Boolean(
+        address?.line1?.trim() &&
+          address?.city?.trim() &&
+          address?.state?.trim() &&
+          address?.postalCode?.trim(),
+      );
+    const sellsStock =
+      profile.tradeIntent === 'SELL' || profile.tradeIntent === 'BOTH';
+    const needsLicence = Boolean(
+      profile.requiresTradingLicense ||
+        profile.requiresApmcLicense ||
+        profile.requiresBrokerLicense ||
+        /broker|commission/i.test(profile.businessRole || ''),
+    );
+
+    if (!profile.entityType?.trim()) missing.push('Entity type');
+    if (!profile.businessRole?.trim()) missing.push('Business type / role');
+    if (!profile.productCategories?.length) missing.push('Product categories');
+    if (!profile.tradeIntent?.trim()) missing.push('Buy / Sell / Both');
+    if (!profile.primaryMarkets?.length) missing.push('Primary markets / cities');
+    if (!profile.tradeScope?.trim()) missing.push('Domestic / Import / Export');
+    if (!hasAddress(profile.registeredAddress)) missing.push('Registered business address');
+    if (!hasAddress(profile.operatingAddress)) missing.push('Operating business address');
+    if (sellsStock && !profile.warehouseStockDetails?.trim()) {
+      missing.push('Warehouse / stock details');
+    }
+    if (needsLicence && !profile.licenceDocuments?.length) {
+      missing.push('Licence document');
+    }
+    if (!profile.whatsappConsent) {
+      missing.push('WhatsApp and contact-sharing consent');
+    }
+
+    if (missing.length) {
+      throw new HttpException(
+        {
+          success: false,
+          message: `Complete required details: ${missing.join(', ')}`,
+        },
+        400,
+      );
+    }
+  }
+
+  async verifyBusinessDocument(userId: ObjectId, dto: VerifyBusinessDocumentDto) {
+    let result: any;
+    if (dto.type === BusinessVerificationType.BANK) {
+      if (!dto.ifsc) {
+        throw new HttpException({ success: false, message: 'IFSC is required for bank verification' }, 400);
+      }
+      result = await this.callSurepass('/api/v1/bank-verification/', {
+        id_number: dto.idNumber,
+        ifsc: dto.ifsc.toUpperCase(),
+        ifsc_details: true,
+      });
+      if (!result.data?.account_exists || String(result.data?.status).toLowerCase() !== 'success') {
+        throw new HttpException({ success: false, message: result.data?.remarks || 'Bank account could not be verified' }, 400);
+      }
+    } else {
+      const endpoint = this.endpointFor(dto.type);
+      result = await this.callSurepass(endpoint.path, endpoint.payload(dto.idNumber));
+    }
+
+    const idNumber = dto.type === BusinessVerificationType.BANK
+      ? `${dto.idNumber}:${dto.ifsc!.toUpperCase()}`
+      : dto.idNumber.toUpperCase();
+    const saved = await this.businessVerificationModel.findOneAndUpdate(
+      { user: userId, type: dto.type },
+      {
+        $set: {
+          idNumber,
+          clientId: result.data?.client_id,
+          providerData: result.data || {},
+          providerMessage: result.message,
+          status: 'pending_review',
+          reviewedBy: undefined,
+          reviewedAt: undefined,
+          rejectionReason: undefined,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+
+    const userPatch: Record<string, unknown> = {};
+    if (dto.type === BusinessVerificationType.PAN) userPatch.panNumber = dto.idNumber.toUpperCase();
+    if (dto.type === BusinessVerificationType.GSTIN) userPatch.gstNumber = dto.idNumber.toUpperCase();
+    if (dto.type === BusinessVerificationType.GSTIN && result.data?.legal_name) userPatch.companyName = result.data.legal_name;
+    if (Object.keys(userPatch).length) await this.userModel.findByIdAndUpdate(userId, { $set: userPatch });
+
+    return this.redactVerification(saved);
+  }
+
+  async sendUdyamOtp(userId: ObjectId, dto: SendUdyamOtpDto) {
+    const result = await this.callSurepass('/api/v1/udyam-otp/send-otp', {
+      registration_number: dto.registrationNumber.toUpperCase(),
+      mobile_number: dto.mobileNumber,
+    });
+    await this.businessVerificationModel.findOneAndUpdate(
+      { user: userId, type: BusinessVerificationType.UDYAM },
+      { $set: { idNumber: dto.registrationNumber.toUpperCase(), clientId: result.data?.client_id, providerData: {}, status: 'pending_review' } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+    return { success: true, clientId: result.data?.client_id, message: result.message || 'OTP sent' };
+  }
+
+  async submitUdyamOtp(userId: ObjectId, dto: SubmitUdyamOtpDto) {
+    const stored = await this.businessVerificationModel.findOne({ user: userId, type: BusinessVerificationType.UDYAM });
+    if (!stored || stored.clientId !== dto.clientId) {
+      throw new HttpException({ success: false, message: 'Start Udyam verification before submitting an OTP' }, 400);
+    }
+    const result = await this.callSurepass('/api/v1/udyam-otp/submit-otp', { client_id: dto.clientId, otp: dto.otp });
+    const saved = await this.businessVerificationModel.findByIdAndUpdate(
+      stored._id,
+      { $set: { providerData: result.data || {}, providerMessage: result.message, status: 'pending_review' } },
+      { new: true },
+    );
+    return this.redactVerification(saved);
+  }
+
+  private redactVerification(record: BusinessVerification | null) {
+    if (!record) return null;
+    return {
+      type: record.type,
+      idNumber: record.type === BusinessVerificationType.BANK
+        ? `••••${record.idNumber.split(':')[0].slice(-4)}`
+        : record.idNumber,
+      status: record.status,
+      clientId: record.clientId,
+      message: record.providerMessage,
+      updatedAt: (record as any).updatedAt,
+    };
+  }
+
+  async getBusinessVerificationSummary(userId: ObjectId) {
+    const user = await this.userModel.findById(userId).lean();
+    if (!user) throw new HttpException('User not found', 404);
+    const profile = (user.businessProfile || {}) as Record<string, any>;
+    const entity = String(profile.entityType || user.companyType || '').toLowerCase();
+    const scope = String(profile.tradeScope || '').toLowerCase();
+    const required = [BusinessVerificationType.PAN];
+    if (profile.requiresGstin) required.push(BusinessVerificationType.GSTIN);
+    if (/(company|limited|llp)/.test(entity)) required.push(BusinessVerificationType.CIN);
+    if (profile.requiresFssai) required.push(BusinessVerificationType.FSSAI);
+    if (scope.includes('import') || scope.includes('export')) required.push(BusinessVerificationType.IEC);
+    if (profile.requiresBankVerification) required.push(BusinessVerificationType.BANK);
+    const records = await this.businessVerificationModel.find({ user: userId }).sort({ updatedAt: -1 });
+    const byType = new Map(records.map((record) => [record.type, record]));
+    const licenceRequired = Boolean(profile.requiresTradingLicense || profile.requiresApmcLicense || profile.requiresBrokerLicense);
+    const licencesComplete = !licenceRequired || (Array.isArray(profile.licenceDocuments) && profile.licenceDocuments.length > 0);
+    const missing = required.filter((type) => !byType.get(type));
+    const submitted = required.every((type) => ['pending_review', 'approved'].includes(byType.get(type)?.status || '')) && licencesComplete;
+    const approved = required.every((type) => byType.get(type)?.status === 'approved') && licencesComplete;
+    return {
+      success: true,
+      profile,
+      required,
+      optional: [BusinessVerificationType.UDYAM],
+      documents: records.map((record) => this.redactVerification(record)),
+      missing,
+      licencesComplete,
+      submitted,
+      approved,
+      adminStatus: user.status,
+    };
   }
 }

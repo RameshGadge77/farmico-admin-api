@@ -24,6 +24,7 @@ import { User, UserSchema } from '../users/user.schema';
 import { Receipt, ReceiptSchema } from '../receipts/schemas/receipt.schema';
 import { S3Module } from '../s3/s3.module';
 import { LicensesModule } from '../licenses/licenses.module';
+import { UsersModule } from '../users/users.module';
 import {
   ProductAttribute,
   ProductAttributeSchema,
@@ -59,6 +60,7 @@ import { License, LicenseSchema } from '../licenses/license.schema';
     ]),
     S3Module,
     LicensesModule,
+    UsersModule,
     ProductAttributesModule,
     TransactionsModule,
     NotificationsModule,
