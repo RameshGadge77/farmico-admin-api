@@ -4,11 +4,8 @@ import { ConfigService } from '@nestjs/config';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { firstValueFrom } from 'rxjs';
 import {
-  DEFAULT_META_GRAPH_API_VERSION,
   META_GRAPH_API_BASE,
-  META_MESSAGE_STATUS_MAP,
   WhatsAppMessageStatus,
-  WhatsAppMessageType,
   WhatsAppTemplateStatus,
 } from '../constants/meta.constants';
 import {
@@ -20,7 +17,6 @@ import {
 import {
   MetaBusinessInfo,
   MetaOAuthExchangeResult,
-  MetaParsedInboundMessage,
   MetaPhoneNumberInfo,
   MetaSendTemplateResult,
   MetaSendTextResult,
@@ -31,6 +27,13 @@ import {
   MetaWebhookVerificationResult,
   MetaWhatsAppProvider,
 } from '../interfaces/meta-whatsapp.provider';
+import {
+  resolveAppId,
+  resolveAppSecret,
+  resolveGraphApiVersion,
+  resolveWebhookVerifyToken,
+} from '../utils/meta-config.util';
+import { parseWhatsAppWebhookPayload } from '../utils/webhook-payload.parser';
 import { CredentialEncryptionService } from '../services/credential-encryption.service';
 
 /**
@@ -52,10 +55,7 @@ export class MetaCloudWhatsAppProvider implements MetaWhatsAppProvider {
   }
 
   private get graphVersion() {
-    return (
-      this.configService.get<string>('META_GRAPH_API_VERSION') ||
-      DEFAULT_META_GRAPH_API_VERSION
-    );
+    return resolveGraphApiVersion(this.configService);
   }
 
   private get baseUrl() {
@@ -63,11 +63,11 @@ export class MetaCloudWhatsAppProvider implements MetaWhatsAppProvider {
   }
 
   private requireAppCredentials() {
-    const appId = this.configService.get<string>('META_APP_ID');
-    const appSecret = this.configService.get<string>('META_APP_SECRET');
+    const appId = resolveAppId(this.configService);
+    const appSecret = resolveAppSecret(this.configService);
     if (!appId || !appSecret) {
       throw new MetaInvalidCredentialsException(
-        'META_APP_ID and META_APP_SECRET are required when META_MOCK_MODE=false',
+        'META_APP_ID and META_APP_SECRET are required when WHATSAPP_PROVIDER=meta (or META_MOCK_MODE=false)',
       );
     }
     return { appId, appSecret };
@@ -223,6 +223,7 @@ export class MetaCloudWhatsAppProvider implements MetaWhatsAppProvider {
           },
           {
             headers: { Authorization: `Bearer ${input.accessToken}` },
+            timeout: 25_000,
           },
         ),
       );
@@ -262,6 +263,7 @@ export class MetaCloudWhatsAppProvider implements MetaWhatsAppProvider {
           },
           {
             headers: { Authorization: `Bearer ${input.accessToken}` },
+            timeout: 25_000,
           },
         ),
       );
@@ -311,10 +313,10 @@ export class MetaCloudWhatsAppProvider implements MetaWhatsAppProvider {
   validateWebhook(
     input: MetaWebhookVerificationInput,
   ): MetaWebhookVerificationResult {
-    const expected = this.configService.get<string>('META_WEBHOOK_VERIFY_TOKEN');
+    const expected = resolveWebhookVerifyToken(this.configService);
     if (!expected) {
       throw new MetaWebhookValidationException(
-        'META_WEBHOOK_VERIFY_TOKEN is not configured',
+        'WHATSAPP_WEBHOOK_VERIFY_TOKEN (or META_WEBHOOK_VERIFY_TOKEN) is not configured',
       );
     }
 
@@ -329,15 +331,15 @@ export class MetaCloudWhatsAppProvider implements MetaWhatsAppProvider {
     rawBody: Buffer | string,
     signatureHeader?: string,
   ): boolean {
-    const appSecret = this.configService.get<string>('META_APP_SECRET');
+    const appSecret = resolveAppSecret(this.configService);
     if (!appSecret) {
-      this.logger.warn('META_APP_SECRET missing — webhook signature rejected');
+      this.logger.warn('App secret missing — webhook signature rejected');
       return false;
     }
     if (!signatureHeader?.startsWith('sha256=')) return false;
 
     const expected = createHmac('sha256', appSecret)
-      .update(typeof rawBody === 'string' ? rawBody : rawBody)
+      .update(rawBody)
       .digest('hex');
     const provided = signatureHeader.slice('sha256='.length);
 
@@ -351,77 +353,9 @@ export class MetaCloudWhatsAppProvider implements MetaWhatsAppProvider {
   }
 
   processWebhookEvent(payload: Record<string, unknown>): MetaWebhookProcessResult {
-    const inboundMessages: MetaParsedInboundMessage[] = [];
-    const statusUpdates: MetaWebhookProcessResult['statusUpdates'] = [];
-
-    const entry = Array.isArray(payload.entry) ? payload.entry : [];
-    for (const item of entry as any[]) {
-      const changes = Array.isArray(item?.changes) ? item.changes : [];
-      for (const change of changes) {
-        if (change?.field && change.field !== 'messages') continue;
-        const value = change?.value || {};
-        const phoneNumberId = value?.metadata?.phone_number_id
-          ? String(value.metadata.phone_number_id)
-          : '';
-
-        const contacts = Array.isArray(value.contacts) ? value.contacts : [];
-        const contactName = contacts[0]?.profile?.name
-          ? String(contacts[0].profile.name)
-          : undefined;
-
-        for (const msg of Array.isArray(value.messages) ? value.messages : []) {
-          const type = String(msg.type || 'text').toLowerCase();
-          inboundMessages.push({
-            wamid: String(msg.id),
-            phoneNumberId,
-            customerPhoneNumber: String(msg.from || ''),
-            customerName: contactName,
-            messageType: this.mapMessageType(type),
-            text: msg.text?.body ? String(msg.text.body) : undefined,
-            timestamp: new Date(Number(msg.timestamp) * 1000),
-            media: msg.image
-              ? {
-                  id: msg.image.id,
-                  mimeType: msg.image.mime_type,
-                  sha256: msg.image.sha256,
-                  caption: msg.image.caption,
-                }
-              : undefined,
-            raw: this.encryption.sanitizeForLogs({
-              id: msg.id,
-              type: msg.type,
-            }),
-          });
-        }
-
-        for (const st of Array.isArray(value.statuses) ? value.statuses : []) {
-          const mapped =
-            META_MESSAGE_STATUS_MAP[String(st.status || '').toLowerCase()] ||
-            WhatsAppMessageStatus.SENT;
-          statusUpdates.push({
-            wamid: String(st.id),
-            status: mapped,
-            timestamp: new Date(Number(st.timestamp) * 1000),
-            recipientId: st.recipient_id
-              ? String(st.recipient_id)
-              : undefined,
-            errors: Array.isArray(st.errors)
-              ? st.errors.map((e: any) => ({
-                  code: e.code,
-                  title: e.title,
-                  message: e.message,
-                }))
-              : undefined,
-            raw: this.encryption.sanitizeForLogs({
-              id: st.id,
-              status: st.status,
-            }),
-          });
-        }
-      }
-    }
-
-    return { inboundMessages, statusUpdates };
+    return parseWhatsAppWebhookPayload(payload, {
+      sanitize: (value) => this.encryption.sanitizeForLogs(value),
+    });
   }
 
   async markMessageAsRead(input: {
@@ -446,29 +380,6 @@ export class MetaCloudWhatsAppProvider implements MetaWhatsAppProvider {
       return true;
     } catch (error: any) {
       this.handleAxiosError(error, 'Failed to mark WhatsApp message as read');
-    }
-  }
-
-  private mapMessageType(type: string): WhatsAppMessageType {
-    switch (type) {
-      case 'text':
-        return WhatsAppMessageType.TEXT;
-      case 'image':
-        return WhatsAppMessageType.IMAGE;
-      case 'document':
-        return WhatsAppMessageType.DOCUMENT;
-      case 'audio':
-        return WhatsAppMessageType.AUDIO;
-      case 'video':
-        return WhatsAppMessageType.VIDEO;
-      case 'sticker':
-        return WhatsAppMessageType.STICKER;
-      case 'location':
-        return WhatsAppMessageType.LOCATION;
-      case 'contacts':
-        return WhatsAppMessageType.CONTACTS;
-      default:
-        return WhatsAppMessageType.UNKNOWN;
     }
   }
 

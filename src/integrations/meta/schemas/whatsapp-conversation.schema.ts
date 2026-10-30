@@ -33,6 +33,10 @@ export class WhatsAppConversation {
 
   @Prop({ type: String })
   lastMessagePreview?: string;
+
+  /** Unread inbound messages awaiting agent attention. */
+  @Prop({ type: Number, default: 0, min: 0 })
+  unreadCount?: number;
 }
 
 export const WhatsAppConversationSchema = SchemaFactory.createForClass(

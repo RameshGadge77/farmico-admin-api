@@ -2,15 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes, randomUUID } from 'crypto';
 import {
-  META_MESSAGE_STATUS_MAP,
   WhatsAppMessageStatus,
-  WhatsAppMessageType,
   WhatsAppTemplateStatus,
 } from '../constants/meta.constants';
 import {
   MetaBusinessInfo,
   MetaOAuthExchangeResult,
-  MetaParsedInboundMessage,
   MetaPhoneNumberInfo,
   MetaSendTemplateResult,
   MetaSendTextResult,
@@ -21,6 +18,8 @@ import {
   MetaWebhookVerificationResult,
   MetaWhatsAppProvider,
 } from '../interfaces/meta-whatsapp.provider';
+import { resolveWebhookVerifyToken } from '../utils/meta-config.util';
+import { parseWhatsAppWebhookPayload } from '../utils/webhook-payload.parser';
 
 /**
  * Simulated Meta WhatsApp Cloud API for local/dev use.
@@ -190,7 +189,7 @@ export class MockMetaWhatsAppProvider implements MetaWhatsAppProvider {
     input: MetaWebhookVerificationInput,
   ): MetaWebhookVerificationResult {
     const expected =
-      this.configService.get<string>('META_WEBHOOK_VERIFY_TOKEN') ||
+      resolveWebhookVerifyToken(this.configService) ||
       'farmico-meta-webhook-verify';
 
     if (input.mode === 'subscribe' && input.verifyToken === expected) {
@@ -209,79 +208,9 @@ export class MockMetaWhatsAppProvider implements MetaWhatsAppProvider {
   }
 
   processWebhookEvent(payload: Record<string, unknown>): MetaWebhookProcessResult {
-    const inboundMessages: MetaParsedInboundMessage[] = [];
-    const statusUpdates: MetaWebhookProcessResult['statusUpdates'] = [];
-
-    const entry = Array.isArray(payload.entry) ? payload.entry : [];
-    for (const item of entry as any[]) {
-      const changes = Array.isArray(item?.changes) ? item.changes : [];
-      for (const change of changes) {
-        const value = change?.value || {};
-        const phoneNumberId = value?.metadata?.phone_number_id
-          ? String(value.metadata.phone_number_id)
-          : 'mock_phone_3001';
-
-        const contacts = Array.isArray(value.contacts) ? value.contacts : [];
-        const contactName = contacts[0]?.profile?.name
-          ? String(contacts[0].profile.name)
-          : undefined;
-
-        for (const msg of Array.isArray(value.messages) ? value.messages : []) {
-          const type = String(msg.type || 'text').toLowerCase();
-          inboundMessages.push({
-            wamid: String(msg.id || `wamid.mock.in.${randomUUID()}`),
-            phoneNumberId,
-            customerPhoneNumber: String(msg.from || ''),
-            customerName: contactName,
-            messageType:
-              type === 'text'
-                ? WhatsAppMessageType.TEXT
-                : type === 'image'
-                  ? WhatsAppMessageType.IMAGE
-                  : WhatsAppMessageType.UNKNOWN,
-            text: msg.text?.body ? String(msg.text.body) : undefined,
-            timestamp: new Date(
-              Number(msg.timestamp || Date.now() / 1000) * 1000,
-            ),
-            media: msg.image
-              ? {
-                  id: msg.image.id,
-                  mimeType: msg.image.mime_type,
-                  sha256: msg.image.sha256,
-                  caption: msg.image.caption,
-                }
-              : undefined,
-            raw: { id: msg.id, type: msg.type },
-          });
-        }
-
-        for (const st of Array.isArray(value.statuses) ? value.statuses : []) {
-          const mapped =
-            META_MESSAGE_STATUS_MAP[String(st.status || '').toLowerCase()] ||
-            WhatsAppMessageStatus.SENT;
-          statusUpdates.push({
-            wamid: String(st.id),
-            status: mapped,
-            timestamp: new Date(
-              Number(st.timestamp || Date.now() / 1000) * 1000,
-            ),
-            recipientId: st.recipient_id
-              ? String(st.recipient_id)
-              : undefined,
-            errors: Array.isArray(st.errors)
-              ? st.errors.map((e: any) => ({
-                  code: e.code,
-                  title: e.title,
-                  message: e.message,
-                }))
-              : undefined,
-            raw: { id: st.id, status: st.status },
-          });
-        }
-      }
-    }
-
-    return { inboundMessages, statusUpdates };
+    return parseWhatsAppWebhookPayload(payload, {
+      defaultPhoneNumberId: 'mock_phone_3001',
+    });
   }
 
   async markMessageAsRead(): Promise<boolean> {

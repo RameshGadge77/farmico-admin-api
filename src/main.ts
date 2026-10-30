@@ -15,6 +15,8 @@ async function bootstrap() {
   }
 
   const app = await NestFactory.create(AppModule, {
+    // Preserve exact request bytes for Meta X-Hub-Signature-256 verification.
+    rawBody: true,
     bodyParser: true,
     logger: ['error', 'warn'],
   });
@@ -46,6 +48,7 @@ async function bootstrap() {
       'Accept',
       'Origin',
       'X-Requested-With',
+      'X-Hub-Signature-256',
     ],
     exposedHeaders: ['Content-Disposition'],
     credentials: true, // keep true if using cookies / auth headers

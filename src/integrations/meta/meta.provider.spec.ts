@@ -154,6 +154,37 @@ describe('MockMetaWhatsAppProvider', () => {
       WhatsAppMessageStatus.DELIVERED,
     );
   });
+
+  it('parses interactive replies via shared webhook parser', () => {
+    const parsed = provider.processWebhookEvent({
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: 'mock_phone_3001' },
+                messages: [
+                  {
+                    from: '919876543210',
+                    id: 'wamid.mock.interactive.1',
+                    timestamp: '1710000000',
+                    type: 'interactive',
+                    interactive: {
+                      type: 'list_reply',
+                      list_reply: { id: 'opt_1', title: 'Option 1' },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(parsed.inboundMessages[0].messageType).toBe(
+      WhatsAppMessageType.INTERACTIVE,
+    );
+  });
 });
 
 describe('MetaCloudWhatsAppProvider webhook signature', () => {

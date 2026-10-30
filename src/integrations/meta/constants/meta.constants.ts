@@ -48,6 +48,7 @@ export enum WhatsAppMessageType {
   STICKER = 'STICKER',
   LOCATION = 'LOCATION',
   CONTACTS = 'CONTACTS',
+  INTERACTIVE = 'INTERACTIVE',
   UNKNOWN = 'UNKNOWN',
 }
 

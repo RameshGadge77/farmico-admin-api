@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import {
@@ -15,6 +16,8 @@ import {
   WhatsAppMessage,
   WhatsAppMessageDocument,
 } from '../schemas/whatsapp-message.schema';
+import { shouldEnforceWebhookSignature } from '../utils/meta-config.util';
+import { shouldApplyMessageStatus } from '../utils/message-status.util';
 import { CredentialEncryptionService } from './credential-encryption.service';
 import { WhatsAppService } from './whatsapp.service';
 
@@ -27,6 +30,7 @@ export class WhatsAppWebhookService {
     private readonly provider: MetaWhatsAppProvider,
     private readonly whatsappService: WhatsAppService,
     private readonly encryption: CredentialEncryptionService,
+    private readonly configService: ConfigService,
     @InjectModel(WhatsAppMessage.name)
     private readonly messageModel: Model<WhatsAppMessageDocument>,
   ) {}
@@ -50,12 +54,24 @@ export class WhatsAppWebhookService {
   }
 
   assertSignature(rawBody: Buffer | string | undefined, signature?: string) {
-    if (this.provider.isMock()) {
+    if (
+      !shouldEnforceWebhookSignature(
+        this.configService,
+        this.provider.isMock(),
+      )
+    ) {
       return;
     }
+
+    if (!rawBody || (Buffer.isBuffer(rawBody) && rawBody.length === 0)) {
+      throw new MetaWebhookValidationException(
+        'Missing raw request body for webhook signature verification',
+      );
+    }
+
     if (
       !this.provider.verifyWebhookSignature ||
-      !this.provider.verifyWebhookSignature(rawBody || '', signature)
+      !this.provider.verifyWebhookSignature(rawBody, signature)
     ) {
       throw new MetaWebhookValidationException('Invalid webhook signature');
     }
@@ -64,12 +80,12 @@ export class WhatsAppWebhookService {
   async handleEvent(payload: Record<string, unknown>) {
     const safePayload = this.encryption.sanitizeForLogs(payload || {});
     this.logger.log(
-      `Processing Meta webhook mock=${this.provider.isMock()} keys=${Object.keys(safePayload).join(',')}`,
+      `Processing WhatsApp webhook mock=${this.provider.isMock()} keys=${Object.keys(safePayload).join(',')}`,
     );
 
     const parsed = this.provider.processWebhookEvent(payload || {});
-    const inboundResults = [];
-    const statusResults = [];
+    const inboundResults: Array<Record<string, unknown>> = [];
+    const statusResults: Array<Record<string, unknown>> = [];
 
     for (const inbound of parsed.inboundMessages) {
       try {
@@ -92,6 +108,15 @@ export class WhatsAppWebhookService {
           },
         );
 
+        const previewSource =
+          inbound.text ||
+          inbound.media?.caption ||
+          inbound.media?.filename ||
+          (inbound.messageType === 'LOCATION' ? '[location]' : '') ||
+          (inbound.messageType === 'CONTACTS' ? '[contacts]' : '') ||
+          (inbound.messageType === 'INTERACTIVE' ? '[interactive]' : '') ||
+          `[${String(inbound.messageType || 'media').toLowerCase()}]`;
+
         const message = await this.messageModel.create({
           conversationId: conversation._id,
           wamid: inbound.wamid,
@@ -99,7 +124,17 @@ export class WhatsAppWebhookService {
           messageType: inbound.messageType,
           text: inbound.text,
           media: inbound.media,
+          location: inbound.location,
+          contacts: inbound.contacts,
+          interactive: inbound.interactive,
           status: WhatsAppMessageStatus.RECEIVED,
+          statusUpdatedAt: inbound.timestamp,
+          statusHistory: [
+            {
+              status: WhatsAppMessageStatus.RECEIVED,
+              at: inbound.timestamp,
+            },
+          ],
           timestamp: inbound.timestamp,
           phoneNumberId: inbound.phoneNumberId,
           customerPhoneNumber: inbound.customerPhoneNumber,
@@ -107,10 +142,8 @@ export class WhatsAppWebhookService {
         });
 
         conversation.lastMessageAt = message.timestamp;
-        conversation.lastMessagePreview = (inbound.text || '[media]').slice(
-          0,
-          120,
-        );
+        conversation.lastMessagePreview = String(previewSource).slice(0, 120);
+        conversation.unreadCount = (conversation.unreadCount || 0) + 1;
         if (inbound.customerName) {
           conversation.customerName = inbound.customerName;
         }
@@ -121,12 +154,21 @@ export class WhatsAppWebhookService {
           duplicate: false,
           message: this.whatsappService.toSafeMessage(message),
         });
-      } catch (error: any) {
-        if (error?.code === 11000) {
+      } catch (error: unknown) {
+        const mongoError = error as { code?: number };
+        if (mongoError?.code === 11000) {
           inboundResults.push({ wamid: inbound.wamid, duplicate: true });
           continue;
         }
-        throw error;
+        this.logger.error(
+          `Failed to persist inbound WhatsApp message wamid=${inbound.wamid}`,
+        );
+        // Continue processing remaining events so Meta does not retry the whole batch unnecessarily.
+        inboundResults.push({
+          wamid: inbound.wamid,
+          duplicate: false,
+          error: 'persist_failed',
+        });
       }
     }
 
@@ -141,12 +183,48 @@ export class WhatsAppWebhookService {
         continue;
       }
 
+      const alreadyApplied = (message.statusHistory || []).some(
+        (entry) =>
+          entry.status === update.status &&
+          entry.at?.getTime?.() === update.timestamp.getTime(),
+      );
+      if (alreadyApplied || message.status === update.status) {
+        statusResults.push({
+          wamid: update.wamid,
+          updated: false,
+          duplicate: true,
+          status: message.status,
+        });
+        continue;
+      }
+
+      if (!shouldApplyMessageStatus(message.status, update.status)) {
+        statusResults.push({
+          wamid: update.wamid,
+          updated: false,
+          reason: 'out_of_order',
+          status: message.status,
+          ignoredStatus: update.status,
+        });
+        continue;
+      }
+
       message.status = update.status;
+      message.statusUpdatedAt = update.timestamp;
       if (update.errors?.length) {
         message.errorCode = String(update.errors[0].code ?? '');
         message.errorMessage =
           update.errors[0].message || update.errors[0].title || 'failed';
       }
+      message.statusHistory = [
+        ...(message.statusHistory || []),
+        {
+          status: update.status,
+          at: update.timestamp,
+          errorCode: message.errorCode,
+          errorMessage: message.errorMessage,
+        },
+      ];
       await message.save();
 
       statusResults.push({
@@ -172,8 +250,22 @@ export class WhatsAppWebhookService {
     text?: string;
     phoneNumberId?: string;
     customerName?: string;
+    type?: string;
+    message?: Record<string, unknown>;
   }) {
     const wamid = `wamid.mock.in.${Date.now()}`;
+    const type = input.type || 'text';
+    const baseMessage: Record<string, unknown> = {
+      from: (input.from || '919876543210').replace(/\D/g, ''),
+      id: wamid,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      type,
+      ...(input.message || {}),
+    };
+    if (type === 'text' && !baseMessage.text) {
+      baseMessage.text = { body: input.text || 'Hello from mock webhook' };
+    }
+
     return {
       object: 'whatsapp_business_account',
       entry: [
@@ -194,15 +286,7 @@ export class WhatsAppWebhookService {
                     wa_id: (input.from || '919876543210').replace(/\D/g, ''),
                   },
                 ],
-                messages: [
-                  {
-                    from: (input.from || '919876543210').replace(/\D/g, ''),
-                    id: wamid,
-                    timestamp: String(Math.floor(Date.now() / 1000)),
-                    type: 'text',
-                    text: { body: input.text || 'Hello from mock webhook' },
-                  },
-                ],
+                messages: [baseMessage],
               },
             },
           ],

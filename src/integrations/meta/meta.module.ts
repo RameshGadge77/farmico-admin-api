@@ -38,11 +38,15 @@ import { MetaOAuthService } from './services/meta-oauth.service';
 import { WhatsAppService } from './services/whatsapp.service';
 import { WhatsAppTemplateService } from './services/whatsapp-template.service';
 import { WhatsAppWebhookService } from './services/whatsapp-webhook.service';
+import { resolveWhatsAppProviderMode } from './utils/meta-config.util';
 
 @Module({
   imports: [
     ConfigModule,
-    HttpModule,
+    HttpModule.register({
+      timeout: 25_000,
+      maxRedirects: 3,
+    }),
     MongooseModule.forFeature([
       { name: MetaConnection.name, schema: MetaConnectionSchema },
       {
@@ -77,10 +81,9 @@ import { WhatsAppWebhookService } from './services/whatsapp-webhook.service';
         mockProvider: MockMetaWhatsAppProvider,
         cloudProvider: MetaCloudWhatsAppProvider,
       ) => {
-        const mockMode =
-          String(config.get('META_MOCK_MODE') ?? 'true').toLowerCase() !==
-          'false';
-        return mockMode ? mockProvider : cloudProvider;
+        return resolveWhatsAppProviderMode(config) === 'meta'
+          ? cloudProvider
+          : mockProvider;
       },
     },
     MetaOAuthService,

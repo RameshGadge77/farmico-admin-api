@@ -40,6 +40,7 @@ export class WhatsAppMessage {
       mimeType: String,
       sha256: String,
       caption: String,
+      filename: String,
     },
     _id: false,
   })
@@ -48,6 +49,33 @@ export class WhatsAppMessage {
     mimeType?: string;
     sha256?: string;
     caption?: string;
+    filename?: string;
+  };
+
+  @Prop({
+    type: {
+      latitude: Number,
+      longitude: Number,
+      name: String,
+      address: String,
+    },
+    _id: false,
+  })
+  location?: {
+    latitude: number;
+    longitude: number;
+    name?: string;
+    address?: string;
+  };
+
+  @Prop({ type: [Object], default: undefined })
+  contacts?: Record<string, unknown>[];
+
+  @Prop({ type: Object })
+  interactive?: {
+    type?: string;
+    buttonReply?: { id?: string; title?: string };
+    listReply?: { id?: string; title?: string; description?: string };
   };
 
   @Prop({
@@ -56,6 +84,31 @@ export class WhatsAppMessage {
     default: WhatsAppMessageStatus.QUEUED,
   })
   status: WhatsAppMessageStatus;
+
+  @Prop({ type: Date })
+  statusUpdatedAt?: Date;
+
+  @Prop({
+    type: [
+      {
+        status: {
+          type: String,
+          enum: Object.values(WhatsAppMessageStatus),
+        },
+        at: Date,
+        errorCode: String,
+        errorMessage: String,
+      },
+    ],
+    default: [],
+    _id: false,
+  })
+  statusHistory?: Array<{
+    status: WhatsAppMessageStatus;
+    at: Date;
+    errorCode?: string;
+    errorMessage?: string;
+  }>;
 
   @Prop({ type: Date, required: true })
   timestamp: Date;
@@ -82,3 +135,5 @@ export const WhatsAppMessageSchema =
 
 WhatsAppMessageSchema.index({ conversationId: 1, createdAt: -1 });
 WhatsAppMessageSchema.index({ status: 1 });
+/** Composite uniqueness support for status event idempotency lookups. */
+WhatsAppMessageSchema.index({ wamid: 1, status: 1 });

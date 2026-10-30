@@ -77,6 +77,19 @@ export type MetaParsedInboundMessage = {
     mimeType?: string;
     sha256?: string;
     caption?: string;
+    filename?: string;
+  };
+  location?: {
+    latitude: number;
+    longitude: number;
+    name?: string;
+    address?: string;
+  };
+  contacts?: Record<string, unknown>[];
+  interactive?: {
+    type?: string;
+    buttonReply?: { id?: string; title?: string };
+    listReply?: { id?: string; title?: string; description?: string };
   };
   raw?: Record<string, unknown>;
 };

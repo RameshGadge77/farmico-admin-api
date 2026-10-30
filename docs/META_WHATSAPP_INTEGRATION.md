@@ -83,10 +83,13 @@ curl -X POST "$API/integrations/whatsapp/dev/simulate-webhook" \
   -d '{"statusWamid":"wamid.mock....","status":"delivered"}'
 ```
 
-Public Meta webhook endpoints (for later real registration):
+Public Meta webhook endpoints:
 
-- `GET /webhooks/meta/whatsapp` — verification challenge
-- `POST /webhooks/meta/whatsapp` — events
+- `GET /webhooks/whatsapp` — verification challenge (plain text)
+- `POST /webhooks/whatsapp` — events (`X-Hub-Signature-256` verified in real mode)
+- Legacy aliases: `/webhooks/meta/whatsapp`
+
+See `docs/whatsapp-webhook-setup.md` for Meta Dashboard configuration, sample payloads, and production checklist.
 
 ## 6. OAuth flow (real mode later)
 
