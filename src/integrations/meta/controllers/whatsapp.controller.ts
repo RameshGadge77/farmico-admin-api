@@ -47,6 +47,10 @@ export class WhatsAppController {
   async connect(@Body() body: ConnectWhatsAppDto, @Req() req: any) {
     const owner = this.ownerFromReq(req);
 
+    if (body.useEnvToken) {
+      return this.oauthService.connectFromConfiguredToken(owner);
+    }
+
     if (body.mockConnect || (!body.code && this.oauthService.isMockMode())) {
       return this.oauthService.mockConnect(owner);
     }

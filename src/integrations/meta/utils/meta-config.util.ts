@@ -58,6 +58,24 @@ export function resolveAppId(config: ConfigService): string | undefined {
   return metaConfigGet(config, ['META_APP_ID', 'WHATSAPP_APP_ID']);
 }
 
+export function resolveConfiguredAccessToken(
+  config: ConfigService,
+): string | undefined {
+  return metaConfigGet(config, ['WHATSAPP_ACCESS_TOKEN', 'META_ACCESS_TOKEN']);
+}
+
+export function resolveConfiguredPhoneNumberId(
+  config: ConfigService,
+): string | undefined {
+  return metaConfigGet(config, ['WHATSAPP_PHONE_NUMBER_ID']);
+}
+
+export function resolveConfiguredWabaId(
+  config: ConfigService,
+): string | undefined {
+  return metaConfigGet(config, ['WHATSAPP_BUSINESS_ACCOUNT_ID']);
+}
+
 /**
  * Signature validation:
  * - mock provider: never required

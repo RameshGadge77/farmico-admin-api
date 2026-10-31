@@ -26,6 +26,11 @@ import {
   WhatsAppPhoneNumber,
   WhatsAppPhoneNumberDocument,
 } from '../schemas/whatsapp-phone-number.schema';
+import {
+  resolveConfiguredAccessToken,
+  resolveConfiguredPhoneNumberId,
+  resolveConfiguredWabaId,
+} from '../utils/meta-config.util';
 import { CredentialEncryptionService } from './credential-encryption.service';
 
 type OwnerContext = {
@@ -141,6 +146,31 @@ export class MetaOAuthService {
     });
   }
 
+  /**
+   * Real Meta testing path: use WHATSAPP_ACCESS_TOKEN / META_ACCESS_TOKEN from env
+   * (typically a System User / permanent token) and sync WABA + phones.
+   */
+  async connectFromConfiguredToken(owner: OwnerContext) {
+    if (this.provider.isMock()) {
+      throw new MetaInvalidCredentialsException(
+        'useEnvToken requires WHATSAPP_PROVIDER=meta (real mode)',
+      );
+    }
+
+    const accessToken = resolveConfiguredAccessToken(this.configService);
+    if (!accessToken) {
+      throw new MetaInvalidCredentialsException(
+        'Set WHATSAPP_ACCESS_TOKEN (or META_ACCESS_TOKEN) in the environment first',
+      );
+    }
+
+    return this.saveConnectionArtifacts(accessToken, {
+      owner,
+      scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'],
+      simulated: false,
+    });
+  }
+
   private async saveConnectionArtifacts(
     accessToken: string,
     opts: {
@@ -150,7 +180,15 @@ export class MetaOAuthService {
       simulated?: boolean;
     },
   ) {
-    const business = await this.provider.getBusinessInformation(accessToken);
+    let business = await this.provider.getBusinessInformation(accessToken);
+    const configuredWabaId = resolveConfiguredWabaId(this.configService);
+    if (!business && configuredWabaId) {
+      business = {
+        businessId: configuredWabaId,
+        businessName: 'Configured WhatsApp Business Account',
+      };
+    }
+
     const encrypted = this.encryption.encrypt(accessToken);
 
     const connection = await this.connectionModel.findOneAndUpdate(
@@ -176,13 +214,27 @@ export class MetaOAuthService {
       { upsert: true, new: true },
     );
 
-    const wabas = await this.provider.getWhatsAppBusinessAccounts(
-      accessToken,
-      business?.businessId,
-    );
+    let wabas = business?.businessId
+      ? await this.provider.getWhatsAppBusinessAccounts(
+          accessToken,
+          business.businessId,
+        )
+      : [];
+
+    if (!wabas.length && configuredWabaId) {
+      wabas = [
+        {
+          wabaId: configuredWabaId,
+          name: 'Configured WABA',
+        },
+      ];
+    }
 
     const syncedWabas = [];
     const syncedPhones = [];
+    const configuredPhoneNumberId = resolveConfiguredPhoneNumberId(
+      this.configService,
+    );
 
     for (const waba of wabas) {
       const wabaDoc = await this.wabaModel.findOneAndUpdate(
@@ -201,10 +253,20 @@ export class MetaOAuthService {
       );
       syncedWabas.push(wabaDoc);
 
-      const phones = await this.provider.getPhoneNumbers(
+      let phones = await this.provider.getPhoneNumbers(
         accessToken,
         waba.wabaId,
       );
+      if (!phones.length && configuredPhoneNumberId) {
+        phones = [
+          {
+            phoneNumberId: configuredPhoneNumberId,
+            displayPhoneNumber: configuredPhoneNumberId,
+            verifiedName: 'Configured phone',
+          },
+        ];
+      }
+
       for (const [index, phone] of phones.entries()) {
         const phoneDoc = await this.phoneModel.findOneAndUpdate(
           { phoneNumberId: phone.phoneNumberId },
@@ -218,13 +280,32 @@ export class MetaOAuthService {
               codeVerificationStatus: phone.codeVerificationStatus,
               platformType: phone.platformType,
               status: WhatsAppEntityStatus.ACTIVE,
-              isDefault: index === 0,
+              isDefault:
+                index === 0 ||
+                phone.phoneNumberId === configuredPhoneNumberId,
             },
           },
           { upsert: true, new: true },
         );
         syncedPhones.push(phoneDoc);
       }
+    }
+
+    if (!syncedPhones.length && configuredPhoneNumberId) {
+      const phoneDoc = await this.phoneModel.findOneAndUpdate(
+        { phoneNumberId: configuredPhoneNumberId },
+        {
+          $set: {
+            wabaId: configuredWabaId || 'env',
+            displayPhoneNumber: configuredPhoneNumberId,
+            verifiedName: 'Configured phone',
+            status: WhatsAppEntityStatus.ACTIVE,
+            isDefault: true,
+          },
+        },
+        { upsert: true, new: true },
+      );
+      syncedPhones.push(phoneDoc);
     }
 
     this.logger.log(
@@ -254,18 +335,24 @@ export class MetaOAuthService {
   }
 
   async resolveAccessToken(connection: MetaConnectionDocument) {
-    if (!connection.accessTokenEncrypted) {
-      throw new MetaConnectionMissingException('Encrypted access token missing');
+    if (connection.accessTokenEncrypted) {
+      if (
+        connection.tokenExpiresAt &&
+        connection.tokenExpiresAt.getTime() < Date.now()
+      ) {
+        const envToken = resolveConfiguredAccessToken(this.configService);
+        if (envToken) return envToken;
+        connection.connectionStatus = MetaConnectionStatus.EXPIRED;
+        await connection.save();
+        throw new MetaTokenExpiredException();
+      }
+      return this.encryption.decrypt(connection.accessTokenEncrypted);
     }
-    if (
-      connection.tokenExpiresAt &&
-      connection.tokenExpiresAt.getTime() < Date.now()
-    ) {
-      connection.connectionStatus = MetaConnectionStatus.EXPIRED;
-      await connection.save();
-      throw new MetaTokenExpiredException();
-    }
-    return this.encryption.decrypt(connection.accessTokenEncrypted);
+
+    const envToken = resolveConfiguredAccessToken(this.configService);
+    if (envToken) return envToken;
+
+    throw new MetaConnectionMissingException('Encrypted access token missing');
   }
 
   async disconnect(owner: OwnerContext) {

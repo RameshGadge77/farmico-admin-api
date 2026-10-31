@@ -51,9 +51,21 @@ export class MetaWebhookController {
         ? (req.body as Record<string, unknown>)
         : {};
 
+    console.log('[WhatsApp webhook] POST received', {
+      hasSignature: Boolean(signature),
+      object: body?.object,
+      entries: Array.isArray(body?.entry) ? body.entry.length : 0,
+    });
+
     this.webhookService.assertSignature(rawBody, signature);
 
     // Always 200 to Meta once validated — duplicates are ignored internally.
-    return this.webhookService.handleEvent(body);
+    const result = await this.webhookService.handleEvent(body);
+    console.log('[WhatsApp webhook] processed', {
+      inbound: Array.isArray(result?.inbound) ? result.inbound.length : 0,
+      statuses: Array.isArray(result?.statuses) ? result.statuses.length : 0,
+      mockMode: result?.mockMode,
+    });
+    return result;
   }
 }

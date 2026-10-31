@@ -1,9 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
   META_WHATSAPP_PROVIDER,
   WhatsAppConversationStatus,
+  WhatsAppEntityStatus,
   WhatsAppMessageDirection,
   WhatsAppMessageStatus,
   WhatsAppMessageType,
@@ -26,6 +28,10 @@ import {
   WhatsAppPhoneNumber,
   WhatsAppPhoneNumberDocument,
 } from '../schemas/whatsapp-phone-number.schema';
+import {
+  resolveConfiguredPhoneNumberId,
+  resolveConfiguredWabaId,
+} from '../utils/meta-config.util';
 import { MetaOAuthService } from './meta-oauth.service';
 
 @Injectable()
@@ -36,6 +42,7 @@ export class WhatsAppService {
     @Inject(META_WHATSAPP_PROVIDER)
     private readonly provider: MetaWhatsAppProvider,
     private readonly oauthService: MetaOAuthService,
+    private readonly configService: ConfigService,
     @InjectModel(WhatsAppPhoneNumber.name)
     private readonly phoneModel: Model<WhatsAppPhoneNumberDocument>,
     @InjectModel(WhatsAppConversation.name)
@@ -226,13 +233,36 @@ export class WhatsAppService {
   }
 
   private async resolvePhoneNumber(phoneNumberId?: string) {
-    const phone = phoneNumberId
-      ? await this.phoneModel.findOne({ phoneNumberId })
-      : await this.phoneModel.findOne({ isDefault: true }) ||
+    const configuredPhoneNumberId = resolveConfiguredPhoneNumberId(
+      this.configService,
+    );
+    const targetId = phoneNumberId || configuredPhoneNumberId;
+
+    let phone = targetId
+      ? await this.phoneModel.findOne({ phoneNumberId: targetId })
+      : (await this.phoneModel.findOne({ isDefault: true })) ||
         (await this.phoneModel.findOne().sort({ createdAt: 1 }));
 
+    if (!phone && configuredPhoneNumberId) {
+      phone = await this.phoneModel.findOneAndUpdate(
+        { phoneNumberId: configuredPhoneNumberId },
+        {
+          $set: {
+            wabaId: resolveConfiguredWabaId(this.configService) || 'env',
+            displayPhoneNumber: configuredPhoneNumberId,
+            verifiedName: 'Configured phone',
+            status: WhatsAppEntityStatus.ACTIVE,
+            isDefault: true,
+          },
+        },
+        { upsert: true, new: true },
+      );
+    }
+
     if (!phone) {
-      throw new WhatsAppPhoneNumberMissingException();
+      throw new WhatsAppPhoneNumberMissingException(
+        'No WhatsApp phone number found. Set WHATSAPP_PHONE_NUMBER_ID or connect Meta first.',
+      );
     }
     return phone;
   }

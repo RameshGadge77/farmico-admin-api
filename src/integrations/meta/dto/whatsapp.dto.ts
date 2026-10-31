@@ -58,6 +58,15 @@ export class ConnectWhatsAppDto {
   @IsBoolean()
   @Transform(({ value }) => value === true || value === 'true' || value === 1)
   mockConnect?: boolean;
+
+  /**
+   * Real mode: persist WHATSAPP_ACCESS_TOKEN / META_ACCESS_TOKEN from env,
+   * sync WABA + phone numbers from Meta Graph, and mark connection active.
+   */
+  @IsOptional()
+  @IsBoolean()
+  @Transform(({ value }) => value === true || value === 'true' || value === 1)
+  useEnvToken?: boolean;
 }
 
 export class SimulateIncomingWebhookDto {

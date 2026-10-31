@@ -149,6 +149,13 @@ export class WhatsAppWebhookService {
         }
         await conversation.save();
 
+        console.log('[WhatsApp webhook] inbound message saved', {
+          wamid: inbound.wamid,
+          from: inbound.customerPhoneNumber,
+          type: inbound.messageType,
+          textPreview: inbound.text ? String(inbound.text).slice(0, 80) : undefined,
+        });
+
         inboundResults.push({
           wamid: inbound.wamid,
           duplicate: false,

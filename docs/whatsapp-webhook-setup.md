@@ -57,7 +57,16 @@ Notes:
 - Never commit real tokens/secrets.
 - Mock mode works without Meta credentials.
 - `WHATSAPP_*` keys alias the existing `META_*` keys where applicable.
-- Outbound sending still uses the encrypted token stored after OAuth/connect; `WHATSAPP_ACCESS_TOKEN` is reserved for future/system-user helpers and documentation parity.
+- For real testing with a System User token, set `WHATSAPP_ACCESS_TOKEN` (+ phone/WABA IDs), switch `WHATSAPP_PROVIDER=meta`, then call:
+
+```bash
+curl -X POST "$API/integrations/whatsapp/connect" \
+  -H "Authorization: Bearer $ADMIN_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"useEnvToken":true}'
+```
+
+That encrypts the env token into Mongo and syncs WABA/phone records from Graph (with env ID fallbacks).
 
 ## Local testing (mock)
 
