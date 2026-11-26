@@ -26,6 +26,11 @@ export class LoginUserDto {
   @IsString()
   @IsOptional()
   password?: string;
+
+  /** Required for OTP login; verified server-side against the pending login OTP. */
+  @IsString()
+  @IsOptional()
+  otp?: string;
 }
 
 export class GoogleAuthDto {

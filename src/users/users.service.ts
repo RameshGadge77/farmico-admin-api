@@ -55,9 +55,19 @@ import { Receipt } from '../receipts/schemas/receipt.schema';
 import { Watchlist } from '../schemas/watchlist.schema';
 import { SellerInventory } from '../products/schemas/seller-inventory.schema';
 
+type PendingOtp = {
+  code: string;
+  expiresAt: number;
+  purpose: string;
+};
+
 @Injectable()
 export class UsersService {
   private transporter: nodemailer.Transporter;
+  /** In-memory OTP store. Key: `${purpose}:${type}:${normalizedTarget}` */
+  private readonly pendingOtps = new Map<string, PendingOtp>();
+  private readonly otpTtlMs = 5 * 60 * 1000;
+
   constructor(
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(Aadhaar.name) private aadhaarModel: Model<Aadhaar>,
@@ -793,9 +803,9 @@ export class UsersService {
     userId: string,
     dto: {
       otp: string;
-      actualOtp: string;
-      target: string;
-      type: 'email' | 'phone';
+      actualOtp?: string;
+      target?: string;
+      type?: 'email' | 'phone';
     },
   ) {
     if (!Types.ObjectId.isValid(userId)) {
@@ -809,20 +819,34 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const normalizedTarget =
-      dto.type === 'email'
-        ? dto.target.trim().toLowerCase()
-        : dto.target.trim();
+    const type: 'email' | 'phone' =
+      dto.type || (user.phone?.trim() ? 'phone' : 'email');
     const userTarget =
-      dto.type === 'email' ? user.email?.toLowerCase() : user.phone?.trim();
+      type === 'email' ? user.email?.toLowerCase() : user.phone?.trim();
 
-    if (!userTarget || userTarget !== normalizedTarget) {
+    if (!userTarget) {
       throw new BadRequestException(
-        'Verification target does not match your account',
+        'Your account does not have an email or phone number for verification',
       );
     }
 
-    await this.verifyOtp(normalizedTarget, dto.otp, dto.type, dto.actualOtp);
+    if (dto.target?.trim()) {
+      const normalizedTarget =
+        type === 'email' ? dto.target.trim().toLowerCase() : dto.target.trim();
+      if (userTarget !== normalizedTarget) {
+        throw new BadRequestException(
+          'Verification target does not match your account',
+        );
+      }
+    }
+
+    await this.verifyOtp(
+      userTarget,
+      dto.otp,
+      type,
+      dto.actualOtp,
+      'account-delete',
+    );
 
     const [
       cancelledOrders,
@@ -926,7 +950,7 @@ export class UsersService {
     }
 
     const otp = this.generateOtp(6);
-    console.log(`Generated account deletion OTP for ${type} ${target}: ${otp}`);
+    this.storeOtp(target, type, otp, 'account-delete');
 
     if (type === 'email') {
       await this.transporter.sendMail({
@@ -941,11 +965,11 @@ export class UsersService {
 
     return {
       success: true,
-      otp,
       type,
       target,
       maskedTarget: this.maskContact(target, type),
       message: `Verification code sent to ${this.maskContact(target, type)}`,
+      ...this.maybeExposeOtp(otp),
     };
   }
 
@@ -1251,15 +1275,66 @@ export class UsersService {
   //   }
   // }
 
+  private otpKey(
+    target: string,
+    type: 'email' | 'phone',
+    purpose: string,
+  ): string {
+    const normalized =
+      type === 'email' ? target.trim().toLowerCase() : target.trim();
+    return `${purpose}:${type}:${normalized}`;
+  }
+
+  private storeOtp(
+    target: string,
+    type: 'email' | 'phone',
+    code: string,
+    purpose: string,
+  ): void {
+    this.pendingOtps.set(this.otpKey(target, type, purpose), {
+      code,
+      expiresAt: Date.now() + this.otpTtlMs,
+      purpose,
+    });
+  }
+
+  private consumeOtp(
+    target: string,
+    type: 'email' | 'phone',
+    code: string,
+    purpose: string,
+  ): boolean {
+    const key = this.otpKey(target, type, purpose);
+    const pending = this.pendingOtps.get(key);
+    if (!pending) {
+      return false;
+    }
+    if (Date.now() > pending.expiresAt) {
+      this.pendingOtps.delete(key);
+      return false;
+    }
+    if (pending.code !== code) {
+      return false;
+    }
+    this.pendingOtps.delete(key);
+    return true;
+  }
+
+  /** Only expose OTP in API responses when explicitly enabled (local/dev). */
+  private maybeExposeOtp(otp: string): { otp?: string } {
+    const expose =
+      typeof process.env.EXPOSE_OTP === 'string' &&
+      ['true', '1', 'yes'].includes(process.env.EXPOSE_OTP.trim().toLowerCase());
+    return expose ? { otp } : {};
+  }
+
   private async sendPhoneOtpViaMsg91(
     target: string,
     otp: string,
   ): Promise<void> {
-    console.log('📨 sendPhoneOtpViaMsg91 called with:', { target, otp });
     const authKey = process.env.MSG91_AUTH_KEY;
     const templateId = process.env.MSG91_TEMPLATE_ID;
     const senderId = process.env.MSG91_SENDER_ID;
-    console.log({ authKey, templateId, senderId });
 
     if (!authKey) {
       throw new Error('MSG91_AUTH_KEY is not configured');
@@ -1310,11 +1385,7 @@ export class UsersService {
 
   // send OTP (email or phone)
   async sendOtp(target: string, type: 'email' | 'phone') {
-    console.log('📨 sendOtp called with:', { target, type });
-
-    // Validate target is not empty
     if (!target || target.trim() === '') {
-      console.error('❌ Empty target provided to sendOtp');
       throw new Error('Target email/phone cannot be empty');
     }
 
@@ -1329,65 +1400,46 @@ export class UsersService {
     }
 
     const otp = this.generateOtp(6);
-    console.log(`Generated OTP for ${type} ${target}: ${otp}`);
+    this.storeOtp(target, type, otp, 'signup');
 
     if (type === 'email') {
-      console.log('📧 Sending email to:', target);
-      console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
-        // from: process.env.EMAIL_USER,
         from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
       });
-      console.log(`OTP sent to email: ${target}`);
     } else if (type === 'phone') {
       await this.sendPhoneOtpViaMsg91(target, otp);
-      console.log(`OTP sent to phone: ${target}`);
     }
 
-    // For demo/testing: return OTP (remove in production)
-    return { success: true, otp };
+    return { success: true, ...this.maybeExposeOtp(otp) };
   }
 
   async sendOtpForgotPassword(target: string, type: 'email' | 'phone') {
-    console.log('📨 sendOtpForgotPassword called with:', { target, type });
-
-    // Validate target is not empty
     if (!target || target.trim() === '') {
-      console.error('❌ Empty target provided to sendOtpForgotPassword');
       throw new Error('Target email/phone cannot be empty');
     }
 
     const otp = this.generateOtp(6);
-    console.log(`Generated OTP for ${type} ${target}: ${otp}`);
+    this.storeOtp(target, type, otp, 'forgot-password');
 
     if (type === 'email') {
-      console.log('📧 Sending forgot password email to:', target);
-      console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
-        // from: process.env.EMAIL_USER,
         from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
       });
-      console.log(`OTP sent to email: ${target}`);
     } else if (type === 'phone') {
       await this.sendPhoneOtpViaMsg91(target, otp);
-      console.log(`OTP sent to phone: ${target}`);
     }
 
-    // For demo/testing: return OTP (remove in production)
-    return { success: true, otp };
+    return { success: true, ...this.maybeExposeOtp(otp) };
   }
 
   async sendLoginOtp(target: string, type: 'email' | 'phone') {
-    console.log('📨 sendLoginOtp called with:', { target, type });
-
     if (!target || target.trim() === '') {
-      console.error('❌ Empty target provided to sendLoginOtp');
       throw new Error('Target email/phone cannot be empty');
     }
 
@@ -1402,23 +1454,20 @@ export class UsersService {
     }
 
     const otp = this.generateOtp(6);
-    console.log(`Generated login OTP for ${type} ${target}: ${otp}`);
+    this.storeOtp(target, type, otp, 'login');
 
     if (type === 'email') {
       await this.transporter.sendMail({
-        // from: process.env.EMAIL_USER,
         from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your Login OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
       });
-      console.log(`Login OTP sent to email: ${target}`);
     } else if (type === 'phone') {
       await this.sendPhoneOtpViaMsg91(target, otp);
-      console.log(`Login OTP sent to phone: ${target}`);
     }
 
-    return { success: true, otp };
+    return { success: true, ...this.maybeExposeOtp(otp) };
   }
 
   async checkUserExists(target: string, type: 'email' | 'phone') {
@@ -1477,30 +1526,44 @@ export class UsersService {
   //   return { success: true, otp, userExists: true };
   // }
 
-  async sendOtpForReceipt(target: string, type = 'phone') {
+  async sendOtpForReceipt(target: string, type: 'email' | 'phone' = 'phone') {
     const otp = this.generateOtp(6);
-    console.log('sending otp to ', target);
+    this.storeOtp(target, type, otp, 'receipt');
     await this.sendPhoneOtpViaMsg91(target, otp);
-    console.log('otp sent to ', target);
-    console.log('OTP:', otp);
-    return otp;
+    // Receipt flows historically returned the code; keep only when EXPOSE_OTP is on.
+    return this.maybeExposeOtp(otp).otp ?? true;
   }
 
-  // verify OTP (for demo, compare with passed value)
+  /**
+   * Verifies OTP against the server-side store.
+   * `actualOtp` from the client is ignored unless EXPOSE_OTP is enabled and no
+   * server OTP exists (local/dev fallback only).
+   */
   async verifyOtp(
     target: string,
     otp: string,
     type: 'email' | 'phone',
-    actualOtp: string,
+    actualOtp?: string,
+    purpose:
+      | 'signup'
+      | 'login'
+      | 'forgot-password'
+      | 'account-delete'
+      | 'receipt' = 'signup',
   ) {
-    console.log(`Verifying OTP for ${type} ${target}: ${otp}`);
-    if (otp === actualOtp) {
-      console.log('OTP verification successful');
+    if (this.consumeOtp(target, type, otp, purpose)) {
       return { success: true };
-    } else {
-      console.log('OTP verification failed');
-      throw new BadRequestException('Invalid OTP');
     }
+
+    const expose =
+      typeof process.env.EXPOSE_OTP === 'string' &&
+      ['true', '1', 'yes'].includes(process.env.EXPOSE_OTP.trim().toLowerCase());
+
+    if (expose && actualOtp && otp === actualOtp) {
+      return { success: true };
+    }
+
+    throw new BadRequestException('Invalid or expired OTP');
   }
 
   /**
@@ -1570,11 +1633,20 @@ export class UsersService {
     }
   }
 
-  async loginUser(data: LoginUserDto) {
-    console.log({ data });
-    const user = await this.userModel.findOne({
-      [data.type]: data.target.toLowerCase(),
-    });
+  async loginUser(data: LoginUserDto & { otp?: string }) {
+    const type = (data.type === 'email' ? 'email' : 'phone') as
+      | 'email'
+      | 'phone';
+    const target =
+      type === 'email' ? data.target.trim().toLowerCase() : data.target.trim();
+
+    if (!data.otp?.trim()) {
+      throw new BadRequestException('OTP is required to login');
+    }
+
+    await this.verifyOtp(target, data.otp.trim(), type, undefined, 'login');
+
+    const user = await this.userModel.findOne({ [type]: target });
     if (user) {
       if (user.status === 'rejected') {
         return {
@@ -1585,10 +1657,6 @@ export class UsersService {
       }
 
       const token = await this.generateToken(user.id);
-      console.log({
-        success: true,
-        accessToken: token,
-      });
       return {
         success: true,
         accessToken: token,
@@ -2449,15 +2517,7 @@ export class UsersService {
   }
 
   async sendTestEmail(to: string) {
-    console.log('==== SEND TEST EMAIL HIT ====');
-    console.log({
-      transporter: this.transporter,
-    });
-    console.log('EMAIL_USER:', process.env.EMAIL_USER);
-    console.log('EMAIL_PASS length:', process.env.EMAIL_PASS?.length);
-    console.log('EMAIL_PASS:', process.env.EMAIL_PASS);
     await this.transporter.sendMail({
-      // from: process.env.EMAIL_USER,
       from: '"Farmico World Alerts" <noreply@farmico.world>',
       to,
       subject: 'FarmicoX - Test Email',
@@ -2467,17 +2527,23 @@ export class UsersService {
     return { success: true, message: `Test email sent to ${to}` };
   }
 
-  async sendTestOtp() {
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  async sendTestOtp(phone?: string) {
+    const target = (phone || '').trim();
+    if (!target) {
+      throw new BadRequestException(
+        'Provide a phone number in the request body to send a test OTP',
+      );
+    }
 
-    await this.sendPhoneOtpViaMsg91('6307465366', otp);
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    this.storeOtp(target, 'phone', otp, 'login');
+    await this.sendPhoneOtpViaMsg91(target, otp);
 
     return {
       success: true,
-      phone: '6307465366',
-      // phone: '8839036394',
-      otp,
+      phone: target,
       message: 'OTP sent successfully',
+      ...this.maybeExposeOtp(otp),
     };
   }
 }

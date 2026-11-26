@@ -127,8 +127,8 @@ export class ProductListingsController {
    * Media types that are NOT supplied for a listing are left unchanged.
    */
   @Post('bulk/replace-media')
-  // @UseGuards(JwtAuthGuard, RolesGuard)
-  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   @UseInterceptors(
     AnyFilesInterceptor({
       fileFilter: (_req, file, callback) => {
@@ -944,8 +944,8 @@ export class ProductListingsController {
    * Finds or creates ActiveSku and sets skuDbId on each such listing.
    */
   @Post('sync-sku-db-id')
-  // @UseGuards(JwtAuthGuard, RolesGuard)
-  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async syncSkuDbIdForApprovedListings() {
     return this.listingsService.syncSkuDbIdForApprovedListings();
   }

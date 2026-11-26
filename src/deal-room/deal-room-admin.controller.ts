@@ -6,15 +6,13 @@ import { Role } from '../common/roles.enum';
 import { DealRoomService } from './deal-room.service';
 import { SyncExistingCoordinationChecklistsDto } from './dto/deal-room.dto';
 
-// @UseGuards(JwtAuthGuard, RolesGuard)
-// @Roles(Role.ADMIN, Role.SUPER_ADMIN)
 @Controller('deal-rooms-admin')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(Role.ADMIN, Role.SUPER_ADMIN)
 export class DealRoomAdminController {
   constructor(private readonly dealRoomService: DealRoomService) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   listDealRoomsForAdmin(
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '20',

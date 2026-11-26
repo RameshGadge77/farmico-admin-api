@@ -22,6 +22,9 @@ import { Order } from './order.schema';
 import { Trade } from './trade.schema';
 import { OrderBookManager } from './orderbook.manager';
 import { JwtAuthGuard, JwtUserAuthGuard } from '../auth/jwt-auth.guard';
+import { Roles } from '../common/roles.decorator';
+import { Role } from '../common/roles.enum';
+import { RolesGuard } from '../common/roles.guard';
 import { Product } from '../products/schemas/product.schema';
 import { ProductListing } from '../products/schemas/product-listing.schema';
 import { SKU } from '../products/schemas/sku.schema';
@@ -181,6 +184,8 @@ export class OrderbookController {
   }
 
   @Get('all')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getAllOrders(
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 50,
@@ -585,6 +590,8 @@ export class OrderbookController {
   }
 
   @Get('trades')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getAllTrades() {
     return this.tradeModel.find().populate('buyOrderId sellOrderId').exec();
   }
@@ -1286,6 +1293,8 @@ export class OrderbookController {
   }
 
   @Get('my')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getMyOrders(
     @Query('userId') userId: string,
     @Query('page') page: number = 1,
@@ -1346,6 +1355,8 @@ export class OrderbookController {
   }
 
   @Get('users/:userId/orders')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getUserOrders(
     @Param('userId') userId: string,
     @Query('page') page: number = 1,
@@ -1644,6 +1655,8 @@ export class OrderbookController {
   }
 
   @Put(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async updateOrder(
     @Param('id') orderId: string,
     @Body() updateOrderDto: UpdateOrderDto,
@@ -1717,6 +1730,8 @@ export class OrderbookController {
   }
 
   @Delete(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async cancelOrder(@Param('id') orderId: string) {
     try {
       return await this.matchingService.cancelOrder(orderId);
@@ -1840,6 +1855,8 @@ export class OrderbookController {
   }
 
   @Post('mock')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async generateMockData(
     @Body()
     mockDto: {
@@ -1956,6 +1973,8 @@ export class OrderbookController {
   }
 
   @Post('cleanup-duplicate-trades')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async cleanupDuplicateTrades() {
     try {
       console.log('Starting duplicate trades cleanup...');
@@ -2007,6 +2026,8 @@ export class OrderbookController {
   }
 
   @Post('emergency-stop-matching')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async emergencyStopMatching() {
     try {
       (this.matchingService as any).matchingEnabled = false;
@@ -2022,6 +2043,8 @@ export class OrderbookController {
   }
 
   @Post('enable-matching')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async enableMatching() {
     try {
       (this.matchingService as any).matchingEnabled = true;
@@ -2037,6 +2060,8 @@ export class OrderbookController {
   }
 
   @Get('debug/redis-orders/:symbol')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getRedisOrders(@Param('symbol') symbol: string) {
     try {
       const buyOrders = await OrderBookManager.getAllOrders(symbol, 'BUY');
@@ -2057,6 +2082,8 @@ export class OrderbookController {
   }
 
   @Post('debug/force-match/:symbol')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async forceMatch(@Param('symbol') symbol: string) {
     try {
       await (this.matchingService as any).match(symbol);
@@ -2070,6 +2097,8 @@ export class OrderbookController {
   }
 
   @Get('debug/matching-status')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getMatchingStatus() {
     try {
       const isEnabled = (this.matchingService as any).matchingEnabled;
@@ -2087,6 +2116,8 @@ export class OrderbookController {
   }
 
   @Get('debug/redis-orderbook/:symbol')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getRedisOrderbook(@Param('symbol') symbol: string) {
     try {
       const buyOrders = await OrderBookManager.getAllOrders(symbol, 'BUY');
@@ -2114,6 +2145,8 @@ export class OrderbookController {
   }
 
   @Post('debug/clean-redis/:symbol')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async cleanRedisOrderbook(@Param('symbol') symbol: string) {
     try {
       // Get all orders from MongoDB that are still OPEN
@@ -2161,6 +2194,8 @@ export class OrderbookController {
   }
 
   @Post('debug/sync-all-redis')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async syncAllRedisOrderbooks() {
     try {
       console.log('🔄 SYNCING ALL REDIS ORDERBOOKS WITH MONGODB...');
@@ -2258,6 +2293,8 @@ export class OrderbookController {
   }
 
   @Post('debug/flush-redis')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async flushRedis() {
     try {
       console.log('🧹 FLUSHING ENTIRE REDIS DATABASE...');
@@ -2291,6 +2328,8 @@ export class OrderbookController {
   }
 
   @Post('debug/flush-redis-all')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async flushRedisAll() {
     try {
       console.log('🚨 FLUSHING ALL REDIS DATABASES...');
@@ -2324,6 +2363,8 @@ export class OrderbookController {
   }
 
   @Get('debug/redis-info')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async getRedisInfo() {
     try {
       const redis = OrderBookManager.getRedisClient();
@@ -2374,6 +2415,8 @@ export class OrderbookController {
   }
 
   @Post('debug/clean-mongodb')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async cleanMongoDB(@Query('symbol') symbol?: string) {
     try {
       console.log('🧹 CLEANING MONGODB...');
@@ -2430,6 +2473,8 @@ export class OrderbookController {
   }
 
   @Post('debug/nuke-everything')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async nukeEverything() {
     try {
       console.log('💥 NUCLEAR OPTION: CLEANING EVERYTHING...');
@@ -2834,6 +2879,8 @@ export class OrderbookController {
   }
 
   @Get('price-update/:skuId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async priceUpdate(@Param('skuId') skuId: string) {
     this.priceGateway.broadcastPriceUpdate(skuId, {
       skuId,

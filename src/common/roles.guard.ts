@@ -1,4 +1,9 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from './roles.enum';
 import { ROLES_KEY } from './roles.decorator';
@@ -13,18 +18,41 @@ export class RolesGuard implements CanActivate {
       context.getClass(),
     ]);
 
-    if (!requiredRoles) {
+    if (!requiredRoles?.length) {
       return true;
     }
 
     const { user } = context.switchToHttp().getRequest();
+    if (!user) {
+      throw new ForbiddenException('Admin authentication required');
+    }
+
     const userRole = this.normalizeRole(user?.role);
-    return requiredRoles.some((role) => this.normalizeRole(role) === userRole);
+    const allowed = requiredRoles.some(
+      (role) => this.normalizeRole(role) === userRole,
+    );
+
+    if (!allowed) {
+      throw new ForbiddenException('Admin access required');
+    }
+
+    return true;
   }
 
   private normalizeRole(role?: string): string | undefined {
-    if (role === 'super_admin') {
+    if (!role) {
+      return undefined;
+    }
+
+    const normalized = role.trim().toLowerCase().replace(/-/g, '_');
+    if (normalized === 'super_admin' || normalized === 'superadmin') {
       return Role.SUPER_ADMIN;
+    }
+    if (normalized === 'admin') {
+      return Role.ADMIN;
+    }
+    if (normalized === 'user') {
+      return Role.USER;
     }
 
     return role;

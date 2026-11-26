@@ -145,6 +145,7 @@ export class UsersController {
 
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   findAll(@Query() filters: UserFilterDto) {
     const { search, status, role, page, limit } = filters;
     return this.usersService.findAll({
@@ -179,6 +180,7 @@ export class UsersController {
 
   @Get(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   findOne(@Param('id') id: string) {
     return this.usersService.findOne(id);
   }
@@ -436,14 +438,21 @@ export class UsersController {
     @Body('target') target: string,
     @Body('otp') otp: string,
     @Body('type') type: 'email' | 'phone',
-    @Body('actualOtp') actualOtp: string,
+    @Body('actualOtp') actualOtp?: string,
+    @Body('purpose')
+    purpose?: 'signup' | 'login' | 'forgot-password' | 'account-delete',
   ) {
-    if (!target || !otp || !type || !actualOtp) {
-      throw new BadRequestException('All fields are required');
+    if (!target || !otp || !type) {
+      throw new BadRequestException('Target, otp, and type are required');
     }
 
-    console.log(`Received OTP verification request for ${type}: ${target}`);
-    return this.usersService.verifyOtp(target, otp, type, actualOtp);
+    return this.usersService.verifyOtp(
+      target,
+      otp,
+      type,
+      actualOtp,
+      purpose || 'signup',
+    );
   }
 
   @Post('check-user-exists')
@@ -474,11 +483,6 @@ export class UsersController {
     @Body('target') target: string,
     @Body('type') type: 'email' | 'phone',
   ) {
-    console.log('==== SEND LOGIN OTP HIT ====');
-    console.log({
-      target,
-      type,
-    });
     if (!target || !type) {
       throw new BadRequestException('Target and type are required');
     }
@@ -561,6 +565,8 @@ export class UsersController {
   }
 
   @Post('test-email')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async testEmail() {
     return this.usersService.sendTestEmail('yashthakur10052@gmail.com');
   }
@@ -667,7 +673,9 @@ export class UsersController {
   }
 
   @Post('test-otp')
-  async sendTestOtp() {
-    return this.usersService.sendTestOtp();
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async sendTestOtp(@Body('phone') phone?: string) {
+    return this.usersService.sendTestOtp(phone);
   }
 }

@@ -304,14 +304,15 @@ export class DeleteAccountDto {
   @IsNotEmpty()
   otp: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  actualOtp: string;
+  actualOtp?: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  target: string;
+  target?: string;
 
+  @IsOptional()
   @IsEnum(['email', 'phone'])
-  type: 'email' | 'phone';
+  type?: 'email' | 'phone';
 }

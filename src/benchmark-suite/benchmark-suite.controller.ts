@@ -7,6 +7,7 @@ import {
   Post,
   Query,
   UploadedFiles,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
@@ -17,8 +18,14 @@ import { RunAssessmentDto } from './dto/run-assessment.dto';
 import { QueryAssessmentsDto } from './dto/query-assessments.dto';
 import { S3Service } from '../s3/s3.service';
 import { CreateInspectionRecordDto } from './dto/create-inspection-record.dto';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Roles } from '../common/roles.decorator';
+import { Role } from '../common/roles.enum';
+import { RolesGuard } from '../common/roles.guard';
 
 @Controller('benchmark-suite')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(Role.ADMIN, Role.SUPER_ADMIN)
 export class BenchmarkSuiteController {
   constructor(
     private readonly benchmarkSuiteService: BenchmarkSuiteService,
