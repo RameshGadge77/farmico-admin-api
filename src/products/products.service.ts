@@ -1525,6 +1525,7 @@ export class ProductsService {
       productId: new Types.ObjectId(dto.productId),
       storageUnit: new Types.ObjectId(dto.storageUnit),
       brandName: dto.brandName,
+      partyName: dto.partyName,
       ...(dto.bestBefore ? { bestBefore: new Date(dto.bestBefore) } : {}),
       createdBy: new Types.ObjectId(adminId),
       status: 'active',
@@ -1591,6 +1592,10 @@ export class ProductsService {
 
     if (dto.brandName !== undefined) {
       sku.brandName = dto.brandName;
+    }
+
+    if (dto.partyName !== undefined) {
+      sku.partyName = dto.partyName;
     }
 
     if (dto.bestBefore !== undefined) {

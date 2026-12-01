@@ -230,6 +230,10 @@ export class CreateSKUDto {
   @IsOptional()
   brandName?: string;
 
+  @IsString()
+  @IsOptional()
+  partyName?: string;
+
   @IsDateString()
   @IsOptional()
   bestBefore?: string;
@@ -251,6 +255,10 @@ export class UpdateSKUDto {
   @IsString()
   @IsOptional()
   brandName?: string;
+
+  @IsString()
+  @IsOptional()
+  partyName?: string;
 
   @IsDateString()
   @IsOptional()
