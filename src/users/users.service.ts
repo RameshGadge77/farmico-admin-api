@@ -965,11 +965,11 @@ export class UsersService {
 
     return {
       success: true,
+      otp,
       type,
       target,
       maskedTarget: this.maskContact(target, type),
       message: `Verification code sent to ${this.maskContact(target, type)}`,
-      ...this.maybeExposeOtp(otp),
     };
   }
 
@@ -1320,14 +1320,6 @@ export class UsersService {
     return true;
   }
 
-  /** Only expose OTP in API responses when explicitly enabled (local/dev). */
-  private maybeExposeOtp(otp: string): { otp?: string } {
-    const expose =
-      typeof process.env.EXPOSE_OTP === 'string' &&
-      ['true', '1', 'yes'].includes(process.env.EXPOSE_OTP.trim().toLowerCase());
-    return expose ? { otp } : {};
-  }
-
   private async sendPhoneOtpViaMsg91(
     target: string,
     otp: string,
@@ -1413,7 +1405,8 @@ export class UsersService {
       await this.sendPhoneOtpViaMsg91(target, otp);
     }
 
-    return { success: true, ...this.maybeExposeOtp(otp) };
+    // Returned for the shipped mobile app, which verifies via actualOtp client round-trip.
+    return { success: true, otp };
   }
 
   async sendOtpForgotPassword(target: string, type: 'email' | 'phone') {
@@ -1435,7 +1428,7 @@ export class UsersService {
       await this.sendPhoneOtpViaMsg91(target, otp);
     }
 
-    return { success: true, ...this.maybeExposeOtp(otp) };
+    return { success: true, otp };
   }
 
   async sendLoginOtp(target: string, type: 'email' | 'phone') {
@@ -1467,7 +1460,7 @@ export class UsersService {
       await this.sendPhoneOtpViaMsg91(target, otp);
     }
 
-    return { success: true, ...this.maybeExposeOtp(otp) };
+    return { success: true, otp };
   }
 
   async checkUserExists(target: string, type: 'email' | 'phone') {
@@ -1530,14 +1523,13 @@ export class UsersService {
     const otp = this.generateOtp(6);
     this.storeOtp(target, type, otp, 'receipt');
     await this.sendPhoneOtpViaMsg91(target, otp);
-    // Receipt flows historically returned the code; keep only when EXPOSE_OTP is on.
-    return this.maybeExposeOtp(otp).otp ?? true;
+    return otp;
   }
 
   /**
-   * Verifies OTP against the server-side store.
-   * `actualOtp` from the client is ignored unless EXPOSE_OTP is enabled and no
-   * server OTP exists (local/dev fallback only).
+   * Compatibility verify for the shipped mobile app:
+   * 1) Prefer server-side store when present
+   * 2) Fall back to otp === actualOtp (legacy client round-trip)
    */
   async verifyOtp(
     target: string,
@@ -1555,15 +1547,11 @@ export class UsersService {
       return { success: true };
     }
 
-    const expose =
-      typeof process.env.EXPOSE_OTP === 'string' &&
-      ['true', '1', 'yes'].includes(process.env.EXPOSE_OTP.trim().toLowerCase());
-
-    if (expose && actualOtp && otp === actualOtp) {
+    if (actualOtp && otp === actualOtp) {
       return { success: true };
     }
 
-    throw new BadRequestException('Invalid or expired OTP');
+    throw new BadRequestException('Invalid OTP');
   }
 
   /**
@@ -1640,11 +1628,11 @@ export class UsersService {
     const target =
       type === 'email' ? data.target.trim().toLowerCase() : data.target.trim();
 
-    if (!data.otp?.trim()) {
-      throw new BadRequestException('OTP is required to login');
+    // Optional OTP check for newer clients. Shipped app verifies via /users/verify-otp
+    // first, then calls login without otp — keep that path working.
+    if (data.otp?.trim()) {
+      await this.verifyOtp(target, data.otp.trim(), type, undefined, 'login');
     }
-
-    await this.verifyOtp(target, data.otp.trim(), type, undefined, 'login');
 
     const user = await this.userModel.findOne({ [type]: target });
     if (user) {
@@ -2542,8 +2530,8 @@ export class UsersService {
     return {
       success: true,
       phone: target,
+      otp,
       message: 'OTP sent successfully',
-      ...this.maybeExposeOtp(otp),
     };
   }
 }

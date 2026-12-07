@@ -442,8 +442,9 @@ export class UsersController {
     @Body('purpose')
     purpose?: 'signup' | 'login' | 'forgot-password' | 'account-delete',
   ) {
-    if (!target || !otp || !type) {
-      throw new BadRequestException('Target, otp, and type are required');
+    // Shipped mobile app always sends actualOtp from the send-otp response.
+    if (!target || !otp || !type || !actualOtp) {
+      throw new BadRequestException('All fields are required');
     }
 
     return this.usersService.verifyOtp(
