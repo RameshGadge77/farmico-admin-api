@@ -284,3 +284,56 @@ export class BulkUploadProductsResponseDto {
     lowestTradeableUnit: number;
   }[];
 }
+
+export class BulkUploadSKUsResponseDto {
+  totalProcessed: number;
+  successful: number;
+  failed: number;
+  skipped: number;
+  dryRun?: boolean;
+  errors: {
+    row: number;
+    receiptId?: string;
+    productName?: string;
+    partyName?: string;
+    brandName?: string;
+    error: string;
+  }[];
+  /** Unique stock product names that could not be matched to catalog products. */
+  unmatchedProducts: {
+    productName: string;
+    commodityHint?: string;
+    packQty?: number;
+    packType?: string;
+    qualityHint?: string;
+    skuRowCount: number;
+    error: string;
+    sampleReceiptIds: string[];
+  }[];
+  /** Every stock row that did not result in a created SKU (failed match/validation). */
+  notCreatedSKUs: {
+    row: number;
+    receiptId?: string;
+    partyName?: string;
+    brandName?: string;
+    productName?: string;
+    reason: string;
+  }[];
+  /** Rows skipped because Lot No. already exists (DB or earlier CSV row). */
+  skippedSKUs: {
+    row: number;
+    receiptId?: string;
+    partyName?: string;
+    brandName?: string;
+    productName?: string;
+    reason: string;
+  }[];
+  createdSKUs: {
+    skuId: string;
+    receiptId: string;
+    productId: string;
+    storageUnit: string;
+    partyName?: string;
+    brandName?: string;
+  }[];
+}
