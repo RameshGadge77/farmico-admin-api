@@ -1141,65 +1141,32 @@ export class UsersService {
                 }
               }
 
-              // Duplicate-tolerant import:
-              // - if email already exists but phone is free → keep phone, drop email
-              // - if phone already exists but email is free → keep email, drop phone
-              // - if both exist → synthesize a unique login email and drop phone
+              // Idempotent import: if email or phone already exists in DB, skip.
+              // (Within-file contact collisions should already be resolved in the CSV.)
               const existingEmailUser = resolvedEmail
                 ? await this.userModel.findOne({ email: resolvedEmail })
                 : null;
+              if (existingEmailUser) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  email: resolvedEmail,
+                  error: 'Skipped: email already exists',
+                });
+                continue;
+              }
+
               const existingPhoneUser = resolvedPhone
                 ? await this.userModel.findOne({ phone: resolvedPhone })
                 : null;
-
-              if (existingEmailUser && existingPhoneUser) {
-                const baseLocal = `seller.${(userData.companyName || name || 'import')
-                  .toString()
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]+/g, '-')
-                  .replace(/^-|-$/g, '')
-                  .slice(0, 40) || 'import'}.import`;
-                let synthetic = `${baseLocal}@farmico.world`;
-                let suffix = 2;
-                while (await this.userModel.findOne({ email: synthetic })) {
-                  synthetic = `${baseLocal}-${suffix}@farmico.world`;
-                  suffix += 1;
-                }
-                resolvedEmail = synthetic;
-                resolvedPhone = undefined;
-              } else if (existingEmailUser && resolvedPhone && !existingPhoneUser) {
-                resolvedEmail = undefined;
-              } else if (existingPhoneUser && resolvedEmail && !existingEmailUser) {
-                resolvedPhone = undefined;
-              } else if (existingEmailUser && !resolvedPhone) {
-                const baseLocal = `seller.${(userData.companyName || name || 'import')
-                  .toString()
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]+/g, '-')
-                  .replace(/^-|-$/g, '')
-                  .slice(0, 40) || 'import'}.import`;
-                let synthetic = `${baseLocal}@farmico.world`;
-                let suffix = 2;
-                while (await this.userModel.findOne({ email: synthetic })) {
-                  synthetic = `${baseLocal}-${suffix}@farmico.world`;
-                  suffix += 1;
-                }
-                resolvedEmail = synthetic;
-              } else if (existingPhoneUser && !resolvedEmail) {
-                const baseLocal = `seller.${(userData.companyName || name || 'import')
-                  .toString()
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]+/g, '-')
-                  .replace(/^-|-$/g, '')
-                  .slice(0, 40) || 'import'}.import`;
-                let synthetic = `${baseLocal}@farmico.world`;
-                let suffix = 2;
-                while (await this.userModel.findOne({ email: synthetic })) {
-                  synthetic = `${baseLocal}-${suffix}@farmico.world`;
-                  suffix += 1;
-                }
-                resolvedEmail = synthetic;
-                resolvedPhone = undefined;
+              if (existingPhoneUser) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  email: resolvedEmail || resolvedPhone || 'Unknown',
+                  error: 'Skipped: phone already exists',
+                });
+                continue;
               }
 
               if (!resolvedEmail && !resolvedPhone) {
@@ -1207,8 +1174,7 @@ export class UsersService {
                 result.errors.push({
                   row: rowNumber,
                   email: email || phone || 'Unknown',
-                  error:
-                    'Could not resolve a unique email/phone after duplicate handling',
+                  error: 'Missing email and phone after normalization',
                 });
                 continue;
               }
