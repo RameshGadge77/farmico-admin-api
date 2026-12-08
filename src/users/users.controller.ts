@@ -383,8 +383,11 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   downloadTemplate(@Res() res: Response) {
-    const csvTemplate =
-      'name,email,password,role\nJohn Doe,john@example.com,password123,user\nJane Smith,jane@example.com,password456,admin';
+    const csvTemplate = [
+      'name,email,password,phone,role,companyName,designation,gstNumber,status,licenseType,licenseDurationMonths,licensePrice',
+      'John Doe,john@example.com,FarmicoSeller@2026,9876543210,user,Acme Traders,Owner,27AAAAA0000A1Z5,approved,premium,12,0',
+      'Jane Traders,,FarmicoSeller@2026,9123456780,user,Jane Traders,,,approved,premium,12,0',
+    ].join('\n');
 
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader(

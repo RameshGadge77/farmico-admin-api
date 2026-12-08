@@ -1098,99 +1098,216 @@ export class UsersService {
             const rowNumber = i + 2;
 
             try {
-              // Validate required fields (companyName is optional)
-              if (!userData.name || !userData.email || !userData.password) {
+              const name = userData.name?.toString().trim();
+              const emailRaw = userData.email?.toString().trim();
+              const email =
+                emailRaw && emailRaw.toLowerCase() !== 'na'
+                  ? emailRaw.toLowerCase()
+                  : undefined;
+              const phoneRaw = userData.phone?.toString().trim();
+              const phoneDigits = phoneRaw
+                ? phoneRaw.replace(/\D/g, '')
+                : '';
+              let phone =
+                phoneDigits.length >= 10 ? phoneDigits.slice(-10) : undefined;
+              if (phoneDigits.startsWith('91') && phoneDigits.length >= 12) {
+                phone = phoneDigits.slice(2, 12);
+              }
+
+              if (!name || (!email && !phone)) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email || 'Unknown',
-                  error: 'Missing required fields (name, email, password)',
+                  email: email || phone || 'Unknown',
+                  error:
+                    'Missing required fields (name + email or phone). Password defaults if omitted.',
                 });
                 continue;
               }
 
-              // Validate email format
-              const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-              if (!emailRegex.test(userData.email)) {
+              let resolvedEmail = email;
+              let resolvedPhone = phone;
+
+              if (resolvedEmail) {
+                const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+                if (!emailRegex.test(resolvedEmail)) {
+                  result.failed++;
+                  result.errors.push({
+                    row: rowNumber,
+                    email: resolvedEmail,
+                    error: 'Invalid email format',
+                  });
+                  continue;
+                }
+              }
+
+              // Duplicate-tolerant import:
+              // - if email already exists but phone is free → keep phone, drop email
+              // - if phone already exists but email is free → keep email, drop phone
+              // - if both exist → synthesize a unique login email and drop phone
+              const existingEmailUser = resolvedEmail
+                ? await this.userModel.findOne({ email: resolvedEmail })
+                : null;
+              const existingPhoneUser = resolvedPhone
+                ? await this.userModel.findOne({ phone: resolvedPhone })
+                : null;
+
+              if (existingEmailUser && existingPhoneUser) {
+                const baseLocal = `seller.${(userData.companyName || name || 'import')
+                  .toString()
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/^-|-$/g, '')
+                  .slice(0, 40) || 'import'}.import`;
+                let synthetic = `${baseLocal}@farmico.world`;
+                let suffix = 2;
+                while (await this.userModel.findOne({ email: synthetic })) {
+                  synthetic = `${baseLocal}-${suffix}@farmico.world`;
+                  suffix += 1;
+                }
+                resolvedEmail = synthetic;
+                resolvedPhone = undefined;
+              } else if (existingEmailUser && resolvedPhone && !existingPhoneUser) {
+                resolvedEmail = undefined;
+              } else if (existingPhoneUser && resolvedEmail && !existingEmailUser) {
+                resolvedPhone = undefined;
+              } else if (existingEmailUser && !resolvedPhone) {
+                const baseLocal = `seller.${(userData.companyName || name || 'import')
+                  .toString()
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/^-|-$/g, '')
+                  .slice(0, 40) || 'import'}.import`;
+                let synthetic = `${baseLocal}@farmico.world`;
+                let suffix = 2;
+                while (await this.userModel.findOne({ email: synthetic })) {
+                  synthetic = `${baseLocal}-${suffix}@farmico.world`;
+                  suffix += 1;
+                }
+                resolvedEmail = synthetic;
+              } else if (existingPhoneUser && !resolvedEmail) {
+                const baseLocal = `seller.${(userData.companyName || name || 'import')
+                  .toString()
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/^-|-$/g, '')
+                  .slice(0, 40) || 'import'}.import`;
+                let synthetic = `${baseLocal}@farmico.world`;
+                let suffix = 2;
+                while (await this.userModel.findOne({ email: synthetic })) {
+                  synthetic = `${baseLocal}-${suffix}@farmico.world`;
+                  suffix += 1;
+                }
+                resolvedEmail = synthetic;
+                resolvedPhone = undefined;
+              }
+
+              if (!resolvedEmail && !resolvedPhone) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email,
-                  error: 'Invalid email format',
+                  email: email || phone || 'Unknown',
+                  error:
+                    'Could not resolve a unique email/phone after duplicate handling',
                 });
                 continue;
               }
 
-              // Check if user already exists
-              const existingUser = await this.userModel.findOne({
-                email: userData.email.toLowerCase(),
-              });
-
-              if (existingUser) {
+              const password =
+                userData.password?.toString().trim() || 'FarmicoSeller@2026';
+              if (password.length < 6) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email,
-                  error: 'Email already exists',
-                });
-                continue;
-              }
-
-              // Validate password length
-              if (userData.password.length < 6) {
-                result.failed++;
-                result.errors.push({
-                  row: rowNumber,
-                  email: userData.email,
+                  email: email || phone || 'Unknown',
                   error: 'Password must be at least 6 characters',
                 });
                 continue;
               }
 
-              // Set default role if not provided or validate provided role
               const allowedRoles = ['user', 'admin', 'super_admin'];
               const role = userData.role?.toLowerCase() || 'user';
               if (!allowedRoles.includes(role)) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email,
+                  email: email || phone || 'Unknown',
                   error: `Invalid role. Allowed roles: ${allowedRoles.join(', ')}`,
                 });
                 continue;
               }
 
-              // Hash password
-              const hashedPassword = await bcrypt.hash(userData.password, 10);
+              const hashedPassword = await bcrypt.hash(password, 10);
+              const statusRaw = userData.status?.toString().trim().toLowerCase();
+              const status = [
+                'pending',
+                'approved',
+                'rejected',
+                'active',
+                'inactive',
+              ].includes(statusRaw)
+                ? statusRaw
+                : 'approved';
 
-              // Create user with optional companyName
               const newUser = new this.userModel({
-                name: userData.name.trim(),
-                email: userData.email.toLowerCase().trim(),
+                name,
+                email: resolvedEmail,
+                phone: resolvedPhone,
                 password: hashedPassword,
-                role: role,
-                companyName: userData.companyName
-                  ? userData.companyName.trim()
-                  : undefined, // Handle optional field
-                status: 'pending',
+                role,
+                companyName: userData.companyName?.toString().trim() || undefined,
+                designation: userData.designation?.toString().trim() || undefined,
+                gstNumber: userData.gstNumber?.toString().trim() || undefined,
+                fullName: userData.fullName?.toString().trim() || name,
+                status,
                 createdBy: new Types.ObjectId(adminId),
-                createdAt: new Date(),
               });
 
               await newUser.save();
+
+              const licenseType = userData.licenseType
+                ?.toString()
+                .trim()
+                .toLowerCase();
+              const allowedLicenseTypes = [
+                'basic',
+                'premium',
+                'enterprise',
+                'broker',
+              ];
+              if (licenseType && allowedLicenseTypes.includes(licenseType)) {
+                const durationInMonths = Number(
+                  userData.licenseDurationMonths || 12,
+                );
+                const license = new this.licenseModel({
+                  type: licenseType,
+                  price: Number(userData.licensePrice || 0),
+                  durationInMonths:
+                    Number.isFinite(durationInMonths) && durationInMonths > 0
+                      ? durationInMonths
+                      : 12,
+                  userId: newUser._id,
+                  issueDate: new Date(),
+                  status: 'active',
+                  notes: 'Granted via bulk user upload',
+                });
+                const savedLicense = await license.save();
+                newUser.activeLicense = savedLicense._id as any;
+                await newUser.save();
+              }
 
               result.successful++;
               result.createdUsers.push({
                 name: newUser.name,
                 email: newUser.email,
                 role: newUser.role,
-                companyName: newUser.companyName, // Include in response
+                companyName: newUser.companyName,
               });
             } catch (error) {
               result.failed++;
               result.errors.push({
                 row: rowNumber,
-                email: userData.email || 'Unknown',
+                email: userData.email || userData.phone || 'Unknown',
                 error: error.message || 'Unknown error occurred',
               });
             }
