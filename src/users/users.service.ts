@@ -1093,6 +1093,65 @@ export class UsersService {
         .on('end', async () => {
           result.totalProcessed = users.length;
 
+          // Prefetch existing contacts once (avoids N+1 lookups that slow bulk imports).
+          const candidateEmails = new Set<string>();
+          const candidatePhones = new Set<string>();
+          for (const row of users) {
+            const emailRaw = row.email?.toString().trim().toLowerCase();
+            if (emailRaw && emailRaw !== 'na' && emailRaw.includes('@')) {
+              candidateEmails.add(emailRaw);
+            }
+            const phoneRaw = row.phone?.toString().trim();
+            if (phoneRaw) {
+              let digits = phoneRaw.replace(/\D/g, '');
+              if (digits.startsWith('91') && digits.length >= 12) {
+                digits = digits.slice(2, 12);
+              } else if (digits.length >= 10) {
+                digits = digits.slice(-10);
+              }
+              if (digits.length === 10) {
+                candidatePhones.add(digits);
+              }
+            }
+          }
+
+          const orFilters: Record<string, unknown>[] = [];
+          if (candidateEmails.size) {
+            orFilters.push({ email: { $in: [...candidateEmails] } });
+          }
+          if (candidatePhones.size) {
+            orFilters.push({ phone: { $in: [...candidatePhones] } });
+          }
+
+          const existingUsers = orFilters.length
+            ? await this.userModel
+                .find({ $or: orFilters })
+                .select('email phone')
+                .lean()
+                .exec()
+            : [];
+
+          const existingEmails = new Set(
+            existingUsers
+              .map((u) => u.email?.toLowerCase())
+              .filter(Boolean) as string[],
+          );
+          const existingPhones = new Set(
+            existingUsers.map((u) => u.phone).filter(Boolean) as string[],
+          );
+
+          // Reuse password hashes for repeated passwords (seller CSV uses one default).
+          const passwordHashCache = new Map<string, string>();
+          const hashPassword = async (password: string) => {
+            const cached = passwordHashCache.get(password);
+            if (cached) {
+              return cached;
+            }
+            const hashed = await bcrypt.hash(password, 8);
+            passwordHashCache.set(password, hashed);
+            return hashed;
+          };
+
           for (let i = 0; i < users.length; i++) {
             const userData = users[i];
             const rowNumber = i + 2;
@@ -1143,10 +1202,7 @@ export class UsersService {
 
               // Idempotent import: if email or phone already exists in DB, skip.
               // (Within-file contact collisions should already be resolved in the CSV.)
-              const existingEmailUser = resolvedEmail
-                ? await this.userModel.findOne({ email: resolvedEmail })
-                : null;
-              if (existingEmailUser) {
+              if (resolvedEmail && existingEmails.has(resolvedEmail)) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
@@ -1156,10 +1212,7 @@ export class UsersService {
                 continue;
               }
 
-              const existingPhoneUser = resolvedPhone
-                ? await this.userModel.findOne({ phone: resolvedPhone })
-                : null;
-              if (existingPhoneUser) {
+              if (resolvedPhone && existingPhones.has(resolvedPhone)) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
@@ -1203,7 +1256,7 @@ export class UsersService {
                 continue;
               }
 
-              const hashedPassword = await bcrypt.hash(password, 10);
+              const hashedPassword = await hashPassword(password);
               const statusRaw = userData.status?.toString().trim().toLowerCase();
               const status = [
                 'pending',
@@ -1230,6 +1283,13 @@ export class UsersService {
               });
 
               await newUser.save();
+
+              if (resolvedEmail) {
+                existingEmails.add(resolvedEmail);
+              }
+              if (resolvedPhone) {
+                existingPhones.add(resolvedPhone);
+              }
 
               const licenseType = userData.licenseType
                 ?.toString()
