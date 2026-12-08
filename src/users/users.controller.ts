@@ -356,6 +356,18 @@ export class UsersController {
     return this.usersService.approveUser(id, approveUserDto, req.user._id);
   }
 
+  /**
+   * Destructive admin cleanup: delete users created in the recent window
+   * (default last 1 hour). Useful after a bad bulk import.
+   */
+  @Delete('cleanup/last-hour')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  deleteUsersCreatedInLastHour(@Query('hours') hours?: string) {
+    const parsedHours = hours ? Number(hours) : 1;
+    return this.usersService.deleteUsersCreatedWithinHours(parsedHours);
+  }
+
   @Delete(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)

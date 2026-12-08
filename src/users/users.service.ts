@@ -799,6 +799,155 @@ export class UsersService {
     }
   }
 
+  /**
+   * Admin cleanup helper: permanently delete role=user accounts created within
+   * the last N hours, plus associated licenses / KYC / funds / listings data.
+   */
+  async deleteUsersCreatedWithinHours(hours = 1) {
+    const windowHours =
+      Number.isFinite(hours) && hours > 0 && hours <= 24 ? hours : 1;
+    const since = new Date(Date.now() - windowHours * 60 * 60 * 1000);
+
+    const users = await this.userModel
+      .find({
+        role: 'user',
+        createdAt: { $gte: since },
+      })
+      .select('_id email phone name companyName createdAt')
+      .lean()
+      .exec();
+
+    if (!users.length) {
+      return {
+        success: true,
+        message: `No users found created in the last ${windowHours} hour(s)`,
+        hours: windowHours,
+        since: since.toISOString(),
+        matched: 0,
+        deletedUsers: 0,
+        deleted: {},
+        users: [],
+      };
+    }
+
+    const userIds = users.map((u) => u._id);
+
+    const [
+      cancelledOrders,
+      deletedListings,
+      deletedLicenses,
+      deletedFunds,
+      deletedFundRequests,
+      deletedFundLeadForms,
+      deletedNotifications,
+      deletedWatchlists,
+      deletedSellerInventory,
+      deletedReceipts,
+      deletedAadhaar,
+      deletedPan,
+      deletedGst,
+      deletedUsers,
+    ] = await Promise.all([
+      this.orderModel.updateMany(
+        {
+          userId: { $in: userIds },
+          userModel: 'User',
+          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+        },
+        { $set: { status: 'CANCELLED' } },
+      ),
+      this.productListingModel.deleteMany({
+        $or: [
+          { seller: { $in: userIds } },
+          { createdBy: { $in: userIds } },
+        ],
+      }),
+      this.licenseModel.deleteMany({ userId: { $in: userIds } }),
+      this.fundModel.deleteMany({
+        ownerId: { $in: userIds },
+        ownerModel: 'User',
+      }),
+      this.fundRequestModel.deleteMany({ userId: { $in: userIds } }),
+      this.fundLeadFormModel.deleteMany({ userId: { $in: userIds } }),
+      this.notificationModel.deleteMany({
+        recipientId: { $in: userIds },
+        recipientModel: 'User',
+      }),
+      this.watchlistModel.deleteMany({ user: { $in: userIds } }),
+      this.sellerInventoryModel.deleteMany({ sellerId: { $in: userIds } }),
+      this.receiptModel.deleteMany({ createdBy: { $in: userIds } }),
+      this.aadhaarModel.deleteMany({ user: { $in: userIds } }),
+      this.panModel.deleteMany({ user: { $in: userIds } }),
+      this.gstModel.deleteMany({ user: { $in: userIds } }),
+      this.userModel.deleteMany({ _id: { $in: userIds }, role: 'user' }),
+    ]);
+
+    // Addresses / devices via dedicated services (per-user) when bulk helpers aren't available.
+    let addressDeletes = 0;
+    let deviceDeletes = 0;
+    let brokerProfiles = 0;
+    let brokerRatings = 0;
+    for (const user of users) {
+      const id = user._id.toString();
+      try {
+        addressDeletes += await this.userAddressesService.deleteAllForUser(id);
+      } catch {
+        // ignore per-user address cleanup failures
+      }
+      try {
+        deviceDeletes += await this.deviceTokensService.deleteAllForUser(
+          id,
+          'User',
+        );
+      } catch {
+        // ignore
+      }
+      try {
+        const brokerCleanup = await this.brokerService.deleteUserBrokerData(id);
+        brokerProfiles += brokerCleanup.deletedProfiles ?? 0;
+        brokerRatings += brokerCleanup.deletedRatings ?? 0;
+      } catch {
+        // ignore
+      }
+    }
+
+    return {
+      success: true,
+      message: `Deleted ${deletedUsers.deletedCount ?? 0} user(s) created in the last ${windowHours} hour(s)`,
+      hours: windowHours,
+      since: since.toISOString(),
+      matched: users.length,
+      deletedUsers: deletedUsers.deletedCount ?? 0,
+      deleted: {
+        cancelledOrders: cancelledOrders.modifiedCount ?? 0,
+        listings: deletedListings.deletedCount ?? 0,
+        licenses: deletedLicenses.deletedCount ?? 0,
+        funds: deletedFunds.deletedCount ?? 0,
+        fundRequests: deletedFundRequests.deletedCount ?? 0,
+        fundLeadForms: deletedFundLeadForms.deletedCount ?? 0,
+        notifications: deletedNotifications.deletedCount ?? 0,
+        watchlists: deletedWatchlists.deletedCount ?? 0,
+        sellerInventory: deletedSellerInventory.deletedCount ?? 0,
+        receipts: deletedReceipts.deletedCount ?? 0,
+        aadhaar: deletedAadhaar.deletedCount ?? 0,
+        pan: deletedPan.deletedCount ?? 0,
+        gst: deletedGst.deletedCount ?? 0,
+        addresses: addressDeletes,
+        devices: deviceDeletes,
+        brokerProfiles,
+        brokerRatings,
+      },
+      users: users.map((u) => ({
+        id: u._id,
+        name: u.name,
+        email: u.email,
+        phone: u.phone,
+        companyName: u.companyName,
+        createdAt: (u as any).createdAt,
+      })),
+    };
+  }
+
   async deleteMyAccount(
     userId: string,
     dto: {
