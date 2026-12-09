@@ -394,6 +394,14 @@ export class UsersService {
       throw new ConflictException('Email already exists');
     }
 
+    const normalizedPhone = this.normalizePhoneDigits(createUserDto.phone);
+    if (normalizedPhone) {
+      const phoneExists = await this.userModel.findOne({ phone: normalizedPhone });
+      if (phoneExists) {
+        throw new ConflictException('Phone already exists');
+      }
+    }
+
     // Validate document URLs if provided
     if (createUserDto.documents?.length > 5) {
       throw new BadRequestException('Maximum 5 documents allowed');
@@ -403,9 +411,10 @@ export class UsersService {
     const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
 
     // Create user with approved status (admin created)
-    const { address, ...createUserData } = createUserDto;
+    const { address, licenseType, phone, ...createUserData } = createUserDto;
     const user = new this.userModel({
       ...createUserData,
+      ...(normalizedPhone ? { phone: normalizedPhone } : {}),
       password: hashedPassword,
       status: 'approved',
       approvedBy: new Types.ObjectId(adminId),
@@ -414,6 +423,20 @@ export class UsersService {
     });
 
     const savedUser = await user.save();
+
+    if (licenseType) {
+      const savedLicense = await this.licenseModel.create({
+        type: licenseType,
+        price: 0,
+        durationInMonths: 12,
+        userId: savedUser._id,
+        issueDate: new Date(),
+        status: LicenseStatus.ACTIVE,
+        notes: 'Granted by admin on user create',
+      });
+      savedUser.activeLicense = savedLicense._id as any;
+      await savedUser.save();
+    }
 
     const resolvedAddress = await this.resolveProfileAddress(
       savedUser._id.toString(),
@@ -433,7 +456,11 @@ export class UsersService {
       );
     }
 
-    return savedUser;
+    return this.userModel
+      .findById(savedUser._id)
+      .populate('licenses')
+      .populate('activeLicense')
+      .exec();
   }
 
   async approveUser(
@@ -678,27 +705,133 @@ export class UsersService {
     return user;
   }
 
+  private normalizePhoneDigits(phone?: string): string | undefined {
+    if (!phone?.trim()) {
+      return undefined;
+    }
+    let digits = phone.replace(/\D/g, '');
+    if (digits.startsWith('91') && digits.length >= 12) {
+      digits = digits.slice(-10);
+    } else if (digits.length > 10) {
+      digits = digits.slice(-10);
+    }
+    return digits.length >= 10 ? digits.slice(-10) : digits || undefined;
+  }
+
   async update(id: string, updateUserDto: UpdateUserDto): Promise<User> {
-    const { address, ...updateUserData } = updateUserDto;
+    const existingUser = await this.userModel.findById(id);
+    if (!existingUser) {
+      throw new NotFoundException('User not found');
+    }
+
+    const { address, licenseType, password, phone, email, ...rest } =
+      updateUserDto;
+
+    const updateUserData: Record<string, unknown> = { ...rest };
+
+    if (email !== undefined) {
+      const nextEmail = String(email || '').trim().toLowerCase();
+      if (nextEmail && nextEmail !== existingUser.email?.toLowerCase()) {
+        const emailExists = await this.userModel.findOne({
+          email: nextEmail,
+          _id: { $ne: id },
+        });
+        if (emailExists) {
+          throw new ConflictException('Email already exists for another user');
+        }
+        updateUserData.email = nextEmail;
+      } else if (!nextEmail) {
+        // Keep existing email when blank is submitted
+      } else {
+        updateUserData.email = nextEmail;
+      }
+    }
+
+    if (phone !== undefined) {
+      const nextPhone = this.normalizePhoneDigits(phone);
+      if (nextPhone && nextPhone !== this.normalizePhoneDigits(existingUser.phone)) {
+        const phoneExists = await this.userModel.findOne({
+          phone: nextPhone,
+          _id: { $ne: id },
+        });
+        if (phoneExists) {
+          throw new ConflictException('Phone already exists for another user');
+        }
+        updateUserData.phone = nextPhone;
+      } else if (String(phone).trim() === '') {
+        await this.userModel.updateOne(
+          { _id: id },
+          { $unset: { phone: 1 } },
+        );
+      } else if (nextPhone) {
+        updateUserData.phone = nextPhone;
+      }
+    }
+
+    if (password?.trim()) {
+      updateUserData.password = await bcrypt.hash(password.trim(), 10);
+    }
+
     const user = await this.userModel
       .findByIdAndUpdate(id, { $set: updateUserData }, { new: true })
       .populate('approvedBy', 'name email')
-      .populate('licenses');
+      .populate('licenses')
+      .populate('activeLicense');
 
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
+    if (licenseType) {
+      const currentType =
+        user.activeLicense &&
+        typeof user.activeLicense === 'object' &&
+        'type' in user.activeLicense
+          ? String((user.activeLicense as any).type || '').toLowerCase()
+          : '';
+
+      if (currentType !== licenseType) {
+        await this.licenseModel.updateMany(
+          {
+            userId: user._id,
+            status: LicenseStatus.ACTIVE,
+          },
+          { $set: { status: LicenseStatus.EXPIRED } },
+        );
+
+        const savedLicense = await this.licenseModel.create({
+          type: licenseType,
+          price: 0,
+          durationInMonths: 12,
+          userId: user._id,
+          issueDate: new Date(),
+          status: LicenseStatus.ACTIVE,
+          notes: 'Granted by admin user edit',
+        });
+
+        user.activeLicense = savedLicense._id as any;
+        await user.save();
+
+        if (licenseType === LicenseType.BROKER) {
+          try {
+            await this.brokerService.getBrokerProfile(user._id.toString());
+          } catch {
+            // Profile may not exist yet; grant still succeeds.
+          }
+        }
+      }
+    }
+
     const resolvedAddress = await this.resolveProfileAddress(
       user._id.toString(),
-      updateUserData.gstNumber ?? user.gstNumber,
+      (updateUserData.gstNumber as string | undefined) ?? user.gstNumber,
       address,
     );
 
-    if (updateUserData.gstNumber ?? user.gstNumber) {
+    if ((updateUserData.gstNumber as string | undefined) ?? user.gstNumber) {
       await this.syncUserAddressFromGst(
         user._id.toString(),
-        updateUserData.gstNumber ?? user.gstNumber,
+        (updateUserData.gstNumber as string | undefined) ?? user.gstNumber,
       );
     } else if (resolvedAddress) {
       await this.userAddressesService.upsertDefaultAddress(
@@ -707,7 +840,12 @@ export class UsersService {
       );
     }
 
-    return user;
+    return this.userModel
+      .findById(user._id)
+      .populate('approvedBy', 'name email')
+      .populate('licenses')
+      .populate('activeLicense')
+      .exec();
   }
 
   async banUser(id: string, reason?: string): Promise<any> {
