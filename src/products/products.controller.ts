@@ -194,6 +194,36 @@ export class ProductsController {
   }
 
   /**
+   * Bulk upload SKUs from stock CSV.
+   * Lot No. is stored as receiptId.
+   * Pass dryRun=true to only return unmatched products / not-created SKUs.
+   */
+  @Post('admin/skus/bulk-upload')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @UseInterceptors(FileInterceptor('csvFile'))
+  async bulkUploadSKUs(
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req,
+    @Query('dryRun') dryRun?: string,
+  ) {
+    if (!file) {
+      throw new BadRequestException('CSV file is required');
+    }
+
+    if (file.mimetype !== 'text/csv' && !file.originalname.endsWith('.csv')) {
+      throw new BadRequestException('File must be a CSV file');
+    }
+
+    const isDryRun =
+      dryRun === '1' || String(dryRun || '').toLowerCase() === 'true';
+
+    return this.productsService.bulkUploadSKUs(file.buffer, req.user._id, {
+      dryRun: isDryRun,
+    });
+  }
+
+  /**
    * Get all SKUs
    */
   @Get('admin/skus')

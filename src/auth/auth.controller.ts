@@ -26,10 +26,9 @@ export class AuthController {
   }
 
   @Post('superadmin')
-  // @UseGuards(JwtAuthGuard, RolesGuard)
-  // @Roles(Role.SUPER_ADMIN)
   async createSuperAdmin(@Body() createAdminDto: CreateAdminDto) {
-    return this.authService.createAdmin(createAdminDto);
+    // Bootstrap only when no admins exist; otherwise SUPER_ADMIN auth required.
+    return this.authService.bootstrapOrCreateSuperAdmin(createAdminDto);
   }
 
   @Post('admin')

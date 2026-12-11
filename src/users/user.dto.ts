@@ -7,6 +7,7 @@ import {
   MinLength,
   IsDateString,
   IsNumber,
+  ValidateIf,
 } from 'class-validator';
 import { PaginationDto } from '../common/pagination.dto';
 
@@ -173,11 +174,19 @@ export class CreateUserDto {
   email: string;
 
   @IsString()
+  @IsOptional()
+  phone?: string;
+
+  @IsString()
   @MinLength(6)
   password: string;
 
   @IsEnum(['user', 'admin', 'super_admin'])
   role: string;
+
+  @IsEnum(['basic', 'premium', 'enterprise', 'broker'])
+  @IsOptional()
+  licenseType?: string;
 }
 
 export class UpdateUserDto {
@@ -205,10 +214,16 @@ export class UpdateUserDto {
   @IsOptional()
   gstNumber?: string;
 
+  @ValidateIf((_, value) => value !== '' && value != null)
   @IsEmail()
   @IsOptional()
   email?: string;
 
+  @IsString()
+  @IsOptional()
+  phone?: string;
+
+  @ValidateIf((_, value) => value !== '' && value != null)
   @IsString()
   @MinLength(6)
   @IsOptional()
@@ -217,6 +232,11 @@ export class UpdateUserDto {
   @IsEnum(['user', 'admin', 'super_admin'])
   @IsOptional()
   role?: string;
+
+  /** Marketplace role via license: basic=Buyer, premium=Seller, enterprise=Buyer+Seller, broker=Broker */
+  @IsEnum(['basic', 'premium', 'enterprise', 'broker'])
+  @IsOptional()
+  licenseType?: string;
 
   @IsString()
   @IsOptional()
@@ -304,14 +324,15 @@ export class DeleteAccountDto {
   @IsNotEmpty()
   otp: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  actualOtp: string;
+  actualOtp?: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  target: string;
+  target?: string;
 
+  @IsOptional()
   @IsEnum(['email', 'phone'])
-  type: 'email' | 'phone';
+  type?: 'email' | 'phone';
 }

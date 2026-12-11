@@ -2,6 +2,7 @@ import {
   Injectable,
   UnauthorizedException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -20,7 +21,6 @@ import { Role } from 'src/common/roles.enum';
 export class AuthService {
   constructor(
     @InjectModel(Admin.name) private adminModel: Model<Admin>,
-    @InjectModel('User') private userModel: Model<any>,
     private jwtService: JwtService,
   ) {}
 
@@ -55,45 +55,25 @@ export class AuthService {
       };
       return this.generateToken(payload);
     }
-    console.log('Admin not found, checking user table');
-    // If not found in admin table, check user table for admin users
-    const user = await this.userModel.findOne({
-      email: loginDto.email,
-      // role: { $in: ['admin', 'super_admin'] },
-    });
+    // Admin login is restricted to the Admin collection only.
+    // App users must authenticate via the users/auth OTP or social flows.
+    throw new UnauthorizedException('Invalid credentials');
+  }
 
-    if (!user) {
-      throw new UnauthorizedException('Invalid credentials');
+  /**
+   * Allows creating the first SUPER_ADMIN without auth (bootstrap).
+   * After any admin exists, this endpoint is locked — use authenticated admin creation.
+   */
+  async bootstrapOrCreateSuperAdmin(
+    createAdminDto: CreateAdminDto,
+  ): Promise<Admin> {
+    const adminCount = await this.adminModel.countDocuments();
+    if (adminCount > 0) {
+      throw new ForbiddenException(
+        'Superadmin bootstrap is disabled because admins already exist. Authenticate as SUPER_ADMIN and use POST /auth/admin.',
+      );
     }
-
-    const isPasswordValid = await bcrypt.compare(
-      loginDto.password,
-      user.password,
-    );
-    if (!isPasswordValid) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
-
-    if (user.status !== 'approved') {
-      throw new UnauthorizedException('Account is inactive');
-    }
-
-    const payload = {
-      sub: user._id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-    };
-    return this.generateToken(payload);
-
-    // const accessToken = await this.jwtService.signAsync(payload, {
-    //   expiresIn: '1h',
-    // });
-
-    // return {
-    //   payload,
-    //   accessToken,
-    // };
+    return this.createSuperAdmin(createAdminDto);
   }
 
   async createSuperAdmin(createAdminDto: CreateAdminDto): Promise<Admin> {

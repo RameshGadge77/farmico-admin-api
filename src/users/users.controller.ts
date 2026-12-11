@@ -145,6 +145,7 @@ export class UsersController {
 
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   findAll(@Query() filters: UserFilterDto) {
     const { search, status, role, page, limit } = filters;
     return this.usersService.findAll({
@@ -179,59 +180,17 @@ export class UsersController {
 
   @Get(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   findOne(@Param('id') id: string) {
     return this.usersService.findOne(id);
   }
 
-  // @Put(':id')
-  // @UseGuards(JwtAuthGuard, RolesGuard)
-  // @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  // @UseInterceptors(
-  //   FileFieldsInterceptor([{ name: 'documents', maxCount: 5 }], {
-  //     fileFilter: (req, file, callback) => {
-  //       const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
-  //       if (!allowedTypes.includes(file.mimetype)) {
-  //         return callback(
-  //           new BadRequestException(
-  //             'Only PDF, JPEG, or PNG files are allowed!',
-  //           ),
-  //           false,
-  //         );
-  //       }
-  //       callback(null, true);
-  //     },
-  //     limits: {
-  //       fileSize: 5 * 1024 * 1024, // limit to 5 MB per file
-  //     },
-  //   }),
-  // )
-  // async update(
-  //   @Param('id') id: string,
-  //   @Body() updateUserDto: UpdateUserDto,
-  //   @UploadedFiles() files: { documents?: Express.Multer.File[] },
-  // ) {
-  //   const documentUrls: string[] = [];
-
-  //   // If new documents are uploaded
-  //   if (files?.documents) {
-  //     for (const file of files.documents) {
-  //       const url = await this.s3Service.uploadFile(
-  //         file.buffer,
-  //         file.originalname,
-  //         file.mimetype,
-  //       );
-  //       documentUrls.push(url);
-  //     }
-  //   }
-
-  //   // Only include documents in update if new files were uploaded
-  //   const updateData = {
-  //     ...updateUserDto,
-  //     ...(documentUrls.length > 0 && { documents: documentUrls }),
-  //   };
-
-  //   return this.usersService.update(id, updateData);
-  // }
+  @Put(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
+    return this.usersService.update(id, updateUserDto);
+  }
 
   @Put('update-info')
   @UseGuards(JwtUserAuthGuard)
@@ -354,6 +313,18 @@ export class UsersController {
     return this.usersService.approveUser(id, approveUserDto, req.user._id);
   }
 
+  /**
+   * Destructive admin cleanup: delete users created in the recent window
+   * (default last 1 hour). Useful after a bad bulk import.
+   */
+  @Delete('cleanup/last-hour')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  deleteUsersCreatedInLastHour(@Query('hours') hours?: string) {
+    const parsedHours = hours ? Number(hours) : 1;
+    return this.usersService.deleteUsersCreatedWithinHours(parsedHours);
+  }
+
   @Delete(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
@@ -381,8 +352,11 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   downloadTemplate(@Res() res: Response) {
-    const csvTemplate =
-      'name,email,password,role\nJohn Doe,john@example.com,password123,user\nJane Smith,jane@example.com,password456,admin';
+    const csvTemplate = [
+      'name,email,password,phone,role,companyName,designation,gstNumber,status,licenseType,licenseDurationMonths,licensePrice',
+      'John Doe,john@example.com,FarmicoSeller@2026,9876543210,user,Acme Traders,Owner,27AAAAA0000A1Z5,approved,premium,12,0',
+      'Jane Traders,,FarmicoSeller@2026,9123456780,user,Jane Traders,,,approved,premium,12,0',
+    ].join('\n');
 
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader(
@@ -436,14 +410,22 @@ export class UsersController {
     @Body('target') target: string,
     @Body('otp') otp: string,
     @Body('type') type: 'email' | 'phone',
-    @Body('actualOtp') actualOtp: string,
+    @Body('actualOtp') actualOtp?: string,
+    @Body('purpose')
+    purpose?: 'signup' | 'login' | 'forgot-password' | 'account-delete',
   ) {
+    // Shipped mobile app always sends actualOtp from the send-otp response.
     if (!target || !otp || !type || !actualOtp) {
       throw new BadRequestException('All fields are required');
     }
 
-    console.log(`Received OTP verification request for ${type}: ${target}`);
-    return this.usersService.verifyOtp(target, otp, type, actualOtp);
+    return this.usersService.verifyOtp(
+      target,
+      otp,
+      type,
+      actualOtp,
+      purpose || 'signup',
+    );
   }
 
   @Post('check-user-exists')
@@ -474,11 +456,6 @@ export class UsersController {
     @Body('target') target: string,
     @Body('type') type: 'email' | 'phone',
   ) {
-    console.log('==== SEND LOGIN OTP HIT ====');
-    console.log({
-      target,
-      type,
-    });
     if (!target || !type) {
       throw new BadRequestException('Target and type are required');
     }
@@ -561,6 +538,8 @@ export class UsersController {
   }
 
   @Post('test-email')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   async testEmail() {
     return this.usersService.sendTestEmail('yashthakur10052@gmail.com');
   }
@@ -667,7 +646,9 @@ export class UsersController {
   }
 
   @Post('test-otp')
-  async sendTestOtp() {
-    return this.usersService.sendTestOtp();
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async sendTestOtp(@Body('phone') phone?: string) {
+    return this.usersService.sendTestOtp(phone);
   }
 }

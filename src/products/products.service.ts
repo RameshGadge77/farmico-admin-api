@@ -12,6 +12,7 @@ import {
   CreateSKUDto,
   UpdateSKUDto,
   BulkUploadProductsResponseDto,
+  BulkUploadSKUsResponseDto,
 } from './dto/product.dto';
 import { PaginatedResponse } from '../common/pagination.dto';
 import { S3Service } from '../s3/s3.service';
@@ -1488,6 +1489,709 @@ export class ProductsService {
       .select('name category packagingUnit qualityType createdBy createdAt');
   }
 
+  private static readonly MUMBAI_1_STORAGE_NAME = 'Mumbai 1';
+  private static readonly MUMBAI_1_STORE_ID = 'MUMBAI_1';
+
+  private normalizeMatchKey(value: string): string {
+    return String(value || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+      .replace(/\s+/g, ' ');
+  }
+
+  /** Normalize common stock-sheet spellings toward catalog names. */
+  private canonicalizeProductTokens(value: string): string {
+    return this.normalizeMatchKey(value)
+      .replace(/\bkernal\b/g, 'kernel')
+      .replace(/\bkernals\b/g, 'kernels')
+      .replace(/\braising\b/g, 'raisin')
+      .replace(/\bappricot\b/g, 'apricot')
+      .replace(/\bcarway\b/g, 'caraway')
+      .replace(/\bdryfruits\b/g, 'dryfruit')
+      .replace(/\bdry fruits\b/g, 'dryfruit')
+      .replace(/\baniseeds\b/g, 'aniseed')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private getCsvCell(row: Record<string, string>, ...keys: string[]): string {
+    for (const key of keys) {
+      const direct = row[key];
+      if (direct != null && String(direct).trim()) {
+        return String(direct).trim();
+      }
+      const found = Object.entries(row).find(
+        ([header]) =>
+          this.normalizeMatchKey(header) === this.normalizeMatchKey(key),
+      );
+      if (found?.[1] != null && String(found[1]).trim()) {
+        return String(found[1]).trim();
+      }
+    }
+    return '';
+  }
+
+  private attrName(value: unknown): string {
+    if (value && typeof value === 'object' && 'name' in (value as object)) {
+      return String((value as { name?: string }).name || '');
+    }
+    return '';
+  }
+
+  private attrValue(value: unknown): string {
+    if (value && typeof value === 'object' && 'value' in (value as object)) {
+      return String((value as { value?: string }).value || '');
+    }
+    return '';
+  }
+
+  private attrDefaultQuantity(value: unknown): number | undefined {
+    if (value && typeof value === 'object' && 'defaultQuantity' in (value as object)) {
+      const qty = Number((value as { defaultQuantity?: number }).defaultQuantity);
+      return Number.isFinite(qty) ? qty : undefined;
+    }
+    return undefined;
+  }
+
+  private parseStockProductName(productName: string): {
+    commodityHint: string;
+    packQty?: number;
+    packType?: string;
+    qualityHint?: string;
+  } {
+    let raw = String(productName || '').trim();
+    if (!raw) {
+      return { commodityHint: '' };
+    }
+
+    // "Crate30 Kg" → "Crate 30 Kg"
+    raw = raw.replace(
+      /(bag|box|crate|bucket|jotta)\s*(\d)/gi,
+      '$1 $2',
+    );
+
+    let qualityHint: string | undefined;
+    const qualityMatch = raw.match(/\(([^)]+)\)\s*\.?$/);
+    if (qualityMatch) {
+      qualityHint = qualityHint || qualityMatch[1].trim();
+      raw = `${raw.slice(0, qualityMatch.index)}${raw.slice(
+        (qualityMatch.index || 0) + qualityMatch[0].length,
+      )}`.trim();
+    }
+
+    // Also capture mid-name quality like "Apricot Kernal ( Kashta) Bag 50 Kg"
+    const midQuality = raw.match(/\(([^)]+)\)/);
+    if (midQuality && !qualityHint) {
+      qualityHint = midQuality[1].trim();
+      raw = raw.replace(midQuality[0], ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    const patterns: RegExp[] = [
+      // Almond Kernal 12 Kg Box
+      /^(.+?)\s+(\d+(?:\.\d+)?)\s*(?:kg|gms?|g)?\s*(bag|box|crate|bucket|jotta)\s*\.?$/i,
+      // Abjosh Box 15 Kg / Brazil Nuts Box 20 Kg
+      /^(.+?)\s+(bag|box|crate|bucket|jotta)\s+(\d+(?:\.\d+)?)\s*(?:kg|gms?|g)?\s*\.?$/i,
+      // Basil Seeds Bags 50 Kg (plural pack word)
+      /^(.+?)\s+bags?\s+(\d+(?:\.\d+)?)\s*(?:kg|gms?|g)?\s*\.?$/i,
+    ];
+
+    for (const pattern of patterns) {
+      const match = raw.match(pattern);
+      if (!match) continue;
+
+      if (pattern === patterns[0]) {
+        return {
+          commodityHint: match[1].trim(),
+          packQty: Number(match[2]),
+          packType: match[3].replace(/s$/i, '').toLowerCase(),
+          qualityHint,
+        };
+      }
+      if (pattern === patterns[1]) {
+        return {
+          commodityHint: match[1].trim(),
+          packQty: Number(match[3]),
+          packType: match[2].replace(/s$/i, '').toLowerCase(),
+          qualityHint,
+        };
+      }
+      return {
+        commodityHint: match[1].trim(),
+        packQty: Number(match[2]),
+        packType: 'bag',
+        qualityHint,
+      };
+    }
+
+    const qtyMatch = raw.match(/(\d+(?:\.\d+)?)\s*(?:kg|gms?|g)?/i);
+    const packMatch = raw.match(/\b(bags?|box|crate|bucket|jotta)\b/i);
+    let commodity = raw
+      .replace(/\b\d+(?:\.\d+)?\s*(?:kg|gms?|g)?\b/gi, ' ')
+      .replace(/\b(bags?|box|crate|bucket|jotta)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    return {
+      commodityHint: commodity,
+      packQty: qtyMatch ? Number(qtyMatch[1]) : undefined,
+      packType: packMatch
+        ? packMatch[1].replace(/s$/i, '').toLowerCase()
+        : undefined,
+      qualityHint,
+    };
+  }
+
+  private describeProduct(product: {
+    _id: Types.ObjectId;
+    name?: string;
+    commodity?: unknown;
+    packagingUnit?: unknown;
+    category?: unknown;
+    qualityType?: unknown;
+  }): string {
+    const commodity = this.attrName(product.commodity) || product.name || 'Unknown';
+    const packaging = this.attrName(product.packagingUnit) || '-';
+    const qty = this.attrDefaultQuantity(product.packagingUnit);
+    const category = this.attrName(product.category) || '-';
+    const quality = this.attrName(product.qualityType) || '-';
+    return `${commodity} / ${packaging}${qty != null ? ` ${qty}` : ''} / ${category} / ${quality}`;
+  }
+
+  private scoreProductAgainstStock(
+    productName: string,
+    product: {
+      _id: Types.ObjectId;
+      name?: string;
+      commodity?: unknown;
+      packagingUnit?: unknown;
+      category?: unknown;
+      qualityType?: unknown;
+    },
+  ): number {
+    const parsed = this.parseStockProductName(productName);
+    const hint = this.canonicalizeProductTokens(parsed.commodityHint);
+    const fullNeedle = this.canonicalizeProductTokens(productName);
+    if (!hint && !fullNeedle) {
+      return 0;
+    }
+
+    const commodityName = this.canonicalizeProductTokens(
+      this.attrName(product.commodity) || product.name || '',
+    );
+    if (!commodityName) {
+      return 0;
+    }
+
+    let score = 0;
+
+    if (commodityName === hint || commodityName === fullNeedle) {
+      score += 1000;
+    } else if (hint && (fullNeedle.startsWith(commodityName) || hint.startsWith(commodityName))) {
+      score += 700 + Math.min(commodityName.length, 80);
+    } else if (hint && commodityName.startsWith(hint)) {
+      score += 650 + Math.min(hint.length, 80);
+    } else if (hint && (fullNeedle.includes(commodityName) || hint.includes(commodityName))) {
+      // Prefer longer commodity labels to avoid "Dates" beating "Wet Dates"
+      score += 400 + Math.min(commodityName.length, 80);
+    } else if (hint && commodityName.includes(hint)) {
+      score += 350 + Math.min(hint.length, 80);
+    } else {
+      // Token overlap fallback
+      const hintTokens = new Set(hint.split(' ').filter((t) => t.length > 2));
+      const commodityTokens = commodityName.split(' ').filter((t) => t.length > 2);
+      const overlap = commodityTokens.filter((t) => hintTokens.has(t)).length;
+      if (overlap === 0) {
+        return 0;
+      }
+      score += overlap * 80;
+    }
+
+    const packName = this.canonicalizeProductTokens(
+      `${this.attrName(product.packagingUnit)} ${this.attrValue(product.packagingUnit)}`,
+    );
+    const packQty = this.attrDefaultQuantity(product.packagingUnit);
+
+    if (parsed.packQty != null && packQty != null) {
+      if (packQty === parsed.packQty) {
+        score += 450;
+      } else {
+        score -= 200;
+      }
+    }
+
+    if (parsed.packType) {
+      if (packName.includes(parsed.packType)) {
+        score += 220;
+      } else if (packName) {
+        score -= 80;
+      }
+    }
+
+    if (parsed.qualityHint) {
+      const quality = this.canonicalizeProductTokens(
+        `${this.attrName(product.qualityType)} ${this.attrValue(product.qualityType)}`,
+      );
+      const qualityHint = this.canonicalizeProductTokens(parsed.qualityHint);
+      if (quality && (quality.includes(qualityHint) || qualityHint.includes(quality))) {
+        score += 180;
+      }
+    }
+
+    return score;
+  }
+
+  private resolveProductMatch(
+    productName: string,
+    products: Array<{
+      _id: Types.ObjectId;
+      name?: string;
+      commodity?: unknown;
+      packagingUnit?: unknown;
+      category?: unknown;
+      qualityType?: unknown;
+    }>,
+  ):
+    | { ok: true; productId: Types.ObjectId; label: string; score: number }
+    | { ok: false; error: string } {
+    if (!productName?.trim()) {
+      return { ok: false, error: 'Missing Product Name / productId' };
+    }
+
+    const scored = products
+      .map((product) => ({
+        product,
+        score: this.scoreProductAgainstStock(productName, product),
+        label: this.describeProduct(product),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    if (!scored.length) {
+      const parsed = this.parseStockProductName(productName);
+      return {
+        ok: false,
+        error: `No matching product for "${productName}" (parsed commodity="${parsed.commodityHint}", pack=${parsed.packType || '-'} ${parsed.packQty ?? '-'})`,
+      };
+    }
+
+    const best = scored[0];
+    // Require a meaningful commodity+attribute match, not weak token overlap alone
+    if (best.score < 700) {
+      return {
+        ok: false,
+        error: `Weak product match for "${productName}" (best: ${best.label}, score=${best.score})`,
+      };
+    }
+
+    const tied = scored.filter(
+      (entry) =>
+        entry.score === best.score &&
+        !entry.product._id.equals(best.product._id),
+    );
+    if (tied.length) {
+      return {
+        ok: false,
+        error: `Ambiguous product match for "${productName}": ${[best, ...tied]
+          .slice(0, 3)
+          .map((e) => e.label)
+          .join(' | ')}`,
+      };
+    }
+
+    // If runner-up is very close and packaging differs, treat as ambiguous
+    const runnerUp = scored.find(
+      (entry) => !entry.product._id.equals(best.product._id),
+    );
+    if (runnerUp && best.score - runnerUp.score < 80) {
+      return {
+        ok: false,
+        error: `Ambiguous product match for "${productName}": ${best.label} vs ${runnerUp.label}`,
+      };
+    }
+
+    return {
+      ok: true,
+      productId: best.product._id,
+      label: best.label,
+      score: best.score,
+    };
+  }
+
+  /**
+   * All imported stock SKUs are assigned to the single warehouse "Mumbai 1".
+   * Creates it if missing.
+   */
+  private async ensureMumbai1StorageUnit(): Promise<Types.ObjectId> {
+    const existing = await this.storageUnitModel
+      .findOne({
+        $or: [
+          { name: new RegExp(`^\\s*${ProductsService.MUMBAI_1_STORAGE_NAME}\\s*$`, 'i') },
+          { storeId: new RegExp(`^\\s*${ProductsService.MUMBAI_1_STORE_ID}\\s*$`, 'i') },
+          { storeId: /^mumbai[\s_-]*1$/i },
+        ],
+      })
+      .select('_id')
+      .lean();
+
+    if (existing?._id) {
+      return existing._id as Types.ObjectId;
+    }
+
+    const created = await this.storageUnitModel.create({
+      storeId: ProductsService.MUMBAI_1_STORE_ID,
+      name: ProductsService.MUMBAI_1_STORAGE_NAME,
+      type: 'warehouse',
+      address: {
+        line1: 'Mumbai 1',
+        city: 'Mumbai',
+        state: 'Maharashtra',
+        country: 'India',
+      },
+    });
+
+    return created._id as Types.ObjectId;
+  }
+
+  /**
+   * Bulk create SKUs from stock CSV.
+   * Lot No. → receiptId. partyName/brandName stored as text.
+   * Product Name is matched to catalog products using commodity + packaging attributes.
+   * All rows use storage unit "Mumbai 1" (Location column ignored).
+   * dryRun=true evaluates matches and returns unmatched/not-created lists without writing.
+   */
+  async bulkUploadSKUs(
+    csvBuffer: Buffer,
+    adminId: string,
+    options?: { dryRun?: boolean },
+  ): Promise<BulkUploadSKUsResponseDto> {
+    const dryRun = Boolean(options?.dryRun);
+    const result: BulkUploadSKUsResponseDto = {
+      totalProcessed: 0,
+      successful: 0,
+      failed: 0,
+      skipped: 0,
+      dryRun,
+      errors: [],
+      unmatchedProducts: [],
+      notCreatedSKUs: [],
+      skippedSKUs: [],
+      createdSKUs: [],
+    };
+
+    const rows: Record<string, string>[] = [];
+    const csvString = csvBuffer.toString();
+    const stream = Readable.from([csvString]);
+
+    await new Promise<void>((resolve, reject) => {
+      stream
+        .pipe(csv())
+        .on('data', (row) => rows.push(row))
+        .on('end', () => resolve())
+        .on('error', (err) => reject(err));
+    });
+
+    result.totalProcessed = rows.length;
+    if (!rows.length) {
+      return result;
+    }
+
+    const [products, existingSkus, mumbai1Id] = await Promise.all([
+      this.productModel
+        .find({ isActive: { $ne: false } })
+        .populate('commodity', 'name')
+        .populate('packagingUnit', 'name value defaultQuantity')
+        .populate('category', 'name value')
+        .populate('qualityType', 'name value')
+        .select('_id name commodity packagingUnit category qualityType')
+        .lean(),
+      this.skuModel.find({ status: 'active' }).select('receiptId').lean(),
+      dryRun
+        ? Promise.resolve(null as Types.ObjectId | null)
+        : this.ensureMumbai1StorageUnit(),
+    ]);
+
+    const existingReceiptIds = new Set(
+      existingSkus
+        .map((sku) => this.normalizeMatchKey(String(sku.receiptId || '')))
+        .filter(Boolean),
+    );
+    const seenReceiptIdsInCsv = new Set<string>();
+
+    const adminObjectId = new Types.ObjectId(adminId);
+    const storageObjectId = mumbai1Id;
+    const unmatchedByProduct = new Map<
+      string,
+      BulkUploadSKUsResponseDto['unmatchedProducts'][number]
+    >();
+
+    const pushSkipped = (entry: {
+      row: number;
+      receiptId?: string;
+      partyName?: string;
+      brandName?: string;
+      productName?: string;
+      reason: string;
+    }) => {
+      result.skipped++;
+      result.skippedSKUs.push(entry);
+      result.notCreatedSKUs.push({
+        row: entry.row,
+        receiptId: entry.receiptId,
+        partyName: entry.partyName,
+        brandName: entry.brandName,
+        productName: entry.productName,
+        reason: entry.reason,
+      });
+    };
+
+    const pushFailure = (entry: {
+      row: number;
+      receiptId?: string;
+      partyName?: string;
+      brandName?: string;
+      productName?: string;
+      error: string;
+      isProductMatchFailure?: boolean;
+    }) => {
+      result.failed++;
+      result.errors.push({
+        row: entry.row,
+        receiptId: entry.receiptId,
+        productName: entry.productName,
+        partyName: entry.partyName,
+        brandName: entry.brandName,
+        error: entry.error,
+      });
+      result.notCreatedSKUs.push({
+        row: entry.row,
+        receiptId: entry.receiptId,
+        partyName: entry.partyName,
+        brandName: entry.brandName,
+        productName: entry.productName,
+        reason: entry.error,
+      });
+
+      if (entry.isProductMatchFailure && entry.productName) {
+        const key = entry.productName;
+        const parsed = this.parseStockProductName(entry.productName);
+        const existing = unmatchedByProduct.get(key);
+        if (existing) {
+          existing.skuRowCount += 1;
+          if (
+            entry.receiptId &&
+            existing.sampleReceiptIds.length < 8 &&
+            !existing.sampleReceiptIds.includes(entry.receiptId)
+          ) {
+            existing.sampleReceiptIds.push(entry.receiptId);
+          }
+        } else {
+          unmatchedByProduct.set(key, {
+            productName: entry.productName,
+            commodityHint: parsed.commodityHint || undefined,
+            packQty: parsed.packQty,
+            packType: parsed.packType,
+            qualityHint: parsed.qualityHint,
+            skuRowCount: 1,
+            error: entry.error,
+            sampleReceiptIds: entry.receiptId ? [entry.receiptId] : [],
+          });
+        }
+      }
+    };
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const rowNumber = i + 2;
+
+      const receiptId = this.getCsvCell(
+        row,
+        'receiptId',
+        'Lot No.',
+        'Lot No',
+        'lotNo',
+        'lot_no',
+        'Lot Number',
+      );
+      const productName = this.getCsvCell(
+        row,
+        'productName',
+        'Product Name',
+        'product',
+      );
+      const partyName =
+        this.getCsvCell(row, 'partyName', 'Party Name', 'party') || undefined;
+      const brandName =
+        this.getCsvCell(row, 'brandName', 'Marka/Brand', 'Brand', 'brand') ||
+        undefined;
+      const productIdOverride = this.getCsvCell(row, 'productId', 'Product Id');
+
+      try {
+        if (!receiptId) {
+          pushFailure({
+            row: rowNumber,
+            productName,
+            partyName,
+            brandName,
+            error: 'Missing Lot No. / receiptId',
+          });
+          continue;
+        }
+
+        const receiptKey = this.normalizeMatchKey(receiptId);
+        if (existingReceiptIds.has(receiptKey)) {
+          pushSkipped({
+            row: rowNumber,
+            receiptId,
+            partyName,
+            brandName,
+            productName,
+            reason: 'Skipped: Lot No. already exists in SKU table',
+          });
+          continue;
+        }
+        if (seenReceiptIdsInCsv.has(receiptKey)) {
+          pushSkipped({
+            row: rowNumber,
+            receiptId,
+            partyName,
+            brandName,
+            productName,
+            reason: 'Skipped: duplicate Lot No. already seen earlier in this CSV',
+          });
+          continue;
+        }
+
+        let productObjectId: Types.ObjectId | null = null;
+        if (productIdOverride) {
+          if (!Types.ObjectId.isValid(productIdOverride)) {
+            pushFailure({
+              row: rowNumber,
+              receiptId,
+              partyName,
+              brandName,
+              productName,
+              error: `Invalid productId: ${productIdOverride}`,
+              isProductMatchFailure: true,
+            });
+            continue;
+          }
+          productObjectId = new Types.ObjectId(productIdOverride);
+          const overrideId = productObjectId;
+          const exists = products.some(
+            (p) => String(p._id) === overrideId.toString(),
+          );
+          if (!exists) {
+            const live = await this.productModel
+              .findById(overrideId)
+              .select('_id');
+            if (!live) {
+              pushFailure({
+                row: rowNumber,
+                receiptId,
+                partyName,
+                brandName,
+                productName,
+                error: `Product not found: ${productIdOverride}`,
+                isProductMatchFailure: true,
+              });
+              continue;
+            }
+          }
+        } else {
+          const matched = this.resolveProductMatch(productName, products as any);
+          if (matched.ok === false) {
+            pushFailure({
+              row: rowNumber,
+              receiptId,
+              partyName,
+              brandName,
+              productName,
+              error: matched.error,
+              isProductMatchFailure: true,
+            });
+            continue;
+          }
+          productObjectId = matched.productId;
+        }
+
+        // Reserve lot so later CSV rows with the same Lot No. are skipped.
+        seenReceiptIdsInCsv.add(receiptKey);
+
+        if (dryRun) {
+          result.successful++;
+          result.createdSKUs.push({
+            skuId: `DRY-RUN-${receiptId}`,
+            receiptId,
+            productId: productObjectId.toString(),
+            storageUnit: 'Mumbai 1',
+            partyName,
+            brandName,
+          });
+          continue;
+        }
+
+        if (!storageObjectId) {
+          pushFailure({
+            row: rowNumber,
+            receiptId,
+            partyName,
+            brandName,
+            productName,
+            error: 'Mumbai 1 storage unit is unavailable',
+          });
+          continue;
+        }
+
+        const timestamp = Date.now().toString().slice(-6);
+        const receiptIdLast6 = receiptId.slice(-6).toUpperCase();
+        const productIdLast6 = productObjectId.toString().slice(-6).toUpperCase();
+        const skuId = `SKU-${receiptIdLast6}-${productIdLast6}-${timestamp}`;
+
+        const sku = await this.skuModel.create({
+          skuId,
+          receiptId,
+          productId: productObjectId,
+          storageUnit: storageObjectId,
+          brandName,
+          partyName,
+          createdBy: adminObjectId,
+          status: 'active',
+        });
+
+        existingReceiptIds.add(receiptKey);
+        result.successful++;
+        result.createdSKUs.push({
+          skuId: sku.skuId,
+          receiptId: sku.receiptId,
+          productId: productObjectId.toString(),
+          storageUnit: storageObjectId.toString(),
+          partyName,
+          brandName,
+        });
+      } catch (error) {
+        // If create failed after reserving the lot, free it so a retry row can try.
+        if (receiptId) {
+          seenReceiptIdsInCsv.delete(this.normalizeMatchKey(receiptId));
+        }
+        pushFailure({
+          row: rowNumber,
+          receiptId: receiptId || undefined,
+          partyName,
+          brandName,
+          productName: productName || undefined,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
+
+    result.unmatchedProducts = Array.from(unmatchedByProduct.values()).sort(
+      (a, b) => b.skuRowCount - a.skuRowCount || a.productName.localeCompare(b.productName),
+    );
+
+    return result;
+  }
+
   /**
    * Admin creates a SKU manually
    */
@@ -1525,6 +2229,7 @@ export class ProductsService {
       productId: new Types.ObjectId(dto.productId),
       storageUnit: new Types.ObjectId(dto.storageUnit),
       brandName: dto.brandName,
+      partyName: dto.partyName,
       ...(dto.bestBefore ? { bestBefore: new Date(dto.bestBefore) } : {}),
       createdBy: new Types.ObjectId(adminId),
       status: 'active',
@@ -1591,6 +2296,10 @@ export class ProductsService {
 
     if (dto.brandName !== undefined) {
       sku.brandName = dto.brandName;
+    }
+
+    if (dto.partyName !== undefined) {
+      sku.partyName = dto.partyName;
     }
 
     if (dto.bestBefore !== undefined) {

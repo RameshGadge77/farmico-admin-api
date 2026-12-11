@@ -55,9 +55,19 @@ import { Receipt } from '../receipts/schemas/receipt.schema';
 import { Watchlist } from '../schemas/watchlist.schema';
 import { SellerInventory } from '../products/schemas/seller-inventory.schema';
 
+type PendingOtp = {
+  code: string;
+  expiresAt: number;
+  purpose: string;
+};
+
 @Injectable()
 export class UsersService {
   private transporter: nodemailer.Transporter;
+  /** In-memory OTP store. Key: `${purpose}:${type}:${normalizedTarget}` */
+  private readonly pendingOtps = new Map<string, PendingOtp>();
+  private readonly otpTtlMs = 5 * 60 * 1000;
+
   constructor(
     @InjectModel(User.name) private userModel: Model<User>,
     @InjectModel(Aadhaar.name) private aadhaarModel: Model<Aadhaar>,
@@ -384,6 +394,14 @@ export class UsersService {
       throw new ConflictException('Email already exists');
     }
 
+    const normalizedPhone = this.normalizePhoneDigits(createUserDto.phone);
+    if (normalizedPhone) {
+      const phoneExists = await this.userModel.findOne({ phone: normalizedPhone });
+      if (phoneExists) {
+        throw new ConflictException('Phone already exists');
+      }
+    }
+
     // Validate document URLs if provided
     if (createUserDto.documents?.length > 5) {
       throw new BadRequestException('Maximum 5 documents allowed');
@@ -393,9 +411,10 @@ export class UsersService {
     const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
 
     // Create user with approved status (admin created)
-    const { address, ...createUserData } = createUserDto;
+    const { address, licenseType, phone, ...createUserData } = createUserDto;
     const user = new this.userModel({
       ...createUserData,
+      ...(normalizedPhone ? { phone: normalizedPhone } : {}),
       password: hashedPassword,
       status: 'approved',
       approvedBy: new Types.ObjectId(adminId),
@@ -404,6 +423,20 @@ export class UsersService {
     });
 
     const savedUser = await user.save();
+
+    if (licenseType) {
+      const savedLicense = await this.licenseModel.create({
+        type: licenseType,
+        price: 0,
+        durationInMonths: 12,
+        userId: savedUser._id,
+        issueDate: new Date(),
+        status: LicenseStatus.ACTIVE,
+        notes: 'Granted by admin on user create',
+      });
+      savedUser.activeLicense = savedLicense._id as any;
+      await savedUser.save();
+    }
 
     const resolvedAddress = await this.resolveProfileAddress(
       savedUser._id.toString(),
@@ -423,7 +456,11 @@ export class UsersService {
       );
     }
 
-    return savedUser;
+    return this.userModel
+      .findById(savedUser._id)
+      .populate('licenses')
+      .populate('activeLicense')
+      .exec();
   }
 
   async approveUser(
@@ -668,27 +705,133 @@ export class UsersService {
     return user;
   }
 
+  private normalizePhoneDigits(phone?: string): string | undefined {
+    if (!phone?.trim()) {
+      return undefined;
+    }
+    let digits = phone.replace(/\D/g, '');
+    if (digits.startsWith('91') && digits.length >= 12) {
+      digits = digits.slice(-10);
+    } else if (digits.length > 10) {
+      digits = digits.slice(-10);
+    }
+    return digits.length >= 10 ? digits.slice(-10) : digits || undefined;
+  }
+
   async update(id: string, updateUserDto: UpdateUserDto): Promise<User> {
-    const { address, ...updateUserData } = updateUserDto;
+    const existingUser = await this.userModel.findById(id);
+    if (!existingUser) {
+      throw new NotFoundException('User not found');
+    }
+
+    const { address, licenseType, password, phone, email, ...rest } =
+      updateUserDto;
+
+    const updateUserData: Record<string, unknown> = { ...rest };
+
+    if (email !== undefined) {
+      const nextEmail = String(email || '').trim().toLowerCase();
+      if (nextEmail && nextEmail !== existingUser.email?.toLowerCase()) {
+        const emailExists = await this.userModel.findOne({
+          email: nextEmail,
+          _id: { $ne: id },
+        });
+        if (emailExists) {
+          throw new ConflictException('Email already exists for another user');
+        }
+        updateUserData.email = nextEmail;
+      } else if (!nextEmail) {
+        // Keep existing email when blank is submitted
+      } else {
+        updateUserData.email = nextEmail;
+      }
+    }
+
+    if (phone !== undefined) {
+      const nextPhone = this.normalizePhoneDigits(phone);
+      if (nextPhone && nextPhone !== this.normalizePhoneDigits(existingUser.phone)) {
+        const phoneExists = await this.userModel.findOne({
+          phone: nextPhone,
+          _id: { $ne: id },
+        });
+        if (phoneExists) {
+          throw new ConflictException('Phone already exists for another user');
+        }
+        updateUserData.phone = nextPhone;
+      } else if (String(phone).trim() === '') {
+        await this.userModel.updateOne(
+          { _id: id },
+          { $unset: { phone: 1 } },
+        );
+      } else if (nextPhone) {
+        updateUserData.phone = nextPhone;
+      }
+    }
+
+    if (password?.trim()) {
+      updateUserData.password = await bcrypt.hash(password.trim(), 10);
+    }
+
     const user = await this.userModel
       .findByIdAndUpdate(id, { $set: updateUserData }, { new: true })
       .populate('approvedBy', 'name email')
-      .populate('licenses');
+      .populate('licenses')
+      .populate('activeLicense');
 
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
+    if (licenseType) {
+      const currentType =
+        user.activeLicense &&
+        typeof user.activeLicense === 'object' &&
+        'type' in user.activeLicense
+          ? String((user.activeLicense as any).type || '').toLowerCase()
+          : '';
+
+      if (currentType !== licenseType) {
+        await this.licenseModel.updateMany(
+          {
+            userId: user._id,
+            status: LicenseStatus.ACTIVE,
+          },
+          { $set: { status: LicenseStatus.EXPIRED } },
+        );
+
+        const savedLicense = await this.licenseModel.create({
+          type: licenseType,
+          price: 0,
+          durationInMonths: 12,
+          userId: user._id,
+          issueDate: new Date(),
+          status: LicenseStatus.ACTIVE,
+          notes: 'Granted by admin user edit',
+        });
+
+        user.activeLicense = savedLicense._id as any;
+        await user.save();
+
+        if (licenseType === LicenseType.BROKER) {
+          try {
+            await this.brokerService.getBrokerProfile(user._id.toString());
+          } catch {
+            // Profile may not exist yet; grant still succeeds.
+          }
+        }
+      }
+    }
+
     const resolvedAddress = await this.resolveProfileAddress(
       user._id.toString(),
-      updateUserData.gstNumber ?? user.gstNumber,
+      (updateUserData.gstNumber as string | undefined) ?? user.gstNumber,
       address,
     );
 
-    if (updateUserData.gstNumber ?? user.gstNumber) {
+    if ((updateUserData.gstNumber as string | undefined) ?? user.gstNumber) {
       await this.syncUserAddressFromGst(
         user._id.toString(),
-        updateUserData.gstNumber ?? user.gstNumber,
+        (updateUserData.gstNumber as string | undefined) ?? user.gstNumber,
       );
     } else if (resolvedAddress) {
       await this.userAddressesService.upsertDefaultAddress(
@@ -697,7 +840,12 @@ export class UsersService {
       );
     }
 
-    return user;
+    return this.userModel
+      .findById(user._id)
+      .populate('approvedBy', 'name email')
+      .populate('licenses')
+      .populate('activeLicense')
+      .exec();
   }
 
   async banUser(id: string, reason?: string): Promise<any> {
@@ -789,13 +937,162 @@ export class UsersService {
     }
   }
 
+  /**
+   * Admin cleanup helper: permanently delete role=user accounts created within
+   * the last N hours, plus associated licenses / KYC / funds / listings data.
+   */
+  async deleteUsersCreatedWithinHours(hours = 1) {
+    const windowHours =
+      Number.isFinite(hours) && hours > 0 && hours <= 24 ? hours : 1;
+    const since = new Date(Date.now() - windowHours * 60 * 60 * 1000);
+
+    const users = await this.userModel
+      .find({
+        role: 'user',
+        createdAt: { $gte: since },
+      })
+      .select('_id email phone name companyName createdAt')
+      .lean()
+      .exec();
+
+    if (!users.length) {
+      return {
+        success: true,
+        message: `No users found created in the last ${windowHours} hour(s)`,
+        hours: windowHours,
+        since: since.toISOString(),
+        matched: 0,
+        deletedUsers: 0,
+        deleted: {},
+        users: [],
+      };
+    }
+
+    const userIds = users.map((u) => u._id);
+
+    const [
+      cancelledOrders,
+      deletedListings,
+      deletedLicenses,
+      deletedFunds,
+      deletedFundRequests,
+      deletedFundLeadForms,
+      deletedNotifications,
+      deletedWatchlists,
+      deletedSellerInventory,
+      deletedReceipts,
+      deletedAadhaar,
+      deletedPan,
+      deletedGst,
+      deletedUsers,
+    ] = await Promise.all([
+      this.orderModel.updateMany(
+        {
+          userId: { $in: userIds },
+          userModel: 'User',
+          status: { $in: ['OPEN', 'PARTIALLY_FILLED'] },
+        },
+        { $set: { status: 'CANCELLED' } },
+      ),
+      this.productListingModel.deleteMany({
+        $or: [
+          { seller: { $in: userIds } },
+          { createdBy: { $in: userIds } },
+        ],
+      }),
+      this.licenseModel.deleteMany({ userId: { $in: userIds } }),
+      this.fundModel.deleteMany({
+        ownerId: { $in: userIds },
+        ownerModel: 'User',
+      }),
+      this.fundRequestModel.deleteMany({ userId: { $in: userIds } }),
+      this.fundLeadFormModel.deleteMany({ userId: { $in: userIds } }),
+      this.notificationModel.deleteMany({
+        recipientId: { $in: userIds },
+        recipientModel: 'User',
+      }),
+      this.watchlistModel.deleteMany({ user: { $in: userIds } }),
+      this.sellerInventoryModel.deleteMany({ sellerId: { $in: userIds } }),
+      this.receiptModel.deleteMany({ createdBy: { $in: userIds } }),
+      this.aadhaarModel.deleteMany({ user: { $in: userIds } }),
+      this.panModel.deleteMany({ user: { $in: userIds } }),
+      this.gstModel.deleteMany({ user: { $in: userIds } }),
+      this.userModel.deleteMany({ _id: { $in: userIds }, role: 'user' }),
+    ]);
+
+    // Addresses / devices via dedicated services (per-user) when bulk helpers aren't available.
+    let addressDeletes = 0;
+    let deviceDeletes = 0;
+    let brokerProfiles = 0;
+    let brokerRatings = 0;
+    for (const user of users) {
+      const id = user._id.toString();
+      try {
+        addressDeletes += await this.userAddressesService.deleteAllForUser(id);
+      } catch {
+        // ignore per-user address cleanup failures
+      }
+      try {
+        deviceDeletes += await this.deviceTokensService.deleteAllForUser(
+          id,
+          'User',
+        );
+      } catch {
+        // ignore
+      }
+      try {
+        const brokerCleanup = await this.brokerService.deleteUserBrokerData(id);
+        brokerProfiles += brokerCleanup.deletedProfiles ?? 0;
+        brokerRatings += brokerCleanup.deletedRatings ?? 0;
+      } catch {
+        // ignore
+      }
+    }
+
+    return {
+      success: true,
+      message: `Deleted ${deletedUsers.deletedCount ?? 0} user(s) created in the last ${windowHours} hour(s)`,
+      hours: windowHours,
+      since: since.toISOString(),
+      matched: users.length,
+      deletedUsers: deletedUsers.deletedCount ?? 0,
+      deleted: {
+        cancelledOrders: cancelledOrders.modifiedCount ?? 0,
+        listings: deletedListings.deletedCount ?? 0,
+        licenses: deletedLicenses.deletedCount ?? 0,
+        funds: deletedFunds.deletedCount ?? 0,
+        fundRequests: deletedFundRequests.deletedCount ?? 0,
+        fundLeadForms: deletedFundLeadForms.deletedCount ?? 0,
+        notifications: deletedNotifications.deletedCount ?? 0,
+        watchlists: deletedWatchlists.deletedCount ?? 0,
+        sellerInventory: deletedSellerInventory.deletedCount ?? 0,
+        receipts: deletedReceipts.deletedCount ?? 0,
+        aadhaar: deletedAadhaar.deletedCount ?? 0,
+        pan: deletedPan.deletedCount ?? 0,
+        gst: deletedGst.deletedCount ?? 0,
+        addresses: addressDeletes,
+        devices: deviceDeletes,
+        brokerProfiles,
+        brokerRatings,
+      },
+      users: users.map((u) => ({
+        id: u._id,
+        name: u.name,
+        email: u.email,
+        phone: u.phone,
+        companyName: u.companyName,
+        createdAt: (u as any).createdAt,
+      })),
+    };
+  }
+
   async deleteMyAccount(
     userId: string,
     dto: {
       otp: string;
-      actualOtp: string;
-      target: string;
-      type: 'email' | 'phone';
+      actualOtp?: string;
+      target?: string;
+      type?: 'email' | 'phone';
     },
   ) {
     if (!Types.ObjectId.isValid(userId)) {
@@ -809,20 +1106,34 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const normalizedTarget =
-      dto.type === 'email'
-        ? dto.target.trim().toLowerCase()
-        : dto.target.trim();
+    const type: 'email' | 'phone' =
+      dto.type || (user.phone?.trim() ? 'phone' : 'email');
     const userTarget =
-      dto.type === 'email' ? user.email?.toLowerCase() : user.phone?.trim();
+      type === 'email' ? user.email?.toLowerCase() : user.phone?.trim();
 
-    if (!userTarget || userTarget !== normalizedTarget) {
+    if (!userTarget) {
       throw new BadRequestException(
-        'Verification target does not match your account',
+        'Your account does not have an email or phone number for verification',
       );
     }
 
-    await this.verifyOtp(normalizedTarget, dto.otp, dto.type, dto.actualOtp);
+    if (dto.target?.trim()) {
+      const normalizedTarget =
+        type === 'email' ? dto.target.trim().toLowerCase() : dto.target.trim();
+      if (userTarget !== normalizedTarget) {
+        throw new BadRequestException(
+          'Verification target does not match your account',
+        );
+      }
+    }
+
+    await this.verifyOtp(
+      userTarget,
+      dto.otp,
+      type,
+      dto.actualOtp,
+      'account-delete',
+    );
 
     const [
       cancelledOrders,
@@ -926,7 +1237,7 @@ export class UsersService {
     }
 
     const otp = this.generateOtp(6);
-    console.log(`Generated account deletion OTP for ${type} ${target}: ${otp}`);
+    this.storeOtp(target, type, otp, 'account-delete');
 
     if (type === 'email') {
       await this.transporter.sendMail({
@@ -1069,104 +1380,247 @@ export class UsersService {
         .on('end', async () => {
           result.totalProcessed = users.length;
 
+          // Prefetch existing contacts once (avoids N+1 lookups that slow bulk imports).
+          const candidateEmails = new Set<string>();
+          const candidatePhones = new Set<string>();
+          for (const row of users) {
+            const emailRaw = row.email?.toString().trim().toLowerCase();
+            if (emailRaw && emailRaw !== 'na' && emailRaw.includes('@')) {
+              candidateEmails.add(emailRaw);
+            }
+            const phoneRaw = row.phone?.toString().trim();
+            if (phoneRaw) {
+              let digits = phoneRaw.replace(/\D/g, '');
+              if (digits.startsWith('91') && digits.length >= 12) {
+                digits = digits.slice(2, 12);
+              } else if (digits.length >= 10) {
+                digits = digits.slice(-10);
+              }
+              if (digits.length === 10) {
+                candidatePhones.add(digits);
+              }
+            }
+          }
+
+          const orFilters: Record<string, unknown>[] = [];
+          if (candidateEmails.size) {
+            orFilters.push({ email: { $in: [...candidateEmails] } });
+          }
+          if (candidatePhones.size) {
+            orFilters.push({ phone: { $in: [...candidatePhones] } });
+          }
+
+          const existingUsers = orFilters.length
+            ? await this.userModel
+                .find({ $or: orFilters })
+                .select('email phone')
+                .lean()
+                .exec()
+            : [];
+
+          const existingEmails = new Set(
+            existingUsers
+              .map((u) => u.email?.toLowerCase())
+              .filter(Boolean) as string[],
+          );
+          const existingPhones = new Set(
+            existingUsers.map((u) => u.phone).filter(Boolean) as string[],
+          );
+
+          // Reuse password hashes for repeated passwords (seller CSV uses one default).
+          const passwordHashCache = new Map<string, string>();
+          const hashPassword = async (password: string) => {
+            const cached = passwordHashCache.get(password);
+            if (cached) {
+              return cached;
+            }
+            const hashed = await bcrypt.hash(password, 8);
+            passwordHashCache.set(password, hashed);
+            return hashed;
+          };
+
           for (let i = 0; i < users.length; i++) {
             const userData = users[i];
             const rowNumber = i + 2;
 
             try {
-              // Validate required fields (companyName is optional)
-              if (!userData.name || !userData.email || !userData.password) {
+              const name = userData.name?.toString().trim();
+              const emailRaw = userData.email?.toString().trim();
+              const email =
+                emailRaw && emailRaw.toLowerCase() !== 'na'
+                  ? emailRaw.toLowerCase()
+                  : undefined;
+              const phoneRaw = userData.phone?.toString().trim();
+              const phoneDigits = phoneRaw
+                ? phoneRaw.replace(/\D/g, '')
+                : '';
+              let phone =
+                phoneDigits.length >= 10 ? phoneDigits.slice(-10) : undefined;
+              if (phoneDigits.startsWith('91') && phoneDigits.length >= 12) {
+                phone = phoneDigits.slice(2, 12);
+              }
+
+              if (!name || (!email && !phone)) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email || 'Unknown',
-                  error: 'Missing required fields (name, email, password)',
+                  email: email || phone || 'Unknown',
+                  error:
+                    'Missing required fields (name + email or phone). Password defaults if omitted.',
                 });
                 continue;
               }
 
-              // Validate email format
-              const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-              if (!emailRegex.test(userData.email)) {
+              let resolvedEmail = email;
+              let resolvedPhone = phone;
+
+              if (resolvedEmail) {
+                const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+                if (!emailRegex.test(resolvedEmail)) {
+                  result.failed++;
+                  result.errors.push({
+                    row: rowNumber,
+                    email: resolvedEmail,
+                    error: 'Invalid email format',
+                  });
+                  continue;
+                }
+              }
+
+              // Idempotent import: if email or phone already exists in DB, skip.
+              // (Within-file contact collisions should already be resolved in the CSV.)
+              if (resolvedEmail && existingEmails.has(resolvedEmail)) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email,
-                  error: 'Invalid email format',
+                  email: resolvedEmail,
+                  error: 'Skipped: email already exists',
                 });
                 continue;
               }
 
-              // Check if user already exists
-              const existingUser = await this.userModel.findOne({
-                email: userData.email.toLowerCase(),
-              });
-
-              if (existingUser) {
+              if (resolvedPhone && existingPhones.has(resolvedPhone)) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email,
-                  error: 'Email already exists',
+                  email: resolvedEmail || resolvedPhone || 'Unknown',
+                  error: 'Skipped: phone already exists',
                 });
                 continue;
               }
 
-              // Validate password length
-              if (userData.password.length < 6) {
+              if (!resolvedEmail && !resolvedPhone) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email,
+                  email: email || phone || 'Unknown',
+                  error: 'Missing email and phone after normalization',
+                });
+                continue;
+              }
+
+              const password =
+                userData.password?.toString().trim() || 'FarmicoSeller@2026';
+              if (password.length < 6) {
+                result.failed++;
+                result.errors.push({
+                  row: rowNumber,
+                  email: email || phone || 'Unknown',
                   error: 'Password must be at least 6 characters',
                 });
                 continue;
               }
 
-              // Set default role if not provided or validate provided role
               const allowedRoles = ['user', 'admin', 'super_admin'];
               const role = userData.role?.toLowerCase() || 'user';
               if (!allowedRoles.includes(role)) {
                 result.failed++;
                 result.errors.push({
                   row: rowNumber,
-                  email: userData.email,
+                  email: email || phone || 'Unknown',
                   error: `Invalid role. Allowed roles: ${allowedRoles.join(', ')}`,
                 });
                 continue;
               }
 
-              // Hash password
-              const hashedPassword = await bcrypt.hash(userData.password, 10);
+              const hashedPassword = await hashPassword(password);
+              const statusRaw = userData.status?.toString().trim().toLowerCase();
+              const status = [
+                'pending',
+                'approved',
+                'rejected',
+                'active',
+                'inactive',
+              ].includes(statusRaw)
+                ? statusRaw
+                : 'approved';
 
-              // Create user with optional companyName
               const newUser = new this.userModel({
-                name: userData.name.trim(),
-                email: userData.email.toLowerCase().trim(),
+                name,
+                email: resolvedEmail,
+                phone: resolvedPhone,
                 password: hashedPassword,
-                role: role,
-                companyName: userData.companyName
-                  ? userData.companyName.trim()
-                  : undefined, // Handle optional field
-                status: 'pending',
+                role,
+                companyName: userData.companyName?.toString().trim() || undefined,
+                designation: userData.designation?.toString().trim() || undefined,
+                gstNumber: userData.gstNumber?.toString().trim() || undefined,
+                fullName: userData.fullName?.toString().trim() || name,
+                status,
                 createdBy: new Types.ObjectId(adminId),
-                createdAt: new Date(),
               });
 
               await newUser.save();
+
+              if (resolvedEmail) {
+                existingEmails.add(resolvedEmail);
+              }
+              if (resolvedPhone) {
+                existingPhones.add(resolvedPhone);
+              }
+
+              const licenseType = userData.licenseType
+                ?.toString()
+                .trim()
+                .toLowerCase();
+              const allowedLicenseTypes = [
+                'basic',
+                'premium',
+                'enterprise',
+                'broker',
+              ];
+              if (licenseType && allowedLicenseTypes.includes(licenseType)) {
+                const durationInMonths = Number(
+                  userData.licenseDurationMonths || 12,
+                );
+                const license = new this.licenseModel({
+                  type: licenseType,
+                  price: Number(userData.licensePrice || 0),
+                  durationInMonths:
+                    Number.isFinite(durationInMonths) && durationInMonths > 0
+                      ? durationInMonths
+                      : 12,
+                  userId: newUser._id,
+                  issueDate: new Date(),
+                  status: 'active',
+                  notes: 'Granted via bulk user upload',
+                });
+                const savedLicense = await license.save();
+                newUser.activeLicense = savedLicense._id as any;
+                await newUser.save();
+              }
 
               result.successful++;
               result.createdUsers.push({
                 name: newUser.name,
                 email: newUser.email,
                 role: newUser.role,
-                companyName: newUser.companyName, // Include in response
+                companyName: newUser.companyName,
               });
             } catch (error) {
               result.failed++;
               result.errors.push({
                 row: rowNumber,
-                email: userData.email || 'Unknown',
+                email: userData.email || userData.phone || 'Unknown',
                 error: error.message || 'Unknown error occurred',
               });
             }
@@ -1251,15 +1705,58 @@ export class UsersService {
   //   }
   // }
 
+  private otpKey(
+    target: string,
+    type: 'email' | 'phone',
+    purpose: string,
+  ): string {
+    const normalized =
+      type === 'email' ? target.trim().toLowerCase() : target.trim();
+    return `${purpose}:${type}:${normalized}`;
+  }
+
+  private storeOtp(
+    target: string,
+    type: 'email' | 'phone',
+    code: string,
+    purpose: string,
+  ): void {
+    this.pendingOtps.set(this.otpKey(target, type, purpose), {
+      code,
+      expiresAt: Date.now() + this.otpTtlMs,
+      purpose,
+    });
+  }
+
+  private consumeOtp(
+    target: string,
+    type: 'email' | 'phone',
+    code: string,
+    purpose: string,
+  ): boolean {
+    const key = this.otpKey(target, type, purpose);
+    const pending = this.pendingOtps.get(key);
+    if (!pending) {
+      return false;
+    }
+    if (Date.now() > pending.expiresAt) {
+      this.pendingOtps.delete(key);
+      return false;
+    }
+    if (pending.code !== code) {
+      return false;
+    }
+    this.pendingOtps.delete(key);
+    return true;
+  }
+
   private async sendPhoneOtpViaMsg91(
     target: string,
     otp: string,
   ): Promise<void> {
-    console.log('📨 sendPhoneOtpViaMsg91 called with:', { target, otp });
     const authKey = process.env.MSG91_AUTH_KEY;
     const templateId = process.env.MSG91_TEMPLATE_ID;
     const senderId = process.env.MSG91_SENDER_ID;
-    console.log({ authKey, templateId, senderId });
 
     if (!authKey) {
       throw new Error('MSG91_AUTH_KEY is not configured');
@@ -1310,11 +1807,7 @@ export class UsersService {
 
   // send OTP (email or phone)
   async sendOtp(target: string, type: 'email' | 'phone') {
-    console.log('📨 sendOtp called with:', { target, type });
-
-    // Validate target is not empty
     if (!target || target.trim() === '') {
-      console.error('❌ Empty target provided to sendOtp');
       throw new Error('Target email/phone cannot be empty');
     }
 
@@ -1329,65 +1822,47 @@ export class UsersService {
     }
 
     const otp = this.generateOtp(6);
-    console.log(`Generated OTP for ${type} ${target}: ${otp}`);
+    this.storeOtp(target, type, otp, 'signup');
 
     if (type === 'email') {
-      console.log('📧 Sending email to:', target);
-      console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
-        // from: process.env.EMAIL_USER,
         from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
       });
-      console.log(`OTP sent to email: ${target}`);
     } else if (type === 'phone') {
       await this.sendPhoneOtpViaMsg91(target, otp);
-      console.log(`OTP sent to phone: ${target}`);
     }
 
-    // For demo/testing: return OTP (remove in production)
+    // Returned for the shipped mobile app, which verifies via actualOtp client round-trip.
     return { success: true, otp };
   }
 
   async sendOtpForgotPassword(target: string, type: 'email' | 'phone') {
-    console.log('📨 sendOtpForgotPassword called with:', { target, type });
-
-    // Validate target is not empty
     if (!target || target.trim() === '') {
-      console.error('❌ Empty target provided to sendOtpForgotPassword');
       throw new Error('Target email/phone cannot be empty');
     }
 
     const otp = this.generateOtp(6);
-    console.log(`Generated OTP for ${type} ${target}: ${otp}`);
+    this.storeOtp(target, type, otp, 'forgot-password');
 
     if (type === 'email') {
-      console.log('📧 Sending forgot password email to:', target);
-      console.log('📧 Email config - from:', process.env.EMAIL_USER);
       await this.transporter.sendMail({
-        // from: process.env.EMAIL_USER,
         from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
       });
-      console.log(`OTP sent to email: ${target}`);
     } else if (type === 'phone') {
       await this.sendPhoneOtpViaMsg91(target, otp);
-      console.log(`OTP sent to phone: ${target}`);
     }
 
-    // For demo/testing: return OTP (remove in production)
     return { success: true, otp };
   }
 
   async sendLoginOtp(target: string, type: 'email' | 'phone') {
-    console.log('📨 sendLoginOtp called with:', { target, type });
-
     if (!target || target.trim() === '') {
-      console.error('❌ Empty target provided to sendLoginOtp');
       throw new Error('Target email/phone cannot be empty');
     }
 
@@ -1402,20 +1877,17 @@ export class UsersService {
     }
 
     const otp = this.generateOtp(6);
-    console.log(`Generated login OTP for ${type} ${target}: ${otp}`);
+    this.storeOtp(target, type, otp, 'login');
 
     if (type === 'email') {
       await this.transporter.sendMail({
-        // from: process.env.EMAIL_USER,
         from: '"Farmico World Alerts" <noreply@farmico.world>',
         to: target,
         subject: 'Your Login OTP Code',
         text: `Your OTP is ${otp}. It expires in 5 minutes.`,
       });
-      console.log(`Login OTP sent to email: ${target}`);
     } else if (type === 'phone') {
       await this.sendPhoneOtpViaMsg91(target, otp);
-      console.log(`Login OTP sent to phone: ${target}`);
     }
 
     return { success: true, otp };
@@ -1477,30 +1949,39 @@ export class UsersService {
   //   return { success: true, otp, userExists: true };
   // }
 
-  async sendOtpForReceipt(target: string, type = 'phone') {
+  async sendOtpForReceipt(target: string, type: 'email' | 'phone' = 'phone') {
     const otp = this.generateOtp(6);
-    console.log('sending otp to ', target);
+    this.storeOtp(target, type, otp, 'receipt');
     await this.sendPhoneOtpViaMsg91(target, otp);
-    console.log('otp sent to ', target);
-    console.log('OTP:', otp);
     return otp;
   }
 
-  // verify OTP (for demo, compare with passed value)
+  /**
+   * Compatibility verify for the shipped mobile app:
+   * 1) Prefer server-side store when present
+   * 2) Fall back to otp === actualOtp (legacy client round-trip)
+   */
   async verifyOtp(
     target: string,
     otp: string,
     type: 'email' | 'phone',
-    actualOtp: string,
+    actualOtp?: string,
+    purpose:
+      | 'signup'
+      | 'login'
+      | 'forgot-password'
+      | 'account-delete'
+      | 'receipt' = 'signup',
   ) {
-    console.log(`Verifying OTP for ${type} ${target}: ${otp}`);
-    if (otp === actualOtp) {
-      console.log('OTP verification successful');
+    if (this.consumeOtp(target, type, otp, purpose)) {
       return { success: true };
-    } else {
-      console.log('OTP verification failed');
-      throw new BadRequestException('Invalid OTP');
     }
+
+    if (actualOtp && otp === actualOtp) {
+      return { success: true };
+    }
+
+    throw new BadRequestException('Invalid OTP');
   }
 
   /**
@@ -1570,11 +2051,20 @@ export class UsersService {
     }
   }
 
-  async loginUser(data: LoginUserDto) {
-    console.log({ data });
-    const user = await this.userModel.findOne({
-      [data.type]: data.target.toLowerCase(),
-    });
+  async loginUser(data: LoginUserDto & { otp?: string }) {
+    const type = (data.type === 'email' ? 'email' : 'phone') as
+      | 'email'
+      | 'phone';
+    const target =
+      type === 'email' ? data.target.trim().toLowerCase() : data.target.trim();
+
+    // Optional OTP check for newer clients. Shipped app verifies via /users/verify-otp
+    // first, then calls login without otp — keep that path working.
+    if (data.otp?.trim()) {
+      await this.verifyOtp(target, data.otp.trim(), type, undefined, 'login');
+    }
+
+    const user = await this.userModel.findOne({ [type]: target });
     if (user) {
       if (user.status === 'rejected') {
         return {
@@ -1585,10 +2075,6 @@ export class UsersService {
       }
 
       const token = await this.generateToken(user.id);
-      console.log({
-        success: true,
-        accessToken: token,
-      });
       return {
         success: true,
         accessToken: token,
@@ -2449,15 +2935,7 @@ export class UsersService {
   }
 
   async sendTestEmail(to: string) {
-    console.log('==== SEND TEST EMAIL HIT ====');
-    console.log({
-      transporter: this.transporter,
-    });
-    console.log('EMAIL_USER:', process.env.EMAIL_USER);
-    console.log('EMAIL_PASS length:', process.env.EMAIL_PASS?.length);
-    console.log('EMAIL_PASS:', process.env.EMAIL_PASS);
     await this.transporter.sendMail({
-      // from: process.env.EMAIL_USER,
       from: '"Farmico World Alerts" <noreply@farmico.world>',
       to,
       subject: 'FarmicoX - Test Email',
@@ -2467,15 +2945,21 @@ export class UsersService {
     return { success: true, message: `Test email sent to ${to}` };
   }
 
-  async sendTestOtp() {
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  async sendTestOtp(phone?: string) {
+    const target = (phone || '').trim();
+    if (!target) {
+      throw new BadRequestException(
+        'Provide a phone number in the request body to send a test OTP',
+      );
+    }
 
-    await this.sendPhoneOtpViaMsg91('6307465366', otp);
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    this.storeOtp(target, 'phone', otp, 'login');
+    await this.sendPhoneOtpViaMsg91(target, otp);
 
     return {
       success: true,
-      phone: '6307465366',
-      // phone: '8839036394',
+      phone: target,
       otp,
       message: 'OTP sent successfully',
     };
