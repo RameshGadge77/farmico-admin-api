@@ -185,13 +185,6 @@ export class UsersController {
     return this.usersService.findOne(id);
   }
 
-  @Put(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  async update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
-    return this.usersService.update(id, updateUserDto);
-  }
-
   @Put('update-info')
   @UseGuards(JwtUserAuthGuard)
   @UseInterceptors(
@@ -300,6 +293,14 @@ export class UsersController {
       console.log('=== UPDATE INFO CONTROLLER ERROR END ===');
       throw error;
     }
+  }
+
+  // Must stay below 'update-info': Nest matches routes in order, and ':id' would catch it.
+  @Put(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  async update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
+    return this.usersService.update(id, updateUserDto);
   }
 
   @Put(':id/approve')
