@@ -212,26 +212,8 @@ export class UsersController {
     @Request() req,
   ) {
     try {
-      console.log('=== UPDATE INFO CONTROLLER START ===');
-      console.log(
-        'Raw request user object:',
-        JSON.stringify(req.user, null, 2),
-      );
-      console.log('Request headers:', JSON.stringify(req.headers, null, 2));
-      console.log(
-        'Update info DTO received:',
-        JSON.stringify(updateInfoDto, null, 2),
-      );
-      console.log('Files received:', files ? Object.keys(files) : 'No files');
-
-      // Get user ID from authenticated token
-      const userId = req.user._id || req.user.id || req.user.sub;
-      console.log('Extracted user ID:', userId);
-      console.log('User ID type:', typeof userId);
-
+      const userId = req.user?._id || req.user?.id || req.user?.sub;
       if (!userId) {
-        console.error('❌ No user ID found in token!');
-        console.log('Available user object keys:', Object.keys(req.user || {}));
         throw new BadRequestException(
           'User ID not found in authentication token',
         );
@@ -241,23 +223,14 @@ export class UsersController {
 
       // If new documents are uploaded
       if (files?.documents) {
-        console.log(
-          `📁 Processing ${files.documents.length} document files...`,
-        );
         for (const file of files.documents) {
-          console.log(
-            `Uploading file: ${file.originalname}, size: ${file.size}, type: ${file.mimetype}`,
-          );
           const url = await this.s3Service.uploadFile(
             file.buffer,
             file.originalname,
             file.mimetype,
           );
           documentUrls.push(url);
-          console.log(`✅ File uploaded successfully: ${url}`);
         }
-      } else {
-        console.log('📁 No documents to upload');
       }
 
       // Only include documents in update if new files were uploaded
@@ -266,31 +239,10 @@ export class UsersController {
         ...(documentUrls.length > 0 && { documents: documentUrls }),
       };
 
-      console.log(
-        'Final update data being sent to service:',
-        JSON.stringify(updateData, null, 2),
-      );
-      console.log('User ID being passed to service:', userId);
-
-      const result = await this.usersService.updateInfo(updateData, userId);
-
-      console.log(
-        '✅ Update successful, result:',
-        JSON.stringify(result, null, 2),
-      );
-      console.log('=== UPDATE INFO CONTROLLER END ===');
-
-      return result;
+      return await this.usersService.updateInfo(updateData, userId);
     } catch (error) {
-      console.error('❌ UPDATE INFO CONTROLLER ERROR:');
-      console.error('Error name:', error.name);
-      console.error('Error message:', error.message);
-      console.error('Error stack:', error.stack);
-      console.error(
-        'Full error object:',
-        JSON.stringify(error, Object.getOwnPropertyNames(error), 2),
-      );
-      console.log('=== UPDATE INFO CONTROLLER ERROR END ===');
+      // Never log headers, tokens or the user object here.
+      console.error('update-info failed:', error?.message);
       throw error;
     }
   }

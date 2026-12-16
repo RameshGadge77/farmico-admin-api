@@ -1,4 +1,11 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import {
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class SignUpUserDto {
   @IsString()
@@ -34,9 +41,17 @@ export class LoginUserDto {
 }
 
 export class GoogleAuthDto {
+  /** Google ID token. When sent, email comes from the verified token. */
+  @IsString()
+  @IsOptional()
+  @MaxLength(16000)
+  idToken?: string;
+
+  /** Old apps send only this (no token). Required when idToken is absent. */
+  @ValidateIf((o) => !o.idToken)
   @IsEmail()
   @IsNotEmpty()
-  email: string;
+  email?: string;
 
   @IsString()
   @IsOptional()
@@ -44,9 +59,17 @@ export class GoogleAuthDto {
 }
 
 export class AppleAuthDto {
+  /** Apple identity token. When sent, appleId/email come from the verified token. */
+  @IsString()
+  @IsOptional()
+  @MaxLength(16000)
+  identityToken?: string;
+
+  /** Old apps send only this (no token). Required when identityToken is absent. */
+  @ValidateIf((o) => !o.identityToken)
   @IsString()
   @IsNotEmpty()
-  appleId: string;
+  appleId?: string;
 
   @IsEmail()
   @IsOptional()

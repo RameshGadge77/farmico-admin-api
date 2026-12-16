@@ -1576,6 +1576,36 @@ export class OrderbookController {
     return this.withdrawOrder(orderId, req);
   }
 
+  @Get('market-stats')
+  async getAllMarketStatistics() {
+    try {
+      // Get all unique symbols from trades
+      const symbols = await this.tradeModel.distinct('symbol');
+
+      // Get statistics for each symbol
+      const allStats = await Promise.all(
+        symbols.map(async (symbol) => {
+          // Get productId from symbol (you might need to adjust this based on your symbol format)
+          const product =
+            await this.productMarketService.getProductBySymbol(symbol);
+          const productId = product ? product._id.toString() : null;
+
+          if (productId) {
+            return this.getMarketStatistics(productId);
+          }
+          return null;
+        }),
+      );
+
+      // Filter out null results
+      return allStats.filter((stat) => stat !== null);
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to get all market statistics: ${error.message}`,
+      );
+    }
+  }
+
   @Get(':id')
   @UseGuards(JwtUserAuthGuard)
   async getOrderById(@Param('id') orderId: string, @Request() req) {
@@ -2616,36 +2646,6 @@ export class OrderbookController {
     } catch (error) {
       throw new BadRequestException(
         `Failed to get market statistics: ${error.message}`,
-      );
-    }
-  }
-
-  @Get('market-stats')
-  async getAllMarketStatistics() {
-    try {
-      // Get all unique symbols from trades
-      const symbols = await this.tradeModel.distinct('symbol');
-
-      // Get statistics for each symbol
-      const allStats = await Promise.all(
-        symbols.map(async (symbol) => {
-          // Get productId from symbol (you might need to adjust this based on your symbol format)
-          const product =
-            await this.productMarketService.getProductBySymbol(symbol);
-          const productId = product ? product._id.toString() : null;
-
-          if (productId) {
-            return this.getMarketStatistics(productId);
-          }
-          return null;
-        }),
-      );
-
-      // Filter out null results
-      return allStats.filter((stat) => stat !== null);
-    } catch (error) {
-      throw new BadRequestException(
-        `Failed to get all market statistics: ${error.message}`,
       );
     }
   }

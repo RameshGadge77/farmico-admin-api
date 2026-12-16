@@ -50,6 +50,38 @@ export class OrderStatusController {
   }
 
   /**
+   * Get user's orders (buyer or seller)
+   * GET /order-status/my-orders
+   */
+  @Get('my-orders')
+  async getUserOrders(@Request() req) {
+    try {
+      const userId = req.user._id || req.user.userId;
+      const userModel = req.user.userType === 'admin' ? 'Admin' : 'User';
+
+      if (!userId) {
+        throw new BadRequestException('User ID not found in token');
+      }
+
+      const orders = await this.orderStatusService.getUserOrders(
+        userId,
+        userModel,
+      );
+      return {
+        statusCode: HttpStatus.OK,
+        message: 'Your orders retrieved successfully',
+        data: orders,
+      };
+    } catch (error) {
+      return {
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: error.message,
+        data: null,
+      };
+    }
+  }
+
+  /**
    * Get single order status flow by ID
    * GET /order-status/:id
    */
@@ -227,38 +259,6 @@ export class OrderStatusController {
           startDate,
           endDate,
         },
-      };
-    } catch (error) {
-      return {
-        statusCode: HttpStatus.BAD_REQUEST,
-        message: error.message,
-        data: null,
-      };
-    }
-  }
-
-  /**
-   * Get user's orders (buyer or seller)
-   * GET /order-status/my-orders
-   */
-  @Get('my-orders')
-  async getUserOrders(@Request() req) {
-    try {
-      const userId = req.user._id || req.user.userId;
-      const userModel = req.user.userType === 'admin' ? 'Admin' : 'User';
-
-      if (!userId) {
-        throw new BadRequestException('User ID not found in token');
-      }
-
-      const orders = await this.orderStatusService.getUserOrders(
-        userId,
-        userModel,
-      );
-      return {
-        statusCode: HttpStatus.OK,
-        message: 'Your orders retrieved successfully',
-        data: orders,
       };
     } catch (error) {
       return {

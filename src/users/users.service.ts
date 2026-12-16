@@ -3,7 +3,13 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import {
+  allowedAudiences,
+  socialTokenRequired,
+  verifySocialToken,
+} from '../auth/social-token.verifier';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { User } from './user.schema';
@@ -2088,7 +2094,28 @@ export class UsersService {
   }
 
   async googleAuth(data: GoogleAuthDto) {
-    const email = data.email.toLowerCase().trim();
+    let email: string;
+    let name = data.name;
+    if (data.idToken && allowedAudiences('google').length > 0) {
+      // Trust only what Google signed.
+      const claims = await verifySocialToken(data.idToken, 'google');
+      if (!claims.email || !claims.emailVerified) {
+        throw new UnauthorizedException('Google account email is not verified');
+      }
+      email = claims.email;
+      name = name || claims.name;
+    } else if (socialTokenRequired()) {
+      throw new UnauthorizedException('Google sign-in token is required');
+    } else {
+      // Legacy: old app versions send only the email. Remove by setting
+      // SOCIAL_LOGIN_REQUIRE_TOKEN=true once those versions are retired.
+      if (!data.email) {
+        throw new BadRequestException('email is required');
+      }
+      console.warn('google-auth: legacy login without token');
+      email = data.email.toLowerCase().trim();
+    }
+
     let user = await this.userModel.findOne({ email });
 
     if (user?.status === 'rejected') {
@@ -2102,8 +2129,8 @@ export class UsersService {
     if (!user) {
       user = await this.userModel.create({
         email,
-        name: data.name,
-        fullName: data.name,
+        name,
+        fullName: name,
         status: 'approved',
         role: 'user',
       });
@@ -2117,7 +2144,29 @@ export class UsersService {
     };
   }
 
-  async appleAuth(data: AppleAuthDto) {
+  async appleAuth(input: AppleAuthDto) {
+    // Resolve who this is: from a verified Apple token, or (legacy) the request body.
+    const data: { appleId: string; email?: string; name?: string } = {
+      appleId: input.appleId as string,
+      email: input.email,
+      name: input.name,
+    };
+    if (input.identityToken && allowedAudiences('apple').length > 0) {
+      const claims = await verifySocialToken(input.identityToken, 'apple');
+      data.appleId = claims.sub;
+      // Only an email Apple signed may be used (it links existing accounts).
+      data.email = claims.email && claims.emailVerified ? claims.email : undefined;
+    } else if (socialTokenRequired()) {
+      throw new UnauthorizedException('Apple sign-in token is required');
+    } else {
+      // Legacy: old app versions send only appleId/email. Remove by setting
+      // SOCIAL_LOGIN_REQUIRE_TOKEN=true once those versions are retired.
+      if (!data.appleId) {
+        throw new BadRequestException('appleId is required');
+      }
+      console.warn('apple-auth: legacy login without token');
+    }
+
     // First try to find by Apple ID (subsequent sign-ins)
     let user = await this.userModel.findOne({ appleId: data.appleId });
 
@@ -2139,8 +2188,6 @@ export class UsersService {
         message: 'Your account has been rejected. Please contact support.',
       };
     }
-
-    console.log({ data });
 
     if (!user) {
       if (!data.email) {
