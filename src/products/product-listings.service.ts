@@ -1886,6 +1886,7 @@ export class ProductListingsService {
       approvalStage: { $in: ['approved_stage1', 'approved_stage2'] },
       availableUnits: { $gt: 0 },
       seller: new Types.ObjectId(userId),
+      deletedAt: null, // hide listings the seller archived
     };
 
     const listings = await this.listingModel
