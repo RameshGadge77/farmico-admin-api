@@ -49,11 +49,13 @@ export class LicensesController {
   }
 
   @Get('my-licenses')
+  @UseGuards(JwtUserAuthGuard)
   getMyLicenses(@Request() req) {
     return this.licensesService.findByUserId(req.user._id);
   }
 
   @Get('active')
+  @UseGuards(JwtUserAuthGuard)
   getActiveLicenses(@Request() req) {
     return this.licensesService.getActiveLicenses(req.user._id);
   }
@@ -73,11 +75,13 @@ export class LicensesController {
   }
 
   @Get(':id')
+  @UseGuards(JwtUserAuthGuard)
   findOne(@Param('id') id: string) {
     return this.licensesService.findOne(id);
   }
 
   @Patch(':id')
+  @UseGuards(JwtUserAuthGuard)
   update(
     @Param('id') id: string,
     @Body() updateLicenseDto: UpdateLicenseDto,
