@@ -21,8 +21,19 @@ export class WatchlistService {
     @InjectModel(ActiveSku.name) private activeSkuModel: Model<ActiveSku>,
   ) {}
 
+  /** Apps send either the ActiveSku _id or the SKU code (e.g. "EXT-FARMICO-..."). */
+  private async findActiveSku(skuIdOrCode: string) {
+    if (typeof skuIdOrCode !== 'string' || !skuIdOrCode.trim()) return null;
+    const value = skuIdOrCode.trim();
+    if (Types.ObjectId.isValid(value)) {
+      const byId = await this.activeSkuModel.findById(value);
+      if (byId) return byId;
+    }
+    return this.activeSkuModel.findOne({ skuId: value });
+  }
+
   async addToWatchlist(user: ObjectId, skuId: string) {
-    const activeSku = await this.activeSkuModel.findById(skuId);
+    const activeSku = await this.findActiveSku(skuId);
     if (!activeSku) {
       throw new BadRequestException('Active SKU not found');
     }
@@ -44,7 +55,7 @@ export class WatchlistService {
   }
 
   async removeFromWatchlist(user: ObjectId, skuId: string) {
-    const activeSku = await this.activeSkuModel.findById(skuId);
+    const activeSku = await this.findActiveSku(skuId);
     if (!activeSku) {
       throw new BadRequestException('Active SKU not found');
     }

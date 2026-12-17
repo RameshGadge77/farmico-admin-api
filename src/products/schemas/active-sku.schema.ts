@@ -6,9 +6,10 @@ export class ActiveSku extends Document {
   @Prop({ type: String, required: true })
   skuId: string;
 
-  // Reference to the SKU document (_id from SKU collection)
-  @Prop({ type: Types.ObjectId, ref: 'SKU', required: true })
-  sku: Types.ObjectId;
+  // Reference to the SKU document (_id from SKU collection).
+  // Optional: external cold-storage SKUs (EXT-...) have no SKU document.
+  @Prop({ type: Types.ObjectId, ref: 'SKU', required: false })
+  sku?: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'Product', required: true })
   productId: Types.ObjectId;
