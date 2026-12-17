@@ -4202,14 +4202,10 @@ export class ProductListingsService {
       throw new BadRequestException('Quantity must be greater than 0');
     }
 
-    await this.assertReceiptNotAlreadyInUse(sellerId, String(receiptId || ''));
-
     const sku = await this.skuModel
       .findOne({ skuId })
       .select('skuId productId storageUnit receiptId status bestBefore')
       .exec();
-
-    console.log('Found SKU:', sku);
 
     if (!sku) {
       throw new NotFoundException(`SKU ${skuId} not found`);
@@ -4218,6 +4214,24 @@ export class ProductListingsService {
     if (sku.status !== 'active') {
       throw new BadRequestException(`SKU ${skuId} is not active`);
     }
+
+    // The SKU's warehouse receipt is the source of truth. A typed receipt must
+    // match it; if none is typed, use the SKU's. (Before, any typed number was
+    // saved and the app showed the SKU's receipt only after approval.)
+    const skuReceiptId = String(sku.receiptId || '').trim();
+    const typedReceiptId = String(receiptId || '').trim();
+    if (
+      skuReceiptId &&
+      typedReceiptId &&
+      typedReceiptId.toLowerCase() !== skuReceiptId.toLowerCase()
+    ) {
+      throw new BadRequestException(
+        'Receipt number does not match the selected SKU',
+      );
+    }
+    const resolvedReceiptId = skuReceiptId || typedReceiptId;
+
+    await this.assertReceiptNotAlreadyInUse(sellerId, resolvedReceiptId);
 
     const skuProductId = sku.productId?.toString();
     const skuStorageUnitId = sku.storageUnit?.toString();
@@ -4254,7 +4268,7 @@ export class ProductListingsService {
     // Single admin approval happens after media submit (pending_stage2).
     const listing = new this.listingModel({
       productId: resolvedProductObjectId,
-      receiptId,
+      receiptId: resolvedReceiptId || undefined,
       skuId,
       storageUnit: resolvedStorageObjectId,
       storageType: 'farmico_partner',
