@@ -4499,11 +4499,15 @@ export class ProductListingsService {
       throw new NotFoundException('Product listing not found');
     }
 
-    // if (listing.seller.toString() !== sellerId) {
-    //   throw new ForbiddenException(
-    //     'You can only upload media to your own listings',
-    //   );
-    // }
+    // Compare as strings: req.user._id arrives as an ObjectId.
+    if (
+      listing.seller?.toString() !== String(sellerId) &&
+      !(await this.isAdmin(String(sellerId)))
+    ) {
+      throw new ForbiddenException(
+        'You can only upload media to your own listings',
+      );
+    }
 
     // Accept legacy pending_stage1 and auto-promote so media upload can proceed.
     if (listing.approvalStage === 'pending_stage1') {
